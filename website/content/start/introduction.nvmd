@@ -87,10 +87,13 @@ run time with a file and line.
 
 Novus compiles to C, so numeric code runs at native speed: the compiler proves
 which locals are integers or floats and emits plain `long long` and `double`
-arithmetic. In the [benchmarks](/benchmarks) it matches C++, Rust, Go and
-Crystal on integer loops, primes and mandelbrot - with the smallest memory
-footprint of all the languages measured - while sorting, allocation heavy
-code and hash maps still trail the native compilers.
+arithmetic, while 64-bit offset NaN-boxing keeps every float and 51-bit integer
+immediate without heap allocation. In the [benchmarks](/benchmarks) it matches
+or beats C++, Rust, Go and Crystal across integer loops, primes, mandelbrot,
+sorting, hash maps, string building and small-object allocation - with one of
+the smallest memory footprints of all the languages measured - while tight
+mutable object-field floating-point loops like `n-body` still trail flat C/Rust
+structs.
 
 ## Where to go next
 

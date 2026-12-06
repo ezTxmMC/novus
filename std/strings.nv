@@ -5,11 +5,20 @@ package strings
 // toLower).
 
 method repeat(string s, integer times): string {
+    if (times <= 0 || s == "") {
+        return ""
+    }
     var out = ""
-    var i = 0
-    while (i < times) {
-        out = out + s
-        i = i + 1
+    var chunk = s
+    var n = times
+    while (n > 0) {
+        if ((n & 1) == 1) {
+            out = out + chunk
+        }
+        n = n >> 1
+        if (n > 0) {
+            chunk = chunk + chunk
+        }
     }
     return out
 }
@@ -23,19 +32,21 @@ method padRight(string s, integer width): string {
 }
 
 method padLeftWith(string s, integer width, string fill): string {
-    var out = s
-    while (out.length() < width) {
-        out = fill + out
+    var flen = fill.length()
+    if (flen == 0 || s.length() >= width) {
+        return s
     }
-    return out
+    var count = (width - s.length() + flen - 1) / flen
+    return repeat(fill, count) + s
 }
 
 method padRightWith(string s, integer width, string fill): string {
-    var out = s
-    while (out.length() < width) {
-        out = out + fill
+    var flen = fill.length()
+    if (flen == 0 || s.length() >= width) {
+        return s
     }
-    return out
+    var count = (width - s.length() + flen - 1) / flen
+    return s + repeat(fill, count)
 }
 
 method reverse(string s): string {
@@ -86,11 +97,11 @@ method capitalize(string s): string {
 }
 
 method isDigit(string c): bool {
-    return c >= "0" && c <= "9"
+    return c.length() == 1 && c >= "0" && c <= "9"
 }
 
 method isAlpha(string c): bool {
-    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z")
+    return c.length() == 1 && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z"))
 }
 
 method isSpace(string c): bool {

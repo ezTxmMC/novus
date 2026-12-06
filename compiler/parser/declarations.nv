@@ -75,6 +75,7 @@ method parseTopLevel(array<string> tokens, integer p, array<string> decls, array
         return parseDefine(tokens, p, decls)
     }
     if (isGlobalStart(tokens, p)) {
+        annos[0] = NO_ANNOTATIONS
         return parseGlobal(tokens, p, decls)
     }
     if (isKw(tokens, p, "println") || isKw(tokens, p, "print") || isKw(tokens, p, "eprintln")) {

@@ -20,8 +20,7 @@ method thousands(integer n): string {
         var group = digits.substring(start, i)
         if (out == "") {
             out = group
-        }
-        if (out != group) {
+        } else {
             out = group + "," + out
         }
         i = start

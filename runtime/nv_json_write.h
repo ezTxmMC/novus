@@ -41,9 +41,13 @@ static int nv_json_write(NvSb *sb, nv value, int indent, int depth);
 
 static void nv_json_write_scalar(NvSb *sb, nv value) {
     switch (nv_type_of(value)) {
-    case NV_INT:
-        nv_sb_add(sb, nv_fmt_int(nv_ival(value)));
+    case NV_INT: {
+        char ibuf[24];
+        size_t ilen;
+        char *ip = nv_fmt_int_buf(nv_ival(value), ibuf, &ilen);
+        nv_sb_addn(sb, ip, (int)ilen);
         return;
+    }
     case NV_FLOAT:
         nv_json_float(sb, nv_fval(value));
         return;
@@ -75,7 +79,7 @@ static int nv_json_write_array(NvSb *sb, NvArr *items, int indent, int depth) {
     return 1;
 }
 
-static int nv_json_write_object(NvSb *sb, NvObj *obj, int indent, int depth) {
+static int nv_json_write_object(NvSb *sb, nv obj, int indent, int depth) {
     int count = nv_class_field_count(obj->cls);
     int *order = nv_field_order(obj->cls, count);
     const char *constant_name = nv_obj_name(obj);
@@ -93,7 +97,7 @@ static int nv_json_write_object(NvSb *sb, NvObj *obj, int indent, int depth) {
         nv_json_write_separator(sb, i, indent, depth);
         nv_json_string(sb, nv_field_name_at(obj->cls, order[i], 0));
         nv_json_write_colon(sb, indent);
-        if (!nv_json_write(sb, nv_fields(obj)[order[i]], indent, depth + 1)) {
+        if (!nv_json_write(sb, nv_obj_fields(obj)[order[i]], indent, depth + 1)) {
             return 0;
         }
     }
@@ -126,7 +130,7 @@ static int nv_json_write_container(NvSb *sb, nv value, int indent, int depth) {
     case NV_ARR:
         return nv_json_write_array(sb, value->a, indent, depth);
     case NV_OBJ:
-        return nv_json_write_object(sb, value->o, indent, depth);
+        return nv_json_write_object(sb, value, indent, depth);
     default:
         return nv_json_write_map(sb, value->m, indent, depth);
     }
@@ -157,16 +161,14 @@ static int nv_json_write(NvSb *sb, nv value, int indent, int depth) {
 
 static nv nv_json_dump(nv value, int indent) {
     NvSb sb;
-    int len;
     int visiting = nv_visit_depth;
     nv_sb_init(&sb);
     if (!nv_json_write(&sb, value, indent, 0)) {
         nv_visit_depth = visiting;
-        free(sb.buf);
+        nv_sb_free(&sb);
         nv_error("json stringify error: nesting is deeper than %d levels", NV_JSON_MAX_DEPTH);
     }
-    len = sb.len;
-    return nv_str_own(nv_sb_finish(&sb), len);
+    return nv_sb_finish_val(&sb);
 }
 
 static nv nv_json_stringify(nv value) { return nv_json_dump(value, 0); }

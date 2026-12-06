@@ -1097,41 +1097,61 @@ static nv nv_counter_new(nv initial) {
 
 static nv nv_counter_add(nv h, nv delta) {
     NvCounter *a = (NvCounter *)nv_handle_of(h, NV_H_ATOMIC, "counter");
+    long long d = nv_as_int(delta);
+#ifdef __GNUC__
+    return nv_int(__atomic_add_fetch(&a->value, d, __ATOMIC_SEQ_CST));
+#else
     long long v;
     NV_MUTEX_LOCK(&a->m);
-    a->value += nv_as_int(delta);
+    a->value += d;
     v = a->value;
     NV_MUTEX_UNLOCK(&a->m);
     return nv_int(v);
+#endif
 }
 
 static nv nv_counter_get(nv h) {
     NvCounter *a = (NvCounter *)nv_handle_of(h, NV_H_ATOMIC, "counter");
+#ifdef __GNUC__
+    return nv_int(__atomic_load_n(&a->value, __ATOMIC_SEQ_CST));
+#else
     long long v;
     NV_MUTEX_LOCK(&a->m);
     v = a->value;
     NV_MUTEX_UNLOCK(&a->m);
     return nv_int(v);
+#endif
 }
 
 static nv nv_counter_set(nv h, nv value) {
     NvCounter *a = (NvCounter *)nv_handle_of(h, NV_H_ATOMIC, "counter");
+    long long v = nv_as_int(value);
+#ifdef __GNUC__
+    __atomic_store_n(&a->value, v, __ATOMIC_SEQ_CST);
+#else
     NV_MUTEX_LOCK(&a->m);
-    a->value = nv_as_int(value);
+    a->value = v;
     NV_MUTEX_UNLOCK(&a->m);
+#endif
     return nv_nil;
 }
 
 static nv nv_counter_swap(nv h, nv expect, nv value) {
     NvCounter *a = (NvCounter *)nv_handle_of(h, NV_H_ATOMIC, "counter");
+    long long exp = nv_as_int(expect);
+    long long val = nv_as_int(value);
+#ifdef __GNUC__
+    return nv_bool(__atomic_compare_exchange_n(&a->value, &exp, val, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST));
+#else
     int swapped = 0;
     NV_MUTEX_LOCK(&a->m);
-    if (a->value == nv_as_int(expect)) {
-        a->value = nv_as_int(value);
+    if (a->value == exp) {
+        a->value = val;
         swapped = 1;
     }
     NV_MUTEX_UNLOCK(&a->m);
     return nv_bool(swapped);
+#endif
 }
 
 /* --- groups -------------------------------------------------------- */

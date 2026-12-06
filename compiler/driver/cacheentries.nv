@@ -22,7 +22,11 @@ method cacheEntries(string directory): map<string, CacheEntry> {
         }
         if (isEntryName(name) && os.isFile(file)) {
             var used = lastUse(file)
-            entries[strings.padLeftWith("" + used, USED_DIGITS, "0") + "-" + name] = CacheEntry(name, os.fileSize(file), used)
+            var size = os.fileSize(file)
+            if (used < 0 || size < 0) {
+                continue
+            }
+            entries[strings.padLeftWith("" + used, USED_DIGITS, "0") + "-" + name] = CacheEntry(name, size, used)
         }
     }
     return entries

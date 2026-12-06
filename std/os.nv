@@ -88,9 +88,9 @@ method interrupted(): bool native "nv_os_interrupted"
 // Whether a command is available on this system.
 method hasCommand(string name): bool {
     if (platform() == "windows") {
-        return exec("where " + name + " > nul 2>&1") == 0
+        return exec("where " + shellQuote(name) + " > nul 2>&1") == 0
     }
-    return exec("command -v " + name + " > /dev/null 2>&1") == 0
+    return exec("command -v " + shellQuote(name) + " > /dev/null 2>&1") == 0
 }
 
 // Environment variable or a fallback when unset.

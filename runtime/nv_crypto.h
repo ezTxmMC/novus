@@ -19,6 +19,13 @@ typedef struct {
     int fill;
 } NvSha1;
 
+static void nv_memzero(void *ptr, size_t len) {
+    volatile unsigned char *p = (volatile unsigned char *)ptr;
+    while (len--) {
+        *p++ = 0;
+    }
+}
+
 static unsigned int nv_rotl32(unsigned int v, int n) { return (v << n) | (v >> (32 - n)); }
 
 static void nv_sha1_block(NvSha1 *s, const unsigned char *p) {
@@ -71,36 +78,31 @@ static void nv_sha1_block(NvSha1 *s, const unsigned char *p) {
 
 static void nv_sha1(const unsigned char *data, size_t len, unsigned char out[20]) {
     NvSha1 s;
-    size_t i;
+    unsigned char tail[128];
+    size_t i, rest, total;
     unsigned long long bits = (unsigned long long)len * 8;
     s.h[0] = 0x67452301u;
     s.h[1] = 0xefcdab89u;
     s.h[2] = 0x98badcfeu;
     s.h[3] = 0x10325476u;
     s.h[4] = 0xc3d2e1f0u;
-    s.fill = 0;
-    for (i = 0; i < len; i++) {
-        s.block[s.fill++] = data[i];
-        if (s.fill == 64) {
-            nv_sha1_block(&s, s.block);
-            s.fill = 0;
-        }
+    for (i = 0; i + 64 <= len; i += 64) {
+        nv_sha1_block(&s, data + i);
     }
-    s.block[s.fill++] = 0x80;
-    if (s.fill > 56) {
-        while (s.fill < 64) {
-            s.block[s.fill++] = 0;
-        }
-        nv_sha1_block(&s, s.block);
-        s.fill = 0;
+    rest = len - i;
+    if (rest > 0) {
+        memcpy(tail, data + i, rest);
     }
-    while (s.fill < 56) {
-        s.block[s.fill++] = 0;
-    }
+    tail[rest++] = 0x80;
+    total = (rest > 56) ? 128 : 64;
+    memset(tail + rest, 0, total - rest);
     for (i = 0; i < 8; i++) {
-        s.block[56 + i] = (unsigned char)((bits >> ((7 - i) * 8)) & 0xff);
+        tail[total - 1 - i] = (unsigned char)((bits >> (i * 8)) & 0xff);
     }
-    nv_sha1_block(&s, s.block);
+    nv_sha1_block(&s, tail);
+    if (total == 128) {
+        nv_sha1_block(&s, tail + 64);
+    }
     for (i = 0; i < 5; i++) {
         out[i * 4] = (unsigned char)((s.h[i] >> 24) & 0xff);
         out[i * 4 + 1] = (unsigned char)((s.h[i] >> 16) & 0xff);
@@ -172,36 +174,30 @@ static void nv_md5_block(unsigned int h[4], const unsigned char *p) {
 
 static void nv_md5(const unsigned char *data, size_t len, unsigned char out[16]) {
     unsigned int h[4];
-    unsigned char block[64];
-    size_t i;
-    int fill = 0;
+    unsigned char tail[128];
+    size_t i, rest, total;
     unsigned long long bits = (unsigned long long)len * 8;
     h[0] = 0x67452301u;
     h[1] = 0xefcdab89u;
     h[2] = 0x98badcfeu;
     h[3] = 0x10325476u;
-    for (i = 0; i < len; i++) {
-        block[fill++] = data[i];
-        if (fill == 64) {
-            nv_md5_block(h, block);
-            fill = 0;
-        }
+    for (i = 0; i + 64 <= len; i += 64) {
+        nv_md5_block(h, data + i);
     }
-    block[fill++] = 0x80;
-    if (fill > 56) {
-        while (fill < 64) {
-            block[fill++] = 0;
-        }
-        nv_md5_block(h, block);
-        fill = 0;
+    rest = len - i;
+    if (rest > 0) {
+        memcpy(tail, data + i, rest);
     }
-    while (fill < 56) {
-        block[fill++] = 0;
-    }
+    tail[rest++] = 0x80;
+    total = (rest > 56) ? 128 : 64;
+    memset(tail + rest, 0, total - rest);
     for (i = 0; i < 8; i++) {
-        block[56 + i] = (unsigned char)((bits >> (i * 8)) & 0xff);
+        tail[total - 8 + i] = (unsigned char)((bits >> (i * 8)) & 0xff);
     }
-    nv_md5_block(h, block);
+    nv_md5_block(h, tail);
+    if (total == 128) {
+        nv_md5_block(h, tail + 64);
+    }
     for (i = 0; i < 4; i++) {
         out[i * 4] = (unsigned char)(h[i] & 0xff);
         out[i * 4 + 1] = (unsigned char)((h[i] >> 8) & 0xff);
@@ -307,6 +303,7 @@ typedef struct {
 } NvCipher;
 
 #define NV_CIPHER_MAX 4096
+NV_STATIC_MUTEX(nv_cipher_lock);
 static NvCipher nv_ciphers[NV_CIPHER_MAX];
 static int nv_cipher_count = 0;
 
@@ -319,6 +316,7 @@ static nv nv_crypto_cipher_new(nv key, nv iv, nv encrypt) {
     if (klen != 16 || ivlen != 16) {
         return nv_int(-1);
     }
+    NV_STATIC_LOCK(nv_cipher_lock);
     for (slot = 0; slot < nv_cipher_count; slot++) {
         if (!nv_ciphers[slot].used) {
             break;
@@ -326,6 +324,7 @@ static nv nv_crypto_cipher_new(nv key, nv iv, nv encrypt) {
     }
     if (slot == nv_cipher_count) {
         if (nv_cipher_count >= NV_CIPHER_MAX) {
+            NV_STATIC_UNLOCK(nv_cipher_lock);
             return nv_int(-1);
         }
         nv_cipher_count++;
@@ -334,14 +333,17 @@ static nv nv_crypto_cipher_new(nv key, nv iv, nv encrypt) {
     memcpy(nv_ciphers[slot].iv, v, 16);
     nv_ciphers[slot].encrypt = nv_truthy(encrypt);
     nv_ciphers[slot].used = 1;
+    NV_STATIC_UNLOCK(nv_cipher_lock);
     return nv_int(slot);
 }
 
 static nv nv_crypto_cipher_free(nv handle) {
     long long h = nv_as_int(handle);
+    NV_STATIC_LOCK(nv_cipher_lock);
     if (h >= 0 && h < nv_cipher_count) {
-        nv_ciphers[h].used = 0;
+        nv_memzero(&nv_ciphers[h], sizeof(NvCipher));
     }
+    NV_STATIC_UNLOCK(nv_cipher_lock);
     return nv_nil;
 }
 
@@ -353,11 +355,13 @@ static nv nv_crypto_cipher_update(nv handle, nv data) {
     NvCipher *c;
     char *out;
     int i;
+    out = (char *)nv_alloc_atomic((size_t)len + 1);
+    NV_STATIC_LOCK(nv_cipher_lock);
     if (h < 0 || h >= nv_cipher_count || !nv_ciphers[h].used) {
+        NV_STATIC_UNLOCK(nv_cipher_lock);
         return nv_str("");
     }
     c = &nv_ciphers[h];
-    out = (char *)nv_alloc_atomic((size_t)len + 1);
     for (i = 0; i < len; i++) {
         unsigned char keystream[16];
         unsigned char plain = (unsigned char)in[i];
@@ -368,6 +372,7 @@ static nv nv_crypto_cipher_update(nv handle, nv data) {
         c->iv[15] = c->encrypt ? cipher : plain;
         out[i] = (char)cipher;
     }
+    NV_STATIC_UNLOCK(nv_cipher_lock);
     out[len] = 0;
     return nv_str_own(out, len);
 }
@@ -512,19 +517,64 @@ static nv nv_crypto_mc_digest(nv data) {
     return nv_strn(hex, at);
 }
 
-/* Fills `out` with `count` strong random bytes, falling back to rand() only
- * where /dev/urandom is not there. */
+/* Fills `out` with `count` cryptographically strong random bytes using OS
+ * CSPRNGs (RtlGenRandom on Windows, cached /dev/urandom fd on Unix). */
+NV_STATIC_MUTEX(nv_rand_lock);
+
 static void nv_random_bytes_into(unsigned char *out, int count) {
     if (count <= 0) {
         return;
     }
-#ifndef _WIN32
+#ifdef _WIN32
     {
-        FILE *f = fopen("/dev/urandom", "rb");
-        if (f) {
-            size_t got = fread(out, 1, (size_t)count, f);
-            fclose(f);
-            if (got == (size_t)count) {
+        typedef BOOLEAN(WINAPI *NvRtlGenRandomFn)(PVOID, ULONG);
+        static NvRtlGenRandomFn rtlGenRandom = 0;
+        static volatile int probed = 0;
+        if (!probed) {
+            NV_STATIC_LOCK(nv_rand_lock);
+            if (!probed) {
+                HMODULE h = LoadLibraryA("advapi32.dll");
+                if (h) {
+                    rtlGenRandom = (NvRtlGenRandomFn)(void *)GetProcAddress(h, "SystemFunction036");
+                }
+                NV_COMPILER_BARRIER();
+                probed = 1;
+            }
+            NV_STATIC_UNLOCK(nv_rand_lock);
+        }
+        if (rtlGenRandom && rtlGenRandom(out, (ULONG)count)) {
+            return;
+        }
+    }
+#else
+    {
+        static int urandomFd = -2;
+        if (urandomFd == -2) {
+            NV_STATIC_LOCK(nv_rand_lock);
+            if (urandomFd == -2) {
+#ifdef O_CLOEXEC
+                int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+#else
+                int fd = open("/dev/urandom", O_RDONLY);
+#endif
+                NV_COMPILER_BARRIER();
+                urandomFd = fd;
+            }
+            NV_STATIC_UNLOCK(nv_rand_lock);
+        }
+        if (urandomFd >= 0) {
+            int got = 0;
+            while (got < count) {
+                ssize_t n = read(urandomFd, out + got, (size_t)(count - got));
+                if (n > 0) {
+                    got += (int)n;
+                } else if (n < 0 && errno == EINTR) {
+                    continue;
+                } else {
+                    break;
+                }
+            }
+            if (got == count) {
                 return;
             }
         }
@@ -533,13 +583,15 @@ static void nv_random_bytes_into(unsigned char *out, int count) {
     {
         static int seeded = 0;
         int i;
+        NV_STATIC_LOCK(nv_rand_lock);
         if (!seeded) {
-            srand((unsigned)time(0) ^ (unsigned)NV_GETPID());
+            srand((unsigned)time(0) ^ (unsigned)NV_GETPID() ^ (unsigned)(uintptr_t)&seeded);
             seeded = 1;
         }
         for (i = 0; i < count; i++) {
             out[i] = (unsigned char)(rand() & 0xff);
         }
+        NV_STATIC_UNLOCK(nv_rand_lock);
     }
 }
 
@@ -547,8 +599,9 @@ static nv nv_crypto_random(nv count) {
     long long n = nv_as_int(count);
     char *buf;
     if (n <= 0) {
-        return nv_str("");
+        return &nv_empty_str_val;
     }
+    nv_check_text_length((size_t)n);
     buf = (char *)nv_alloc_atomic((size_t)n + 1);
     nv_random_bytes_into((unsigned char *)buf, (int)n);
     buf[n] = 0;

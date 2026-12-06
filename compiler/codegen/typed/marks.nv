@@ -117,3 +117,133 @@ method collectTypedVariable(string node, array<string> names, array<string> valu
     }
     flags[FLAG_TYPE + name] = declared
 }
+
+// Collects `arr.append(expr)` / `arr.push(expr)` sites for element-class inference
+// and tracks local identifiers that escape (passed to calls, stored in aliases/fields/
+// collections, returned, or have non-collection methods invoked on them).
+method collectArrayUsage(string node, array<string> appends, map<string, string> escaped) {
+    if (isList(node) == false) {
+        return
+    }
+    var head = nodeHead(node)
+    if (head == "str" || head == "cblock" || head == "nop" || head == "break" || head == "continue") {
+        return
+    }
+    if (head == "at" || head == "sync") {
+        collectArrayUsage(nodeChild(node, WRAPPED_BODY), appends, escaped)
+        return
+    }
+    if (head == "block") {
+        var i = 1
+        var count = nodeCount(node)
+        while (i < count) {
+            collectArrayUsage(nodeChild(node, i), appends, escaped)
+            i = i + 1
+        }
+        return
+    }
+    if (head == "while") {
+        markEscapedExpr(nodeChild(node, 1), escaped)
+        collectArrayUsage(nodeChild(node, 2), appends, escaped)
+        return
+    }
+    if (head == "if") {
+        markEscapedExpr(nodeChild(node, 1), escaped)
+        collectArrayUsage(nodeChild(node, 2), appends, escaped)
+        if (nodeCount(node) > 3) {
+            collectArrayUsage(nodeChild(node, 3), appends, escaped)
+        }
+        return
+    }
+    if (head == "forin") {
+        // Iterating over `xs` does not escape `xs` itself; only nested exprs escape.
+        var iter = nodeChild(node, 2)
+        if (isList(iter)) {
+            markEscapedExpr(iter, escaped)
+        }
+        collectArrayUsage(nodeChild(node, 3), appends, escaped)
+        return
+    }
+    if (head == "var" || head == "assign") {
+        if (nodeCount(node) > 2) {
+            markEscapedExpr(nodeChild(node, 2), escaped)
+        }
+        return
+    }
+    if (head == "tvar") {
+        if (nodeCount(node) > 3) {
+            markEscapedExpr(nodeChild(node, 3), escaped)
+        }
+        return
+    }
+    if (head == "setexpr") {
+        var target = nodeChild(node, 1)
+        if (nodeHead(target) == "idx" && isList(nodeChild(target, 1)) == false) {
+            markEscapedExpr(nodeChild(target, 2), escaped)
+        } else {
+            markEscapedExpr(target, escaped)
+        }
+        markEscapedExpr(nodeChild(node, 2), escaped)
+        return
+    }
+    if (head == "mcall" && nodeCount(node) == 4) {
+        var recv = nodeChild(node, 1)
+        var mname = nodeChild(node, 2)
+        if (isList(recv) == false && (mname == "append" || mname == "push")) {
+            appends.append(recv)
+            appends.append(nodeChild(node, 3))
+            markEscapedExpr(nodeChild(node, 3), escaped)
+            return
+        }
+    }
+    markEscapedExpr(node, escaped)
+}
+
+// Marks any identifier appearing as a value in `expr` as escaped, except when
+// only read via `.length()` or indexed `arr[i]`.
+method markEscapedExpr(string node, map<string, string> escaped) {
+    if (isList(node) == false) {
+        if (isIdentAtom(node)) {
+            escaped[node] = "1"
+        }
+        return
+    }
+    var head = nodeHead(node)
+    if (head == "str" || head == "craw") {
+        return
+    }
+    if (head == "mcall" && nodeCount(node) == 3 && nodeChild(node, 2) == "length" && isList(nodeChild(node, 1)) == false) {
+        return
+    }
+    if (head == "idx" && isList(nodeChild(node, 1)) == false) {
+        markEscapedExpr(nodeChild(node, 2), escaped)
+        return
+    }
+    var i = 1
+    var count = nodeCount(node)
+    if (head == "call" || head == "mcall" || head == "mget" || head == "obj") {
+        if (head == "call") {
+            i = 2
+        }
+        if (head == "obj") {
+            i = 2
+        }
+    }
+    while (i < count) {
+        if (head == "mcall" && i == 2) {
+            i = i + 1
+            continue
+        }
+        if (head == "mget" && i == 2) {
+            i = i + 1
+            continue
+        }
+        if (head == "obj") {
+            markEscapedExpr(nodeChild(nodeChild(node, i), 2), escaped)
+            i = i + 1
+            continue
+        }
+        markEscapedExpr(nodeChild(node, i), escaped)
+        i = i + 1
+    }
+}

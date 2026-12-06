@@ -190,8 +190,9 @@ static nv nv_os_rename(nv from, nv to) { return nv_bool(rename(nv_display(from),
 static nv nv_os_copy(nv from, nv to) {
     FILE *in = fopen(nv_display(from), "rb");
     FILE *out;
-    char buf[65536];
+    char buf[8192];
     size_t n;
+    int ok = 1;
     if (!in) {
         return nv_bool(0);
     }
@@ -201,11 +202,19 @@ static nv nv_os_copy(nv from, nv to) {
         return nv_bool(0);
     }
     while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
-        fwrite(buf, 1, n, out);
+        if (fwrite(buf, 1, n, out) != n) {
+            ok = 0;
+            break;
+        }
+    }
+    if (ferror(in)) {
+        ok = 0;
     }
     fclose(in);
-    fclose(out);
-    return nv_bool(1);
+    if (fclose(out) != 0) {
+        ok = 0;
+    }
+    return nv_bool(ok);
 }
 
 static nv nv_os_chdir(nv p) { return nv_bool(NV_CHDIR(nv_display(p)) == 0); }

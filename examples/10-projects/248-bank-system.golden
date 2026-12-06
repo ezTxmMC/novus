@@ -7,5 +7,5 @@ account of Ada
 account of Grace
   deposit 2,000
   deposit 50,000
-  rejected 999
+  rejected 999,999
   balance 52,000

@@ -1,0 +1,18 @@
+bits: true false true true
+thousands: 123,123 100,100,100 -123,123 0
+json.parseOr: "fallback" "strict" null
+chunk: 0 0 2
+strings: [a] [a] [xyxya] [ababababab] true false true false
+math: 1073741824 1 1000000000 true true false
+grid: 2 3
+interp: a}b
+zlib ok: true 50000
+zlib limit: true 0
+zlib checksum: true 0
+rsa512: hello-512
+rsa2048: hello-2048-novus
+b64: Tm92dXMgZmFzdCAmIHNhZmUh -> Novus fast & safe!
+hash: 0 ff ffffffffffffffff
+cli: def beta
+csv: true
+random: []

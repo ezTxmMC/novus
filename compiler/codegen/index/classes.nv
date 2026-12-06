@@ -91,3 +91,44 @@ method findMethod(map<string, string> prog, string cls, string name): string {
     }
     return ""
 }
+
+// Does `cls` or any base class define an explicit constructor?
+method classHasAnyCtor(map<string, string> prog, string cls): bool {
+    var current = cls
+    var guard = 0
+    while (current != "" && guard < 64) {
+        var node = typeNode(prog, current)
+        if (node == "") {
+            return false
+        }
+        if (nodeHead(classCtor(node)) == "ctor") {
+            return true
+        }
+        current = classBase(node)
+        guard = guard + 1
+    }
+    return false
+}
+
+// Field declared types of `cls` in slot order (base fields first).
+method classFlatFieldTypes(map<string, string> prog, string cls): array<string> {
+    var out = []
+    var node = typeNode(prog, cls)
+    if (node == "") {
+        return out
+    }
+    var base = classBase(node)
+    if (base != "" && isClassLike(prog, base)) {
+        for (bt in classFlatFieldTypes(prog, base)) {
+            out.append(bt)
+        }
+    }
+    var fields = classFields(node)
+    var i = 1
+    var count = nodeCount(fields)
+    while (i < count) {
+        out.append(normType(nodeChild(nodeChild(fields, i), 1)))
+        i = i + 1
+    }
+    return out
+}

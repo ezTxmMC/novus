@@ -3,41 +3,85 @@
 #define NV_DATA_H
 
 /* ------------------------------------------------------------------ */
-/* String builder                                                      */
+/* Fast stack-buffered integer formatting                              */
 /* ------------------------------------------------------------------ */
+
+static const char nv_digits200[201] =
+    "0001020304050607080910111213141516171819"
+    "2021222324252627282930313233343536373839"
+    "4041424344454647484950515253545556575859"
+    "6061626364656667686970717273747576777879"
+    "8081828384858687888990919293949596979899";
+
+/* Formats `i` into `buf[24]` (NUL-terminated), returning pointer to first char
+ * and writing byte length (excluding NUL) to `*outLen`. Zero heap allocations. */
+static inline char *nv_fmt_int_buf(long long i, char buf[24], size_t *outLen) {
+    char *end = buf + 23;
+    char *p = end;
+    unsigned long long u = i < 0 ? 0ULL - (unsigned long long)i : (unsigned long long)i;
+    *p = 0;
+    while (u >= 100ULL) {
+        unsigned q = (unsigned)(u % 100ULL) * 2u;
+        u /= 100ULL;
+        *--p = nv_digits200[q + 1];
+        *--p = nv_digits200[q];
+    }
+    if (u >= 10ULL) {
+        unsigned q = (unsigned)u * 2u;
+        *--p = nv_digits200[q + 1];
+        *--p = nv_digits200[q];
+    } else {
+        *--p = (char)('0' + (unsigned)u);
+    }
+    if (i < 0) {
+        *--p = '-';
+    }
+    *outLen = (size_t)(end - p);
+    return p;
+}
+
+/* ------------------------------------------------------------------ */
+/* String builder (with 256-byte inline stack buffer)                  */
+/* ------------------------------------------------------------------ */
+
+#define NV_SB_INLINE 256
 
 typedef struct NvSb {
     char *buf;
     int len;
     int cap;
+    char inlineBuf[NV_SB_INLINE];
 } NvSb;
 
-static void nv_sb_init(NvSb *sb) {
-    sb->cap = 64;
+static inline void nv_sb_init(NvSb *sb) {
+    sb->buf = sb->inlineBuf;
+    sb->cap = NV_SB_INLINE;
     sb->len = 0;
-    sb->buf = (char *)malloc((size_t)sb->cap);
-    sb->buf[0] = 0;
+    sb->inlineBuf[0] = 0;
 }
 
-/* The builder indexes with int (as a string's length does), so the largest
- * text it can hold is INT_MAX bytes, terminator included. */
+static inline void nv_sb_free(NvSb *sb) {
+    if (sb->buf && sb->buf != sb->inlineBuf) {
+        free(sb->buf);
+    }
+    sb->buf = 0;
+}
+
 #define NV_SB_MAX_BYTES ((size_t)INT_MAX)
 
 static void nv_error(const char *fmt, ...); /* defined below */
 
-/* Raises the catchable "text is longer" error when `bytes` do not fit into a
- * string (every builder and concatenation checks before it allocates). */
 static void nv_check_text_length(size_t bytes) {
-    if (bytes > NV_SB_MAX_BYTES - 1) {
+    if (NV_UNLIKELY(bytes > NV_SB_MAX_BYTES - 1)) {
         nv_error("text is longer than %lld bytes", (long long)(NV_SB_MAX_BYTES - 1));
     }
 }
 
-static void nv_sb_grow(NvSb *sb, size_t needed) {
+static NV_NOINLINE void nv_sb_grow(NvSb *sb, size_t needed) {
     size_t cap = (size_t)sb->cap;
+    char *grown;
     if (needed > NV_SB_MAX_BYTES) {
-        free(sb->buf);
-        sb->buf = 0;
+        nv_sb_free(sb);
         nv_check_text_length(needed);
     }
     while (cap < needed) {
@@ -46,13 +90,26 @@ static void nv_sb_grow(NvSb *sb, size_t needed) {
     if (cap > NV_SB_MAX_BYTES) {
         cap = NV_SB_MAX_BYTES;
     }
-    sb->buf = (char *)realloc(sb->buf, cap);
+    if (sb->buf == sb->inlineBuf) {
+        grown = (char *)malloc(cap);
+        if (!grown) {
+            nv_error("out of memory");
+        }
+        memcpy(grown, sb->inlineBuf, (size_t)sb->len + 1);
+    } else {
+        grown = (char *)realloc(sb->buf, cap);
+        if (!grown) {
+            nv_sb_free(sb);
+            nv_error("out of memory");
+        }
+    }
+    sb->buf = grown;
     sb->cap = (int)cap;
 }
 
-static void nv_sb_addn(NvSb *sb, const char *s, int n) {
+static inline void nv_sb_addn(NvSb *sb, const char *s, int n) {
     size_t needed = (size_t)sb->len + (size_t)n + 1;
-    if (needed > (size_t)sb->cap) {
+    if (NV_UNLIKELY(needed > (size_t)sb->cap)) {
         nv_sb_grow(sb, needed);
     }
     memcpy(sb->buf + sb->len, s, (size_t)n);
@@ -60,14 +117,19 @@ static void nv_sb_addn(NvSb *sb, const char *s, int n) {
     sb->buf[sb->len] = 0;
 }
 
-static void nv_sb_add(NvSb *sb, const char *s) { nv_sb_addn(sb, s, (int)strlen(s)); }
+static inline void nv_sb_add(NvSb *sb, const char *s) { nv_sb_addn(sb, s, (int)strlen(s)); }
 
-static void nv_sb_addc(NvSb *sb, char c) { nv_sb_addn(sb, &c, 1); }
+static inline void nv_sb_addc(NvSb *sb, char c) {
+    if (NV_UNLIKELY(sb->len + 2 > sb->cap)) {
+        nv_sb_grow(sb, (size_t)sb->len + 2);
+    }
+    sb->buf[sb->len++] = c;
+    sb->buf[sb->len] = 0;
+}
 
 static const char *nv_sb_finish(NvSb *sb) {
     const char *r = nv_strndup(sb->buf, (size_t)sb->len);
-    free(sb->buf);
-    sb->buf = 0;
+    nv_sb_free(sb);
     return r;
 }
 
@@ -75,14 +137,12 @@ static const char *nv_sb_finish(NvSb *sb) {
 /* Errors                                                              */
 /* ------------------------------------------------------------------ */
 
-/* Set by nv_try_run(): a runtime error unwinds to it instead of ending the
- * program, so a server can answer one failed request and go on. */
 static NV_TLS jmp_buf *nv_trap = 0;
-#define NV_TRAP_MESSAGE_BYTES 4096 /* longer messages are cut, not overrun */
+#define NV_TRAP_MESSAGE_BYTES 4096
 static NV_TLS char nv_trap_message[NV_TRAP_MESSAGE_BYTES];
 static NV_TLS int nv_trap_failed = 0;
 
-static void nv_error(const char *fmt, ...) {
+static NV_NOINLINE NV_COLD NV_NORETURN void nv_error(const char *fmt, ...) {
     va_list ap;
     if (nv_trap) {
         va_start(ap, fmt);
@@ -99,13 +159,8 @@ static void nv_error(const char *fmt, ...) {
     nv_terminate(1);
 }
 
-/* The failure state of the enclosing tryRun: code that traps errors for its
- * own purpose (json.tryParse) saves it first and puts it back afterwards, so
- * tryFailed() and tryError() keep describing the task's failure. The message
- * only matters while a failure is recorded, so nothing is copied otherwise
- * (a trapped parse of valid text is the common case). */
 typedef struct NvTrapState {
-    char *message; /* a copy of the recorded message, or 0 when none is recorded */
+    char *message;
     int failed;
 } NvTrapState;
 
@@ -132,53 +187,69 @@ static NvVal nv_empty_str_val = {NV_STR, 0, NV_F_STABLE, 0, {0}};
 static nv nv_nil = &nv_nil_val;
 static nv nv_char_table[256];
 
-static nv nv_new(int type) {
+static inline nv nv_new(int type) {
     nv v = (nv)nv_alloc(sizeof(NvVal));
-    memset(v, 0, sizeof(NvVal));
     v->type = (unsigned char)type;
+    v->owns = 0;
+    v->flags = 0;
+    v->slen = 0;
+    v->i = 0;
     return v;
 }
 
-/* A value whose payload is a number and nothing else. It holds no pointer,
- * and no value ever changes its type after it is made, so the collector can
- * be told never to look inside it: an ATOMIC cell is swept like any other
- * but is not walked when marking. Numbers are what a program allocates most
- * of, so this is most of the marking work. */
-static nv nv_new_number(int type) {
+static inline nv nv_new_number(int type) {
     nv v = (nv)nv_alloc_atomic(sizeof(NvVal));
-    memset(v, 0, sizeof(NvVal));
     v->type = (unsigned char)type;
+    v->owns = 0;
+    v->flags = 0;
+    v->slen = 0;
+    v->i = 0;
     return v;
 }
 
-static nv nv_int(long long i) {
-    nv v;
-    if (i > -NV_TAG_LIMIT && i < NV_TAG_LIMIT) {
-        return (nv)(uintptr_t)(((uintptr_t)i << 1) | 1u);
-    }
-    v = nv_new_number(NV_INT);
+static NV_NOINLINE nv nv_int_heap(long long i) {
+    nv v = nv_new_number(NV_INT);
     v->i = i;
     return v;
+}
+
+static inline nv nv_int(long long i) {
+    if (NV_LIKELY(nv_fits_tagged(i))) {
+        return nv_encode_tagged(i);
+    }
+    return nv_int_heap(i);
 }
 
 static int nv_exit_code(nv v) { return nv_type_of(v) == NV_INT ? (int)nv_ival(v) : 0; }
 
 static inline nv nv_float(double f) {
-    nv v = nv_float_immediate(f);
-    if (v) {
-        return v;
-    }
-    v = nv_new_number(NV_FLOAT);
+#ifdef NV_NANBOX
+    return nv_float_immediate(f);
+#else
+    nv v = nv_new_number(NV_FLOAT);
     v->f = f;
+    return v;
+#endif
+}
+
+static inline nv nv_bool(int b) { return b ? &nv_true_val : &nv_false_val; }
+
+/* Allocates a single fused NV_GC_ATOMIC block for an immutable NUL-terminated
+ * string (NvVal + bytes), returning the nv and writing the byte buffer to `*out`. */
+static inline nv nv_str_alloc_fused(int n, char **out) {
+    nv v = (nv)nv_alloc_atomic(sizeof(NvVal) + (size_t)n + 1);
+    char *bytes = (char *)(v + 1);
+    v->type = NV_STR;
+    v->owns = 0;
+    v->flags = NV_F_STABLE;
+    v->slen = n;
+    v->s = bytes;
+    bytes[n] = 0;
+    *out = bytes;
     return v;
 }
 
-static nv nv_bool(int b) { return b ? &nv_true_val : &nv_false_val; }
-
-/* The value and its bytes come out of one block: one allocation instead of
- * two, and no padding wasted between them. The block is ATOMIC: its only
- * pointer is `s`, which points into the block itself. */
-static nv nv_strn(const char *s, int n) {
+static inline nv nv_strn(const char *s, int n) {
     nv v;
     char *bytes;
     if (n == 1 && nv_char_table[(unsigned char)s[0]]) {
@@ -187,23 +258,13 @@ static nv nv_strn(const char *s, int n) {
     if (n <= 0) {
         return &nv_empty_str_val;
     }
-    v = (nv)nv_alloc_atomic(sizeof(NvVal) + (size_t)n + 1);
-    memset(v, 0, sizeof(NvVal));
-    bytes = (char *)(v + 1);
+    v = nv_str_alloc_fused(n, &bytes);
     memcpy(bytes, s, (size_t)n);
-    bytes[n] = 0;
-    v->type = NV_STR;
-    v->flags = NV_F_STABLE;   /* private bytes, NUL terminated, never appended to */
-    v->s = bytes;
-    v->slen = n;
     return v;
 }
 
-static nv nv_str(const char *s) { return nv_strn(s, (int)strlen(s)); }
+static inline nv nv_str(const char *s) { return nv_strn(s, (int)strlen(s)); }
 
-/* Every string literal in a program is one value, laid down by the compiler
- * as a static and filled in once at startup - no boxing, no hash lookup and
- * no allocation when the expression it sits in runs. */
 static void nv_init_literals(NvVal *vals, const char *const *texts, int n) {
     int i;
     for (i = 0; i < n; i++) {
@@ -215,16 +276,20 @@ static void nv_init_literals(NvVal *vals, const char *const *texts, int n) {
     }
 }
 
-static nv nv_str_own(const char *s, int n) {
+static inline nv nv_str_own(const char *s, int n) {
     nv v = nv_new(NV_STR);
     v->s = s;
     v->slen = n;
     return v;
 }
 
-/* NUL terminated view of a string value. Strings may share a buffer with
- * a longer string that was appended to in place; the terminator is then
- * gone and a private copy is made. */
+static inline nv nv_sb_finish_val(NvSb *sb) {
+    int len = sb->len;
+    nv v = nv_strn(sb->buf, len);
+    nv_sb_free(sb);
+    return v;
+}
+
 static const char *nv_cstr(nv v) {
     if (nv_type_of(v) != NV_STR) {
         return nv_display(v);
@@ -235,79 +300,110 @@ static const char *nv_cstr(nv v) {
     return nv_strndup(v->s, (size_t)v->slen);
 }
 
-/* Tables that are filled in later are zeroed on allocation: a cell comes
- * back from the collector with whatever its last owner left in it, and a
- * stale pointer in an unused slot would keep that garbage alive. */
-static nv *nv_items_alloc(int cap) {
-    nv *items = (nv *)nv_alloc(sizeof(nv) * (size_t)cap);
-    memset(items, 0, sizeof(nv) * (size_t)cap);
-    return items;
+/* ------------------------------------------------------------------ */
+/* Arrays (fused NvVal + NvArr in one 32-byte NV_GC_PTRS cell)         */
+/* ------------------------------------------------------------------ */
+
+typedef struct NvArrBlock {
+    NvVal val;
+    NvArr arr;
+} NvArrBlock;
+
+static inline nv *nv_items_alloc(int cap) {
+    return (nv *)nv_alloc_ptrs_zero(sizeof(nv) * (size_t)cap);
 }
 
-static NvArr *nv_arr_new_cap(int cap) {
-    NvArr *a = (NvArr *)nv_alloc(sizeof(NvArr));
+static inline NvArr *nv_arr_new_cap(int cap) {
+    NvArr *a = (NvArr *)nv_alloc_ptrs(sizeof(NvArr));
     a->len = 0;
-    a->cap = cap < 4 ? 4 : cap;
-    a->items = nv_items_alloc(a->cap);
+    a->cap = cap < 0 ? 0 : cap;
+    a->items = a->cap > 0 ? nv_items_alloc(a->cap) : 0;
     return a;
 }
 
-static NvArr *nv_arr_new(void) { return nv_arr_new_cap(4); }
+static inline NvArr *nv_arr_new(void) { return nv_arr_new_cap(0); }
 
-/* Doubling: the old table becomes garbage the moment nothing points at it
- * any more - a loop that still walks it (for..in over a live array) keeps
- * it alive exactly as long as it needs it. */
-static void nv_arr_grow(NvArr *a) {
-    int cap = a->cap * 2;
-    nv *items = (nv *)nv_alloc(sizeof(nv) * (size_t)cap);
-    memcpy(items, a->items, sizeof(nv) * (size_t)a->len);
-    memset(items + a->len, 0, sizeof(nv) * (size_t)(cap - a->len));
-    a->items = items;
+static NV_NOINLINE void nv_arr_grow(NvArr *a) {
+    int cap = a->cap < 4 ? 4 : a->cap * 2;
+    nv_gc_realloc_buf((void **)&a->items, sizeof(nv) * (size_t)a->len,
+                      sizeof(nv) * (size_t)cap, NV_GC_PTRS);
     a->cap = cap;
 }
 
-static void nv_arr_push(NvArr *a, nv v) {
-    if (a->len == a->cap) {
+static inline void nv_arr_push(NvArr *a, nv v) {
+    if (NV_UNLIKELY(a->len == a->cap)) {
         nv_arr_grow(a);
     }
     a->items[a->len++] = v;
 }
 
-static nv nv_arr(void) {
-    nv v = nv_new(NV_ARR);
-    v->a = nv_arr_new();
-    return v;
+static inline nv nv_arr_val_cap(int cap) {
+    NvArrBlock *b = (NvArrBlock *)nv_alloc_ptrs(sizeof(NvArrBlock));
+    b->val.type = NV_ARR;
+    b->val.owns = 0;
+    b->val.flags = 0;
+    b->val.slen = 0;
+    b->val.a = &b->arr;
+    b->arr.len = 0;
+    b->arr.cap = cap < 0 ? 0 : cap;
+    b->arr.items = b->arr.cap > 0 ? nv_items_alloc(b->arr.cap) : 0;
+    return &b->val;
 }
 
-/* An array literal knows how many items it holds: sizing the block for them
- * up front skips the growth copies. */
+static inline nv nv_arr(void) { return nv_arr_val_cap(0); }
+
 static nv nv_arr_of(int count, ...) {
-    nv v = nv_new(NV_ARR);
+    nv v = nv_arr_val_cap(count);
     va_list ap;
     int i;
-    v->a = nv_arr_new_cap(count);
     va_start(ap, count);
     for (i = 0; i < count; i++) {
-        nv_arr_push(v->a, va_arg(ap, nv));
+        v->a->items[i] = va_arg(ap, nv);
     }
+    v->a->len = count;
     va_end(ap);
     return v;
 }
 
-static unsigned nv_key_hash(const char *key) {
-    unsigned h = 2166136261u;
-    for (; *key; key++) {
-        h = (h ^ (unsigned char)*key) * 16777619u;
+/* ------------------------------------------------------------------ */
+/* Maps (fused NvVal + NvMap, single-hash lookup/insert, fast hash)    */
+/* ------------------------------------------------------------------ */
+
+typedef struct NvMapBlock {
+    NvVal val;
+    NvMap map;
+} NvMapBlock;
+
+static inline unsigned nv_key_hash_n(const char *key, size_t len) {
+    const unsigned char *p = (const unsigned char *)key;
+    unsigned h = 2166136261u ^ (unsigned)len;
+    while (len >= 4) {
+        unsigned w;
+        memcpy(&w, p, 4);
+        h = (h ^ w) * 0x9e3779b1u;
+        p += 4;
+        len -= 4;
     }
+    while (len--) {
+        h = (h ^ *p++) * 16777619u;
+    }
+    h ^= h >> 15;
+    h *= 0x85ebca77u;
+    h ^= h >> 13;
+    h *= 0xc2b2ae3du;
+    h ^= h >> 16;
     return h;
 }
 
-static NvMap *nv_map_new_cap(int cap) {
-    NvMap *m = (NvMap *)nv_alloc(sizeof(NvMap));
+static inline unsigned nv_key_hash(const char *key) {
+    return nv_key_hash_n(key, strlen(key));
+}
+
+static inline NvMap *nv_map_new_cap(int cap) {
+    NvMap *m = (NvMap *)nv_alloc_ptrs(sizeof(NvMap));
     m->len = 0;
-    m->cap = cap < 1 ? 1 : cap;
-    m->items = (NvEntry *)nv_alloc(sizeof(NvEntry) * (size_t)m->cap);
-    memset(m->items, 0, sizeof(NvEntry) * (size_t)m->cap);
+    m->cap = cap < 0 ? 0 : cap;
+    m->items = m->cap > 0 ? (NvEntry *)nv_alloc_zero(sizeof(NvEntry) * (size_t)m->cap) : 0;
     m->index = 0;
     m->mask = 0;
     m->sorted = 1;
@@ -315,23 +411,18 @@ static NvMap *nv_map_new_cap(int cap) {
     return m;
 }
 
-static NvMap *nv_map_new(void) { return nv_map_new_cap(4); }
+static inline NvMap *nv_map_new(void) { return nv_map_new_cap(0); }
 
-/* Slots for `len` entries: a power of two with half again as much room as
- * the entries need. Two slots per entry (what this used to ask for) rounds
- * up to the next power of two on top of that and spends twice the memory for
- * a probe count nothing could measure. */
 #define NV_MAP_SLOTS_FOR(len) ((len) + 1 + ((len) + 1) / 2)
 
-/* (Re)builds the hash index; called when it grows or entries move. */
 static void nv_map_reindex(NvMap *m, int slots) {
     int i;
+    int *oldIndex = m->index;
     while (slots < NV_MAP_SLOTS_FOR(m->len)) {
         slots *= 2;
     }
     m->mask = slots - 1;
-    m->index = (int *)nv_alloc_atomic(sizeof(int) * (size_t)slots); /* rebuilt from nothing: the old one is garbage */
-    memset(m->index, 0, sizeof(int) * (size_t)slots);
+    m->index = (int *)nv_alloc_atomic_zero(sizeof(int) * (size_t)slots);
     for (i = 0; i < m->len; i++) {
         unsigned slot = nv_key_hash(m->items[i].key) & (unsigned)m->mask;
         while (m->index[slot]) {
@@ -339,14 +430,15 @@ static void nv_map_reindex(NvMap *m, int slots) {
         }
         m->index[slot] = i + 1;
     }
+    if (oldIndex) {
+        nv_gc_free_large(oldIndex);
+    }
 }
 
-/* Below this size a linear scan beats hashing - and object field maps,
- * which are the bulk of all maps, stay index free (and small). */
 #define NV_MAP_LINEAR 8
 
-/* Position of `key` in items, or -1. */
-static int nv_map_find(NvMap *m, const char *key) {
+/* Position of NUL-terminated `key` (with precomputed hash `h`), or -1. */
+static inline int nv_map_find_h(NvMap *m, const char *key, unsigned h) {
     unsigned slot;
     if (m->len == 0) {
         return -1;
@@ -355,7 +447,8 @@ static int nv_map_find(NvMap *m, const char *key) {
         int i;
         if (m->len <= NV_MAP_LINEAR) {
             for (i = 0; i < m->len; i++) {
-                if (strcmp(m->items[i].key, key) == 0) {
+                const char *ek = m->items[i].key;
+                if (ek == key || (ek[0] == key[0] && strcmp(ek, key) == 0)) {
                     return i;
                 }
             }
@@ -363,10 +456,11 @@ static int nv_map_find(NvMap *m, const char *key) {
         }
         nv_map_reindex(m, 16);
     }
-    slot = nv_key_hash(key) & (unsigned)m->mask;
+    slot = h & (unsigned)m->mask;
     while (m->index[slot]) {
         int at = m->index[slot] - 1;
-        if (strcmp(m->items[at].key, key) == 0) {
+        const char *ek = m->items[at].key;
+        if (ek == key || (ek[0] == key[0] && strcmp(ek, key) == 0)) {
             return at;
         }
         slot = (slot + 1) & (unsigned)m->mask;
@@ -374,28 +468,83 @@ static int nv_map_find(NvMap *m, const char *key) {
     return -1;
 }
 
-/* A sorted map this big gets a position list when a key arrives out of
- * order (see NvMap); below it sorting everything again is as cheap. */
+/* Safe equality between a NUL-terminated map key `ek` and a length-delimited
+ * string `(key, len)` without ever reading past `ek`'s NUL terminator. */
+static inline int nv_cstr_eq_len(const char *ek, const char *s, size_t len) {
+    size_t i;
+    for (i = 0; i < len; i++) {
+        if (ek[i] != s[i] || ek[i] == 0) {
+            return 0;
+        }
+    }
+    return ek[len] == 0;
+}
+
+/* Position of length-delimited `key` (need not be NUL-terminated), or -1. */
+static inline int nv_map_find_len(NvMap *m, const char *key, size_t len, unsigned h) {
+    unsigned slot;
+    if (m->len == 0) {
+        return -1;
+    }
+    if (!m->index) {
+        int i;
+        if (m->len <= NV_MAP_LINEAR) {
+            for (i = 0; i < m->len; i++) {
+                const char *ek = m->items[i].key;
+                if (nv_cstr_eq_len(ek, key, len)) {
+                    return i;
+                }
+            }
+            return -1;
+        }
+        nv_map_reindex(m, 16);
+    }
+    slot = h & (unsigned)m->mask;
+    while (m->index[slot]) {
+        int at = m->index[slot] - 1;
+        const char *ek = m->items[at].key;
+        if (nv_cstr_eq_len(ek, key, len)) {
+            return at;
+        }
+        slot = (slot + 1) & (unsigned)m->mask;
+    }
+    return -1;
+}
+
+static inline int nv_map_find(NvMap *m, const char *key) {
+    if (m->len == 0) {
+        return -1;
+    }
+    if (!m->index && m->len <= NV_MAP_LINEAR) {
+        int i;
+        for (i = 0; i < m->len; i++) {
+            const char *ek = m->items[i].key;
+            if (ek == key || (ek[0] == key[0] && strcmp(ek, key) == 0)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+    return nv_map_find_h(m, key, nv_key_hash(key));
+}
+
 #define NV_MAP_ORD_MIN 64
 
-/* The position list: its first int is the number of items it covers. */
-static int nv_map_nord(const NvMap *m) { return m->ord[0]; }
-static int *nv_map_ord_slots(NvMap *m) { return m->ord + 1; }
+static inline int nv_map_nord(const NvMap *m) { return m->ord[0]; }
+static inline int *nv_map_ord_slots(NvMap *m) { return m->ord + 1; }
 
-/* The position list follows the entry table when that grows. */
 static void nv_map_grow_ord(NvMap *m) {
-    int *ord;
+    int *ord, *oldOrd;
     if (!m->ord) {
         return;
     }
+    oldOrd = m->ord;
     ord = (int *)nv_alloc_atomic(sizeof(int) * ((size_t)m->cap + 1));
-    memcpy(ord, m->ord, sizeof(int) * ((size_t)nv_map_nord(m) + 1));
+    memcpy(ord, oldOrd, sizeof(int) * ((size_t)nv_map_nord(m) + 1));
     m->ord = ord;
+    nv_gc_free_large(oldOrd);
 }
 
-/* Called when the entry that was just appended breaks the key order of the
- * items: everything before it is in order, so it becomes the sorted part of
- * a position list and the new entry the pending one. */
 static void nv_map_unsort(NvMap *m) {
     int i;
     m->sorted = 0;
@@ -409,14 +558,12 @@ static void nv_map_unsort(NvMap *m) {
     }
 }
 
-static void nv_map_append(NvMap *m, const char *key, nv val) {
+static void nv_map_append_h(NvMap *m, const char *key, nv val, unsigned h, int haveHash) {
     unsigned slot;
-    if (m->len == m->cap) {
-        int cap = m->cap * 2;
-        NvEntry *items = (NvEntry *)nv_alloc(sizeof(NvEntry) * (size_t)cap);
-        memcpy(items, m->items, sizeof(NvEntry) * (size_t)m->len);
-        memset(items + m->len, 0, sizeof(NvEntry) * (size_t)(cap - m->len));
-        m->items = items;
+    if (NV_UNLIKELY(m->len == m->cap)) {
+        int cap = m->cap < 4 ? 4 : m->cap * 2;
+        nv_gc_realloc_buf((void **)&m->items, sizeof(NvEntry) * (size_t)m->len,
+                          sizeof(NvEntry) * (size_t)cap, NV_GC_SCAN);
         m->cap = cap;
         nv_map_grow_ord(m);
     }
@@ -428,46 +575,60 @@ static void nv_map_append(NvMap *m, const char *key, nv val) {
     }
     if (!m->index) {
         if (m->len <= NV_MAP_LINEAR) {
-            return;                      /* stays index free */
+            return;
         }
         nv_map_reindex(m, 16);
         return;
     }
-    if (NV_MAP_SLOTS_FOR(m->len) > m->mask + 1) {
+    if (NV_UNLIKELY(NV_MAP_SLOTS_FOR(m->len) > m->mask + 1)) {
         nv_map_reindex(m, m->mask + 1);
         return;
     }
-    slot = nv_key_hash(key) & (unsigned)m->mask;
+    slot = (haveHash ? h : nv_key_hash(key)) & (unsigned)m->mask;
     while (m->index[slot]) {
         slot = (slot + 1) & (unsigned)m->mask;
     }
     m->index[slot] = m->len;
 }
 
-/* `key` must outlive the map (string literal, class table, heap string that
- * the map itself keeps alive through this entry). */
 static void nv_map_set_static(NvMap *m, const char *key, nv val) {
-    int at = nv_map_find(m, key);
+    unsigned h = 0;
+    int haveHash = 0;
+    int at;
+    if (m->index || m->len >= NV_MAP_LINEAR) {
+        h = nv_key_hash(key);
+        haveHash = 1;
+        at = nv_map_find_h(m, key, h);
+    } else {
+        at = nv_map_find(m, key);
+    }
     if (at >= 0) {
         m->items[at].val = val;
         return;
     }
-    nv_map_append(m, key, val);
+    nv_map_append_h(m, key, val, h, haveHash);
 }
 
 static void nv_map_set(NvMap *m, const char *key, nv val) {
-    int at = nv_map_find(m, key);
+    size_t klen = strlen(key);
+    unsigned h = 0;
+    int haveHash = 0;
+    int at;
+    if (m->index || m->len >= NV_MAP_LINEAR) {
+        h = nv_key_hash_n(key, klen);
+        haveHash = 1;
+        at = nv_map_find_h(m, key, h);
+    } else {
+        at = nv_map_find(m, key);
+    }
     if (at >= 0) {
         m->items[at].val = val;
         return;
     }
-    nv_map_append(m, nv_strndup(key, strlen(key)), val);
+    nv_map_append_h(m, nv_strndup(key, klen), val, h, haveHash);
 }
 
-/* A map key is a NUL terminated string that outlives the map, so handing it
- * out means pointing at it - no copy of the bytes, and it goes straight back
- * into another map as a key without one either. */
-static nv nv_map_key_view(const char *key) {
+static inline nv nv_map_key_view(const char *key) {
     nv v = nv_new(NV_STR);
     v->flags = NV_F_STABLE;
     v->s = key;
@@ -475,24 +636,66 @@ static nv nv_map_key_view(const char *key) {
     return v;
 }
 
-/* The bytes a stable string points at outlive any map, so the entry can use
- * them as its key directly. */
-static void nv_map_set_key(NvMap *m, nv key, nv val) {
-    if (nv_type_of(key) == NV_STR && (key->flags & NV_F_STABLE)) {
-        nv_map_set_static(m, key->s, val);
+static inline void nv_map_set_key(NvMap *m, nv key, nv val) {
+    if (NV_LIKELY(nv_is_ptr(key) && key->type == NV_STR)) {
+        size_t klen = (size_t)key->slen;
+        unsigned h = 0;
+        int haveHash = 0;
+        int at;
+        if (m->index || m->len >= NV_MAP_LINEAR) {
+            h = nv_key_hash_n(key->s, klen);
+            haveHash = 1;
+        }
+        if (key->flags & NV_F_STABLE) {
+            at = haveHash ? nv_map_find_h(m, key->s, h) : nv_map_find(m, key->s);
+            if (at >= 0) {
+                m->items[at].val = val;
+                return;
+            }
+            nv_map_append_h(m, key->s, val, h, haveHash);
+            return;
+        }
+        at = haveHash ? nv_map_find_len(m, key->s, klen, h) : nv_map_find_len(m, key->s, klen, 0);
+        if (at >= 0) {
+            m->items[at].val = val;
+            return;
+        }
+        nv_map_append_h(m, nv_strndup(key->s, klen), val, h, haveHash);
         return;
     }
     nv_map_set(m, nv_display(key), val);
 }
 
-static nv nv_map_get(NvMap *m, const char *key) {
+static inline nv nv_map_get_str(NvMap *m, nv key) {
+    size_t klen = (size_t)key->slen;
+    int at;
+    if (m->len == 0) {
+        return 0;
+    }
+    if (!m->index && m->len <= NV_MAP_LINEAR) {
+        at = nv_map_find_len(m, key->s, klen, 0);
+    } else {
+        unsigned h = nv_key_hash_n(key->s, klen);
+        at = (key->flags & NV_F_STABLE) ? nv_map_find_h(m, key->s, h)
+                                        : nv_map_find_len(m, key->s, klen, h);
+    }
+    return at >= 0 ? m->items[at].val : 0;
+}
+
+static inline nv nv_map_get(NvMap *m, const char *key) {
     int at = nv_map_find(m, key);
     return at >= 0 ? m->items[at].val : 0;
 }
 
-static int nv_map_has(NvMap *m, const char *key) { return nv_map_find(m, key) >= 0; }
+static inline int nv_map_has(NvMap *m, const char *key) { return nv_map_find(m, key) >= 0; }
 
-/* The index slot that holds item `at`. */
+static inline int nv_map_has_val(NvMap *m, nv key) {
+    if (NV_LIKELY(nv_is_ptr(key) && key->type == NV_STR)) {
+        return nv_map_get_str(m, key) != 0;
+    }
+    return nv_map_find(m, nv_display(key)) >= 0;
+}
+
 static unsigned nv_map_slot_of(NvMap *m, int at) {
     unsigned slot = nv_key_hash(m->items[at].key) & (unsigned)m->mask;
     while (m->index[slot] != at + 1) {
@@ -501,8 +704,6 @@ static unsigned nv_map_slot_of(NvMap *m, int at) {
     return slot;
 }
 
-/* Empties the index slot `hole` of a linear probing table: the entries of
- * the run behind it that probed past it move up, so no lookup stops early. */
 static void nv_map_index_close(NvMap *m, unsigned hole) {
     unsigned next = (hole + 1) & (unsigned)m->mask;
     while (m->index[next]) {
@@ -518,16 +719,14 @@ static void nv_map_index_close(NvMap *m, unsigned hole) {
     m->index[hole] = 0;
 }
 
-/* Back to plain items in no particular order: the next read that shows the
- * order sorts them. */
 static void nv_map_drop_ord(NvMap *m) {
-    m->ord = 0;
+    if (m->ord) {
+        nv_gc_free_large(m->ord);
+        m->ord = 0;
+    }
     m->sorted = 0;
 }
 
-/* Taking an entry out costs the length of one probe run, not of the map: the
- * last entry fills the gap. The order of the entries is only ever shown
- * sorted (nv_map_order), so where an entry sits does not matter. */
 static void nv_map_remove(NvMap *m, const char *key) {
     int at = nv_map_find(m, key);
     int last;
@@ -536,7 +735,7 @@ static void nv_map_remove(NvMap *m, const char *key) {
     }
     last = m->len - 1;
     if (m->ord && (at != last || last < nv_map_nord(m))) {
-        nv_map_drop_ord(m);  /* keeping the list right would cost O(n) per removal */
+        nv_map_drop_ord(m);
     }
     if (m->index) {
         nv_map_index_close(m, nv_map_slot_of(m, at));
@@ -556,11 +755,8 @@ static int nv_entry_cmp(const void *a, const void *b) {
     return strcmp(((const NvEntry *)a)->key, ((const NvEntry *)b)->key);
 }
 
-/* Pending entries up to this many are put into the position list one by
- * one; more are cheaper to sort together with everything else. */
 #define NV_MAP_INSERT_MAX 32
 
-/* The first place in ord whose key is not below `key`. */
 static int nv_map_ord_lower_bound(NvMap *m, const char *key) {
     int low = 0;
     int high = nv_map_nord(m);
@@ -586,19 +782,20 @@ static void nv_map_ord_place_pending(NvMap *m) {
     }
 }
 
-static int nv_map_in_order(NvMap *m) { return m->ord ? nv_map_nord(m) == m->len : m->sorted; }
+static inline int nv_map_in_order(NvMap *m) { return m->ord ? nv_map_nord(m) == m->len : m->sorted; }
 
 static void nv_map_sort_items(NvMap *m) {
     qsort(m->items, (size_t)m->len, sizeof(NvEntry), nv_entry_cmp);
     m->sorted = 1;
-    m->ord = 0;
+    if (m->ord) {
+        nv_gc_free_large(m->ord);
+        m->ord = 0;
+    }
     if (m->index) {
         nv_map_reindex(m, m->mask + 1);
     }
 }
 
-/* Every read that exposes the order sorts first, and reads the entries
- * through nv_map_nth afterwards. */
 static void nv_map_order(NvMap *m) {
     if (nv_map_in_order(m)) {
         return;
@@ -610,24 +807,31 @@ static void nv_map_order(NvMap *m) {
     nv_map_sort_items(m);
 }
 
-/* The entry that is number `i` in key order; only valid after nv_map_order. */
-static NvEntry *nv_map_nth(NvMap *m, int i) { return m->items + (m->ord ? nv_map_ord_slots(m)[i] : i); }
+static inline NvEntry *nv_map_nth(NvMap *m, int i) { return m->items + (m->ord ? nv_map_ord_slots(m)[i] : i); }
 
-static nv nv_map(void) {
-    nv v = nv_new(NV_MAP);
-    v->m = nv_map_new();
-    return v;
+static inline nv nv_map_val_cap(int cap) {
+    NvMapBlock *b = (NvMapBlock *)nv_alloc_ptrs(sizeof(NvMapBlock));
+    b->val.type = NV_MAP;
+    b->val.owns = 0;
+    b->val.flags = 0;
+    b->val.slen = 0;
+    b->val.m = &b->map;
+    b->map.len = 0;
+    b->map.cap = cap < 0 ? 0 : cap;
+    b->map.items = b->map.cap > 0 ? (NvEntry *)nv_alloc_zero(sizeof(NvEntry) * (size_t)b->map.cap) : 0;
+    b->map.index = 0;
+    b->map.mask = 0;
+    b->map.sorted = 1;
+    b->map.ord = 0;
+    return &b->val;
 }
 
-static const char *nv_display(nv v);
+static inline nv nv_map(void) { return nv_map_val_cap(0); }
 
-/* Like nv_arr_of: the literal's size is known, so the entry table is right
- * the first time. */
 static nv nv_map_of(int pairs, ...) {
-    nv v = nv_new(NV_MAP);
+    nv v = nv_map_val_cap(pairs);
     va_list ap;
     int i;
-    v->m = nv_map_new_cap(pairs);
     va_start(ap, pairs);
     for (i = 0; i < pairs; i++) {
         nv k = va_arg(ap, nv);
@@ -637,6 +841,5 @@ static nv nv_map_of(int pairs, ...) {
     va_end(ap);
     return v;
 }
-
 
 #endif /* NV_DATA_H */

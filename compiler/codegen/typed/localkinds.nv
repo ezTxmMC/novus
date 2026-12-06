@@ -131,13 +131,16 @@ method markLocalKinds(string body, string params, bool unboxParams, map<string, 
     var flags = {}
     var loops = []
     var returns = []
+    var appends = []
+    var escaped = {}
     collectAssignments(body, names, values, flags, loops, returns)
+    collectArrayUsage(body, appends, escaped)
     var parameters = {}
     var intCandidates = {}
     var floatCandidates = {}
     bindParameters(params, unboxParams, prog, locals, parameters, intCandidates, floatCandidates)
     var view = analysisView(locals, flags)
-    inferClasses(names, values, loops, flags, parameters, prog, ctx, view, locals)
+    inferClasses(names, values, loops, appends, escaped, flags, parameters, prog, ctx, view, locals)
     var ints = inferIntLocals(names, values, flags, parameters, intCandidates, prog, ctx, view)
     var floats = inferFloatLocals(names, values, flags, parameters, floatCandidates, ints, prog, ctx, view)
     for (name in ints) {

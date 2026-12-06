@@ -21,7 +21,7 @@ static const char *nv_type_name(nv v) {
     case NV_MAP:
         return "map";
     case NV_OBJ:
-        return v->o->cls->name;
+        return v->cls->name;
     default:
         return "unknown";
     }
@@ -31,22 +31,10 @@ static const char *nv_type_name(nv v) {
  * showed up in every profile of code that puts numbers into strings. */
 static const char *nv_fmt_int(long long i) {
     char buf[24];
-    char *end = buf + sizeof(buf);
-    char *p = end;
-    unsigned long long u = i < 0 ? 0ULL - (unsigned long long)i : (unsigned long long)i;
-    char *out;
     size_t len;
-    *--p = 0;
-    do {
-        *--p = (char)('0' + (int)(u % 10ULL));
-        u /= 10ULL;
-    } while (u);
-    if (i < 0) {
-        *--p = '-';
-    }
-    len = (size_t)(end - p);
-    out = (char *)nv_alloc_atomic(len);
-    memcpy(out, p, len);
+    char *p = nv_fmt_int_buf(i, buf, &len);
+    char *out = (char *)nv_alloc_atomic(len + 1);
+    memcpy(out, p, len + 1);
     return out;
 }
 
@@ -113,7 +101,7 @@ static const void *nv_container_id(nv v) {
         return v->m;
     }
     if (nv_type_of(v) == NV_OBJ) {
-        return v->o;
+        return v;
     }
     return 0;
 }
@@ -126,12 +114,19 @@ static void nv_display_into(NvSb *sb, nv v) {
         return;
     }
     switch (nv_type_of(v)) {
-    case NV_INT:
-        nv_sb_add(sb, nv_fmt_int(nv_ival(v)));
+    case NV_INT: {
+        char ibuf[24];
+        size_t ilen;
+        char *ip = nv_fmt_int_buf(nv_ival(v), ibuf, &ilen);
+        nv_sb_addn(sb, ip, (int)ilen);
         break;
-    case NV_FLOAT:
-        nv_sb_add(sb, nv_fmt_float(nv_fval(v)));
+    }
+    case NV_FLOAT: {
+        char fbuf[64];
+        int flen = sprintf(fbuf, "%f", nv_fval(v));
+        nv_sb_addn(sb, fbuf, flen);
         break;
+    }
     case NV_BOOL:
         nv_sb_add(sb, nv_ival(v) ? "true" : "false");
         break;
@@ -162,23 +157,23 @@ static void nv_display_into(NvSb *sb, nv v) {
         nv_sb_addc(sb, '}');
         break;
     case NV_OBJ: {
-        const char *constName = nv_obj_name(v->o);
+        const char *constName = nv_obj_name(v);
         if (constName) {
             nv_sb_add(sb, constName);
             break;
         }
-        nv_sb_add(sb, v->o->cls->name);
+        nv_sb_add(sb, v->cls->name);
         nv_sb_addc(sb, '{');
         {
-            int count = nv_class_field_count(v->o->cls);
-            int *order = nv_field_order(v->o->cls, count);
+            int count = nv_class_field_count(v->cls);
+            int *order = nv_field_order(v->cls, count);
             for (i = 0; i < count; i++) {
                 if (i > 0) {
                     nv_sb_add(sb, ", ");
                 }
-                nv_sb_add(sb, nv_field_name_at(v->o->cls, order[i], 0));
+                nv_sb_add(sb, nv_field_name_at(v->cls, order[i], 0));
                 nv_sb_add(sb, ": ");
-                nv_display_into(sb, nv_fields(v->o)[order[i]]);
+                nv_display_into(sb, nv_obj_fields(v)[order[i]]);
             }
         }
         nv_sb_addc(sb, '}');
@@ -220,7 +215,7 @@ static const char *nv_data(nv v) {
     case NV_STR:
         return nv_display(v);
     case NV_OBJ: {
-        const char *constName = nv_obj_name(v->o);
+        const char *constName = nv_obj_name(v);
         return constName ? constName : "";
     }
     default:
@@ -338,11 +333,11 @@ static nv nv_coerce(nv v, const char *t) {
     return v;
 }
 
-static nv nv_coerce_int(nv v) { return nv_type_of(v) == NV_FLOAT ? nv_int(nv_d2i(nv_fval(v))) : v; }
+static inline nv nv_coerce_int(nv v) { return nv_type_of(v) == NV_FLOAT ? nv_int(nv_d2i(nv_fval(v))) : v; }
 
-static nv nv_coerce_float(nv v) { return nv_is_tagged(v) || nv_type_of(v) == NV_INT ? nv_float((double)nv_ival(v)) : v; }
+static inline nv nv_coerce_float(nv v) { return nv_is_tagged(v) || nv_type_of(v) == NV_INT ? nv_float((double)nv_ival(v)) : v; }
 
-static nv nv_coerce_string(nv v) {
+static inline nv nv_coerce_string(nv v) {
     int t = nv_type_of(v);
     return t == NV_STR || t == NV_NULL ? v : nv_str(nv_data(v));
 }

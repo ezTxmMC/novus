@@ -105,7 +105,9 @@ static void nv_json_skip_exponent(NvJsonCursor *cursor) {
 static nv nv_json_parse_number(NvJsonCursor *cursor) {
     int start = cursor->pos;
     int is_float = 0;
-    char *text;
+    size_t len;
+    char sbuf[64];
+    const char *text;
     if (nv_json_peek(cursor) == '-') {
         cursor->pos++;
     }
@@ -119,8 +121,32 @@ static nv nv_json_parse_number(NvJsonCursor *cursor) {
         is_float = 1;
         nv_json_skip_exponent(cursor);
     }
-    text = nv_strndup(cursor->text + start, (size_t)(cursor->pos - start));
-    return is_float ? nv_float(atof(text)) : nv_int(atoll(text));
+    len = (size_t)(cursor->pos - start);
+    /* Fast path for small decimal integers (zero heap allocation, no strtoll). */
+    if (!is_float && len > 0 && len <= 18) {
+        const char *p = cursor->text + start;
+        int neg = 0;
+        size_t i = 0;
+        long long acc = 0;
+        if (p[0] == '-') {
+            neg = 1;
+            i = 1;
+        }
+        if (i < len) {
+            for (; i < len; i++) {
+                acc = acc * 10 + (p[i] - '0');
+            }
+            return nv_int(neg ? -acc : acc);
+        }
+    }
+    if (len < sizeof(sbuf)) {
+        memcpy(sbuf, cursor->text + start, len);
+        sbuf[len] = 0;
+        text = sbuf;
+    } else {
+        text = nv_strndup(cursor->text + start, len);
+    }
+    return is_float ? nv_float(strtod(text, 0)) : nv_int(strtoll(text, 0, 10));
 }
 
 /* Reads true, false or null into *value: 1, or 0 when the text here is none of them. */

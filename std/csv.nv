@@ -27,8 +27,16 @@ method parseWith(string text, string separator): array<object> {
             continue
         }
         if (c != "\n" && c != "\r") {
-            field = field + c
+            var start = i
             i = i + 1
+            while (i < n) {
+                var ch = text.charAt(i)
+                if (ch == separator || ch == "\"" || ch == "\n" || ch == "\r") {
+                    break
+                }
+                i = i + 1
+            }
+            field = field + text.substring(start, i)
             continue
         }
         if (c == "\r" && i + 1 < n && text.charAt(i + 1) == "\n") {
@@ -81,7 +89,7 @@ method stringifyWith(array<object> rows, string separator): string {
 }
 
 method quote(string value, string separator): string {
-    if (value.contains(separator) || value.contains("\"") || value.contains("\n")) {
+    if (value.contains(separator) || value.contains("\"") || value.contains("\n") || value.contains("\r")) {
         return "\"" + value.replace("\"", "\"\"") + "\""
     }
     return value

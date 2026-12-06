@@ -116,6 +116,9 @@ method copy(array<object> items): array<object> {
 // Splits into chunks of `size` elements.
 method chunk(array<object> items, integer size): array<object> {
     var out = []
+    if (size <= 0) {
+        return out
+    }
     var i = 0
     while (i < items.length()) {
         out.append(slice(items, i, i + size))

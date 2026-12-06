@@ -40,11 +40,9 @@ static void nv_init_args(int argc, char **argv) {
     nv_gc_add_root(nv_char_table, sizeof(nv_char_table));
     nv_gc_add_root(&nv_args_global, sizeof(nv_args_global));
     for (i = 0; i < 256; i++) {
-        char c = (char)i;
-        nv v = nv_new(NV_STR);
-        v->flags = NV_F_STABLE;
-        v->s = nv_strndup(&c, 1);
-        v->slen = 1;
+        char *bytes;
+        nv v = nv_str_alloc_fused(1, &bytes);
+        bytes[0] = (char)i;
         nv_char_table[i] = v;
     }
     nv_empty_str_val.s = "";

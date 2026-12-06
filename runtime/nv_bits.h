@@ -34,11 +34,10 @@ static nv nv_shl(nv l, nv r) {
     long long value = nv_bit_operand(l, "<<");
     long long count = nv_bit_operand(r, "<<");
     if (count < 0) {
-        count = -count;
-        if (count >= 64) {
+        if (count <= -64) {
             return nv_int(value < 0 ? -1 : 0);
         }
-        return nv_int(value >> count);
+        return nv_int(value >> (-count));
     }
     if (count >= 64) {
         return nv_int(0);
@@ -51,11 +50,10 @@ static nv nv_shr(nv l, nv r) {
     long long value = nv_bit_operand(l, ">>");
     long long count = nv_bit_operand(r, ">>");
     if (count < 0) {
-        count = -count;
-        if (count >= 64) {
+        if (count <= -64) {
             return nv_int(0);
         }
-        return nv_int((long long)((unsigned long long)value << count));
+        return nv_int((long long)((unsigned long long)value << (-count)));
     }
     if (count >= 64) {
         return nv_int(value < 0 ? -1 : 0);
@@ -139,29 +137,37 @@ static nv nv_bits_mask(nv value, nv count) {
     if (bits >= 64) {
         return nv_int(nv_bit_operand(value, "mask"));
     }
-    return nv_int(nv_bit_operand(value, "mask") & (((long long)1 << bits) - 1));
+    return nv_int((long long)((unsigned long long)nv_bit_operand(value, "mask") & ((1ULL << bits) - 1ULL)));
 }
 
 /* How many bits are set. */
 static nv nv_bits_count_ones(nv v) {
     unsigned long long value = (unsigned long long)nv_bit_operand(v, "countOnes");
+#ifdef __GNUC__
+    return nv_int(__builtin_popcountll(value));
+#else
     int n = 0;
     while (value) {
         n += (int)(value & 1);
         value >>= 1;
     }
     return nv_int(n);
+#endif
 }
 
 /* The position of the highest set bit, -1 for zero. */
 static nv nv_bits_highest(nv v) {
     unsigned long long value = (unsigned long long)nv_bit_operand(v, "highestBit");
+#ifdef __GNUC__
+    return nv_int(value ? 63 - __builtin_clzll(value) : -1);
+#else
     int n = -1;
     while (value) {
         value >>= 1;
         n++;
     }
     return nv_int(n);
+#endif
 }
 
 

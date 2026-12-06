@@ -264,17 +264,12 @@ static nv nv_coerce_numeric_field(NvClass *c, int at, nv v) {
     return v;
 }
 
-/* Value, object header and field slots live in one heap block. */
-typedef struct NvObjBlock {
-    NvVal val;
-    NvObj obj;
-} NvObjBlock;
-
+/* Value header + field slots live in one NV_GC_PTRS heap block (no NvObj indirection). */
 static nv nv_new_object_of(NvClass *c);
 
 /* Class pointer cached per call site: the name lookup happens once. */
-static nv nv_new_object_cached(NvClass **cache, const char *className) {
-    if (!*cache) {
+static inline nv nv_new_object_cached(NvClass **cache, const char *className) {
+    if (NV_UNLIKELY(!*cache)) {
         *cache = nv_find_class(className);
         if (!*cache) {
             nv_error("unknown class '%s'", className);
@@ -291,33 +286,44 @@ static nv nv_new_object(const char *className) {
     return nv_new_object_of(c);
 }
 
-static nv nv_new_object_of(NvClass *c) {
-    NvObjBlock *b;
+static inline nv nv_new_object_of(NvClass *c) {
+    nv v;
     int nfields;
-    if (c->isAbstract) {
+    if (NV_UNLIKELY(c->isAbstract)) {
         nv_error("cannot instantiate abstract class '%s'", c->name);
     }
     nfields = nv_class_field_count(c);
     /* enum objects carry their constant name in one slot behind the fields */
-    b = (NvObjBlock *)nv_alloc(sizeof(NvObjBlock) +
-                               sizeof(nv) * (size_t)(nfields < 1 ? 1 : nfields) +
-                               (c->isEnum ? sizeof(const char *) : 0));
-    b->val.type = NV_OBJ;
-    b->val.owns = 0;
-    b->val.flags = 0;
-    b->val.slen = 0;
-    b->val.o = &b->obj;
-    b->obj.cls = c;
-    nv_init_fields(c, nv_fields(&b->obj));
-    if (c->isEnum) {
-        *(const char **)(nv_fields(&b->obj) + nfields) = 0;
+    v = (nv)nv_alloc_ptrs(sizeof(NvVal) +
+                          sizeof(nv) * (size_t)(nfields < 1 ? 1 : nfields) +
+                          (c->isEnum ? sizeof(const char *) : 0));
+    v->type = NV_OBJ;
+    v->owns = 0;
+    v->flags = 0;
+    v->slen = 0;
+    v->cls = c;
+    nv_init_fields(c, nv_obj_fields(v));
+    if (NV_UNLIKELY(c->isEnum)) {
+        *(const char **)(nv_obj_fields(v) + nfields) = 0;
     }
-    return &b->val;
+    return v;
+}
+
+/* Fast object allocation without default-field memcpy: used by compiler-emitted
+ * positional constructors that immediately initialize every slot. */
+static inline nv nv_alloc_object_raw(NvClass *c, int nfields) {
+    nv v = (nv)nv_alloc_ptrs(sizeof(NvVal) + sizeof(nv) * (size_t)(nfields < 1 ? 1 : nfields));
+    v->type = NV_OBJ;
+    v->owns = 0;
+    v->flags = 0;
+    v->slen = 0;
+    v->cls = c;
+    return v;
 }
 
 static nv nv_construct_obj(nv obj, nv *args, int n) {
-    NvClass *c = obj->o->cls;
-    if (!c->ctorResolved) {
+    NvClass *c = obj->cls;
+    if (NV_UNLIKELY(!c->ctorResolved)) {
         NvClass *walk = c;
         int guard = 0;
         while (walk && guard++ < 64) {
@@ -336,7 +342,7 @@ static nv nv_construct_obj(nv obj, nv *args, int n) {
     /* no constructor: positional field initialization (base fields first) */
     {
         int count = nv_class_field_count(c);
-        nv *slots = nv_fields(obj->o);
+        nv *slots = nv_obj_fields(obj);
         int k;
         nv_class_layout(c);
         for (k = 0; k < n && k < count; k++) {
@@ -410,11 +416,11 @@ static nv nv_new_object_fields_cached(NvClass **cache, const char *className, in
     for (i = 0; i < n; i++) {
         const char *name = va_arg(ap, const char *);
         nv val = va_arg(ap, nv);
-        int at = nv_field_index(obj->o->cls, name);
+        int at = nv_field_index(obj->cls, name);
         if (at < 0) {
-            nv_error("no field '%s' on %s", name, obj->o->cls->name);
+            nv_error("no field '%s' on %s", name, obj->cls->name);
         }
-        nv_fields(obj->o)[at] = nv_coerce_numeric_field(obj->o->cls, at, val);
+        nv_obj_fields(obj)[at] = nv_coerce_numeric_field(obj->cls, at, val);
     }
     va_end(ap);
     return obj;
@@ -428,11 +434,11 @@ static nv nv_new_object_fields(const char *className, int n, ...) {
     for (i = 0; i < n; i++) {
         const char *name = va_arg(ap, const char *);
         nv val = va_arg(ap, nv);
-        int at = nv_field_index(obj->o->cls, name);
+        int at = nv_field_index(obj->cls, name);
         if (at < 0) {
-            nv_error("no field '%s' on %s", name, obj->o->cls->name);
+            nv_error("no field '%s' on %s", name, obj->cls->name);
         }
-        nv_fields(obj->o)[at] = nv_coerce_numeric_field(obj->o->cls, at, val);
+        nv_obj_fields(obj)[at] = nv_coerce_numeric_field(obj->cls, at, val);
     }
     va_end(ap);
     return obj;
@@ -440,7 +446,7 @@ static nv nv_new_object_fields(const char *className, int n, ...) {
 
 static void nv_enum_add(const char *enumName, const char *constName, nv obj) {
     NvClass *c = nv_find_class(enumName);
-    *(const char **)(nv_fields(obj->o) + nv_class_field_count(obj->o->cls)) = constName;
+    *(const char **)(nv_obj_fields(obj) + nv_class_field_count(obj->cls)) = constName;
     nv_map_set(c->constants, constName, obj);
     nv_arr_push(c->constantOrder, obj);
 }

@@ -8,7 +8,7 @@
 
 static nv nv_path_join_args(nv *args, int n) {
     NvSb sb;
-    int i, len;
+    int i;
     nv_sb_init(&sb);
     for (i = 0; i < n; i++) {
         const char *p = nv_display(args[i]);
@@ -20,8 +20,7 @@ static nv nv_path_join_args(nv *args, int n) {
         }
         nv_sb_add(&sb, p);
     }
-    len = sb.len;
-    return nv_str_own(nv_sb_finish(&sb), len);
+    return nv_sb_finish_val(&sb);
 }
 
 static nv nv_path_join(int n, ...) {
@@ -33,7 +32,7 @@ static nv nv_path_join(int n, ...) {
         args[i] = va_arg(ap, nv);
     }
     va_end(ap);
-    return nv_path_join_args(args, n);
+    return nv_path_join_args(args, i);
 }
 
 /* Paths reported by the runtime use forward slashes on every platform. */
@@ -148,7 +147,7 @@ static nv nv_path_normalize(nv p) {
     int lens[1024];
     int n = 0, i = 0, len = (int)strlen(s), k;
     NvSb sb;
-    int rooted = 0, out;
+    int rooted = 0;
     char drive[3] = {0, 0, 0};
     if (isalpha((unsigned char)s[0]) && s[1] == ':') {
         drive[0] = s[0];
@@ -204,8 +203,7 @@ static nv nv_path_normalize(nv p) {
     if (sb.len == 0) {
         nv_sb_addc(&sb, '.');
     }
-    out = sb.len;
-    return nv_str_own(nv_sb_finish(&sb), out);
+    return nv_sb_finish_val(&sb);
 }
 
 static nv nv_path_absolute_of(nv p) {

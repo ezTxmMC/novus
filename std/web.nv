@@ -884,7 +884,20 @@ method readFrom(NvhConn conn, map<string, object> conns): integer {
     }
     var length = 0
     if (headers.has("content-length")) {
-        length = parseInt(headers["content-length"])
+        var rawLen = headers["content-length"]
+        if (rawLen == "" || rawLen.startsWith("-")) {
+            respond(conn, "GET", 400, "text/plain", "invalid content-length")
+            return 0
+        }
+        length = parseInt(rawLen)
+        if (length < 0) {
+            respond(conn, "GET", 400, "text/plain", "invalid content-length")
+            return 0
+        }
+        if (length > MAX_BODY_BYTES) {
+            respond(conn, "GET", 413, "text/plain", "payload too large")
+            return 0
+        }
     }
     if (bytes.size(buffer) < end + 4 + length) {
         return 0
@@ -895,11 +908,28 @@ method readFrom(NvhConn conn, map<string, object> conns): integer {
     return 0
 }
 
+private final MAX_BODY_BYTES = 16777216
 private final HTTP_OK = 200
 private final HTTP_NOT_FOUND = 404
 private final HTTP_NOT_ALLOWED = 405
 private final HTTP_FAILED = 500
 private final HTML_TYPE = "text/html; charset=utf-8"
+
+private final HTTP_REASONS = {
+    200: "OK", 204: "No Content", 400: "Bad Request", 403: "Forbidden",
+    404: "Not Found", 405: "Method Not Allowed", 413: "Payload Too Large",
+    431: "Request Header Fields Too Large", 500: "Internal Server Error"
+}
+
+private final MIME_TYPES = {
+    ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8", ".json": "application/json",
+    ".txt": "text/plain; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
+    ".ico": "image/x-icon", ".woff": "font/woff", ".woff2": "font/woff2",
+    ".wasm": "application/wasm", ".pdf": "application/pdf", ".xml": "application/xml"
+}
 
 method dispatch(NvhConn conn, string verb, string target, string body, map<string, object> conns): integer {
     var where = target
@@ -909,7 +939,7 @@ method dispatch(NvhConn conn, string verb, string target, string body, map<strin
         where = target.substring(0, q)
         query = target.substring(q + 1, target.length())
     }
-    where = urlDecode(where)
+    where = urlDecodePath(where)
     var params = parseQuery(query)
     if (where == "/_nvh/event") {
         if (verb != "POST") {
@@ -996,9 +1026,8 @@ method respond(NvhConn conn, string verb, integer status, string kind, string bo
 }
 
 method reason(integer status): string {
-    var reasons = {200: "OK", 204: "No Content", 400: "Bad Request", 500: "Internal Server Error", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed", 431: "Request Header Fields Too Large"}
-    if (reasons.has(status)) {
-        return reasons[status]
+    if (HTTP_REASONS.has(status)) {
+        return HTTP_REASONS[status]
     }
     return "Status"
 }
@@ -1077,8 +1106,7 @@ method flush(map<string, object> conns): integer {
             }
             if (written >= size) {
                 c.output("")
-            }
-            if (written < size) {
+            } else if (written > 0) {
                 c.output(bytes.slice(c.output(), written, size))
             }
         }
@@ -1134,7 +1162,7 @@ method newViewId(): string {
 // --- files ---------------------------------------------------------------------
 
 method serveFile(NvhConn conn, string verb, string rel, string dir): bool {
-    if (rel.contains("..") || rel.contains(chr(92))) {
+    if (rel.contains("..") || rel.contains(chr(92)) || rel.contains(chr(0))) {
         return false
     }
     var file = path.join(dir, rel)
@@ -1144,21 +1172,26 @@ method serveFile(NvhConn conn, string verb, string rel, string dir): bool {
     if (os.isFile(file) == false) {
         return false
     }
-    respond(conn, verb, 200, mimeType(file), os.readFile(file))
+    var rootReal = os.realpath(dir)
+    var fileReal = os.realpath(file)
+    if (rootReal == "" || fileReal == "") {
+        return false
+    }
+    var prefix = rootReal
+    if (prefix.endsWith("/") == false) {
+        prefix = prefix + "/"
+    }
+    if (fileReal != rootReal && fileReal.startsWith(prefix) == false) {
+        return false
+    }
+    respond(conn, verb, 200, mimeType(fileReal), os.readFile(fileReal))
     return true
 }
 
 method mimeType(string file): string {
-    var types = {".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8",
-        ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-        ".mjs": "text/javascript; charset=utf-8", ".json": "application/json",
-        ".txt": "text/plain; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
-        ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
-        ".ico": "image/x-icon", ".woff": "font/woff", ".woff2": "font/woff2",
-        ".wasm": "application/wasm", ".pdf": "application/pdf", ".xml": "application/xml"}
     var ext = path.extension(file).toLower()
-    if (types.has(ext)) {
-        return types[ext]
+    if (MIME_TYPES.has(ext)) {
+        return MIME_TYPES[ext]
     }
     return "application/octet-stream"
 }
@@ -1210,9 +1243,18 @@ method parseQuery(string query): map<string, string> {
     return out
 }
 
-// %XX escapes and + as a space.
+// %XX escapes only (for URL paths where '+' is a literal character).
+method urlDecodePath(string s): string {
+    return urlDecodeWith(s, false)
+}
+
+// %XX escapes and + as a space (for query strings).
 method urlDecode(string s): string {
-    if (s.contains("%") == false && s.contains("+") == false) {
+    return urlDecodeWith(s, true)
+}
+
+method urlDecodeWith(string s, bool plusAsSpace): string {
+    if (s.contains("%") == false && (plusAsSpace == false || s.contains("+") == false)) {
         return s
     }
     var out = []
@@ -1220,7 +1262,7 @@ method urlDecode(string s): string {
     var n = s.length()
     while (i < n) {
         var c = s.charAt(i)
-        if (c == "+") {
+        if (plusAsSpace && c == "+") {
             out.append(" ")
             i = i + 1
             continue

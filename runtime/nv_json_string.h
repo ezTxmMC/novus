@@ -22,7 +22,7 @@ static void nv_json_add_code_point(NvSb *sb, unsigned code) {
 /* A string failure frees the half built text first: the error unwinds
  * without returning, and the builder is not collected memory. */
 static void nv_json_string_fail(const NvJsonCursor *cursor, NvSb *sb, const char *what) {
-    free(sb->buf);
+    nv_sb_free(sb);
     nv_json_fail(cursor, what);
 }
 
@@ -98,9 +98,24 @@ static void nv_json_string_step(NvJsonCursor *cursor, NvSb *sb) {
 
 static nv nv_json_parse_string(NvJsonCursor *cursor) {
     NvSb sb;
-    int len;
-    nv_sb_init(&sb);
+    const char *text = cursor->text;
+    int start, p;
     cursor->pos++; /* opening quote */
+    start = cursor->pos;
+    p = start;
+    /* Fast path: unescaped JSON string (common case) -> single fused allocation, zero NvSb. */
+    while (text[p] && text[p] != '"' && text[p] != '\\') {
+        p++;
+    }
+    if (NV_LIKELY(text[p] == '"')) {
+        cursor->pos = p + 1;
+        return nv_strn(text + start, p - start);
+    }
+    nv_sb_init(&sb);
+    if (p > start) {
+        nv_sb_addn(&sb, text + start, p - start);
+        cursor->pos = p;
+    }
     while (nv_json_peek(cursor) && nv_json_peek(cursor) != '"') {
         nv_json_string_step(cursor, &sb);
         cursor->pos++;
@@ -109,8 +124,7 @@ static nv nv_json_parse_string(NvJsonCursor *cursor) {
         nv_json_string_fail(cursor, &sb, nv_json_at_end(cursor) ? "unterminated string" : "NUL byte in string");
     }
     cursor->pos++;
-    len = sb.len;
-    return nv_str_own(nv_sb_finish(&sb), len);
+    return nv_sb_finish_val(&sb);
 }
 
 #endif /* NV_JSON_STRING_H */

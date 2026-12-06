@@ -38,6 +38,228 @@ method genBlock(string block, string indent, map<string, string> prog, map<strin
     return joinParts(parts)
 }
 
+// Loop-body class-guard specialization: hoists a single `nv_is_obj_of` check
+// for 1..4 class-guessed locals that are accessed at least twice in a leaf
+// loop body, turning repeated field/method accesses into direct slot loads and
+// stores while preserving exact dynamic behavior in the fallback branch.
+method genLoopBlock(string block, string indent, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    if (isTypedContext(ctx) == false || hasCBlock(block)) {
+        return genBlock(block, indent, prog, ctx, locals)
+    }
+    var blockVars = {}
+    var parts = []
+    var i = 1
+    var blockCount = nodeCount(block)
+    // Emit leading class-guessed local declarations (e.g. `var c = bodies[j]`)
+    // so they can be included in the guard right below.
+    while (i < blockCount) {
+        var at = nodeChild(block, i)
+        var stmt = at
+        if (nodeHead(at) == "at") {
+            stmt = nodeChild(at, 2)
+        }
+        if (isPrologueClassVar(stmt, locals) == false) {
+            break
+        }
+        if (nodeHead(at) == "at") {
+            ctx["pos"] = nodeChild(at, 1)
+        }
+        parts.append(genStatement(stmt, indent, prog, ctx, locals, blockVars))
+        i = i + 1
+    }
+    if (i >= blockCount || tailHasLoop(block, i) || tailWritesAny(block, i, blockVars)) {
+        parts.append(genBlockSlice(block, i, indent, prog, ctx, locals, blockVars))
+        forgetBlockLocals(locals, blockVars)
+        return joinParts(parts)
+    }
+    var candidates = loopGuardCandidates(block, i, prog, locals)
+    if (candidates.length() == 0) {
+        parts.append(genBlockSlice(block, i, indent, prog, ctx, locals, blockVars))
+        forgetBlockLocals(locals, blockVars)
+        return joinParts(parts)
+    }
+    var checks = []
+    for (v in candidates) {
+        var cls = locals["cls:" + v]
+        checks.append("nv_is_obj_of(" + locals[v] + ", nv_cls_" + cls + ")")
+        locals["exact:" + v] = cls
+    }
+    var savedPos = ctx["pos"]
+    var fastVars = {}
+    var fastBody = genBlockSlice(block, i, indent + INDENT_STEP, prog, ctx, locals, fastVars)
+    forgetBlockLocals(locals, fastVars)
+    for (v in candidates) {
+        locals.remove("exact:" + v)
+    }
+    ctx["pos"] = savedPos
+    var slowVars = {}
+    var slowBody = genBlockSlice(block, i, indent + INDENT_STEP, prog, ctx, locals, slowVars)
+    forgetBlockLocals(locals, slowVars)
+    parts.append(indent + "if (NV_LIKELY(" + checks.join(" && ") + ")) {" + nl())
+    parts.append(fastBody)
+    parts.append(indent + "} else {" + nl())
+    parts.append(slowBody)
+    parts.append(indent + "}" + nl())
+    forgetBlockLocals(locals, blockVars)
+    return joinParts(parts)
+}
+
+method genBlockSlice(string block, integer from, string indent, map<string, string> prog, map<string, string> ctx, map<string, string> locals, map<string, string> blockVars): string {
+    var parts = []
+    var i = from
+    var blockCount = nodeCount(block)
+    while (i < blockCount) {
+        var at = nodeChild(block, i)
+        var stmt = at
+        if (nodeHead(at) == "at") {
+            ctx["pos"] = nodeChild(at, 1)
+            stmt = nodeChild(at, 2)
+        }
+        parts.append(genStatement(stmt, indent, prog, ctx, locals, blockVars))
+        i = i + 1
+    }
+    return joinParts(parts)
+}
+
+method isPrologueClassVar(string stmt, map<string, string> locals): bool {
+    if (isList(stmt) == false) {
+        return false
+    }
+    var head = nodeHead(stmt)
+    if (head == "var" && nodeCount(stmt) > 2) {
+        return locals.has("cls:" + nodeChild(stmt, 1))
+    }
+    if (head == "tvar" && nodeCount(stmt) > 3) {
+        return locals.has("cls:" + nodeChild(stmt, 2))
+    }
+    return false
+}
+
+method tailHasLoop(string block, integer from): bool {
+    var i = from
+    var count = nodeCount(block)
+    while (i < count) {
+        var child = nodeChild(block, i)
+        if (child.contains("(while ") || child.contains("(forin ")) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+method tailWritesAny(string block, integer from, map<string, string> vars): bool {
+    for (name in vars.keys()) {
+        if (tailWritesVar(block, from, name)) {
+            return true
+        }
+    }
+    return false
+}
+
+method tailWritesVar(string block, integer from, string name): bool {
+    var i = from
+    var count = nodeCount(block)
+    while (i < count) {
+        if (nodeWritesVar(nodeChild(block, i), name)) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+method nodeWritesVar(string node, string name): bool {
+    if (node.contains(name) == false || isList(node) == false) {
+        return false
+    }
+    var head = nodeHead(node)
+    if (head == "str" || head == "craw") {
+        return false
+    }
+    if ((head == "var" || head == "assign" || head == "forin") && nodeCount(node) > 1 && nodeChild(node, 1) == name) {
+        return true
+    }
+    if (head == "tvar" && nodeCount(node) > 2 && nodeChild(node, 2) == name) {
+        return true
+    }
+    var i = 1
+    var count = nodeCount(node)
+    while (i < count) {
+        if (nodeWritesVar(nodeChild(node, i), name)) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+method loopGuardCandidates(string block, integer from, map<string, string> prog, map<string, string> locals): array<string> {
+    var out = []
+    for (key in locals.keys()) {
+        if (key.startsWith("cls:") == false) {
+            continue
+        }
+        var name = key.substring(4, key.length())
+        if (locals.has(name) == false || locals.has("exact:" + name)) {
+            continue
+        }
+        var cls = locals[key]
+        if (prog.has("class:" + cls) == false) {
+            continue
+        }
+        if (tailWritesVar(block, from, name)) {
+            continue
+        }
+        var hits = 0
+        var i = from
+        var count = nodeCount(block)
+        while (i < count) {
+            hits = hits + nodeMemberAccessCount(nodeChild(block, i), name, cls, prog)
+            i = i + 1
+        }
+        if (hits >= 2) {
+            out.append(name)
+            if (out.length() >= 4) {
+                return out
+            }
+        }
+    }
+    return out
+}
+
+method nodeMemberAccessCount(string node, string name, string cls, map<string, string> prog): integer {
+    if (node.contains(name) == false || isList(node) == false) {
+        return 0
+    }
+    var head = nodeHead(node)
+    if (head == "str" || head == "craw") {
+        return 0
+    }
+    var count = 0
+    var n = nodeCount(node)
+    if (head == "mcall" && n >= 3 && nodeChild(node, 1) == name) {
+        var member = nodeChild(node, 2)
+        if (n == 3 && (fieldSlot(prog, cls, member) >= 0 || prog.has("mraw:" + cls + "." + member + "/0"))) {
+            count = count + 1
+        }
+        if (n == 4 && fieldSlot(prog, cls, member) >= 0) {
+            count = count + 1
+        }
+    }
+    if (head == "mget" && n == 3 && nodeChild(node, 1) == name) {
+        if (fieldSlot(prog, cls, nodeChild(node, 2)) >= 0) {
+            count = count + 1
+        }
+    }
+    var i = 1
+    while (i < n) {
+        count = count + nodeMemberAccessCount(nodeChild(node, i), name, cls, prog)
+        i = i + 1
+    }
+    return count
+}
+
 method forgetBlockLocals(map<string, string> locals, map<string, string> blockVars) {
     for (name in blockVars.keys()) {
         if (blockVars[name] == LOCAL_NEW) {

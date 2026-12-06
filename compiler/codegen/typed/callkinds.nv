@@ -84,6 +84,23 @@ method fieldReadKind(string node, map<string, string> prog, map<string, string> 
     return kindOfType(fieldType(prog, cls, nodeChild(node, 2)))
 }
 
+// The unboxed worker return kind of an arity-0 class method `cls.name()`, "" if none.
+method classMethodRawKind(string node, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    var target = nodeChild(node, 1)
+    if (isIdentAtom(target) == false && target != "this") {
+        return KIND_NONE
+    }
+    var cls = classOf(target, prog, ctx, locals)
+    if (cls == "") {
+        return KIND_NONE
+    }
+    var key = "mraw:" + cls + "." + nodeChild(node, 2) + "/0"
+    if (prog.has(key)) {
+        return prog[key]
+    }
+    return KIND_NONE
+}
+
 method methodCallKind(string node, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
     if (isTypedContext(ctx) == false) {
         return KIND_NONE
@@ -93,7 +110,11 @@ method methodCallKind(string node, map<string, string> prog, map<string, string>
         return moduleCallKind(node, prog)
     }
     if (nodeCount(node) == 3) {
-        return fieldReadKind(node, prog, ctx, locals)
+        var fkind = fieldReadKind(node, prog, ctx, locals)
+        if (fkind != KIND_NONE) {
+            return fkind
+        }
+        return classMethodRawKind(node, prog, ctx, locals)
     }
     return KIND_NONE
 }

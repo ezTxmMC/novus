@@ -14,7 +14,7 @@ FIRST_COMPLETION_MS = 400
 WARM_COMPLETION_P95_MS = 50
 PARSE_50KB_MS = 15
 MEMORY_MB = 150
-PARSE_FILE = 'compiler/nvh/nvh.nv'
+PARSE_FILE = 'std/web.nv'
 OPTIONS = {'novus': {'check': {'mode': 'off'}}}
 
 

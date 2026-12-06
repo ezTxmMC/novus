@@ -14,7 +14,7 @@
  * needs an odd modulus - an RSA modulus always is - and replaces the
  * division a modexp would otherwise do per step. */
 
-#define NV_BN_LIMBS 64 /* 2048 bits, twice what a 1024 bit key needs */
+#define NV_BN_LIMBS 72 /* 2304 bits: full 2048-bit RSA modulus + Montgomery/division headroom */
 
 typedef struct {
     unsigned int limb[NV_BN_LIMBS];
@@ -46,7 +46,7 @@ static void nv_bn_from_bytes(NvBn *a, const unsigned char *bytes, int len) {
         int index = (len - 1 - i) / 4;
         int shift = ((len - 1 - i) % 4) * 8;
         if (index >= NV_BN_LIMBS) {
-            break;
+            continue;
         }
         a->limb[index] |= (unsigned int)bytes[i] << shift;
         if (index + 1 > a->len) {
@@ -214,8 +214,12 @@ static void nv_bn_divmod(NvBn *quotient, NvBn *remainder, const NvBn *a, const N
     nv_bn_zero(&q);
     nv_bn_zero(&r);
     if (nv_bn_is_zero(m)) {
-        *quotient = q;
-        *remainder = r;
+        if (quotient) {
+            *quotient = q;
+        }
+        if (remainder) {
+            *remainder = r;
+        }
         return;
     }
     for (i = nv_bn_bits(a) - 1; i >= 0; i--) {
@@ -274,8 +278,8 @@ static unsigned int nv_mont_n0inv(unsigned int n0) {
 static int nv_mont_init(NvMont *mont, const NvBn *n) {
     NvBn r;
     int i;
-    if (n->len == 0 || (n->limb[0] & 1) == 0) {
-        return -1; /* Montgomery needs an odd modulus */
+    if (n->len == 0 || n->len > NV_BN_LIMBS - 2 || (n->limb[0] & 1) == 0) {
+        return -1; /* Montgomery needs an odd modulus within limb headroom */
     }
     mont->n = *n;
     mont->len = n->len;
@@ -351,34 +355,44 @@ static void nv_mont_mul(NvBn *out, const NvBn *a, const NvBn *b, const NvMont *m
     }
 }
 
-/* out = base^exponent mod n, square and multiply in the Montgomery domain. */
-static void nv_bn_modexp(NvBn *out, const NvBn *base, const NvBn *exponent, const NvBn *n) {
-    NvMont mont;
+/* out = base^exponent * R mod n (stays in the Montgomery domain). */
+static void nv_bn_modexp_mont_in(NvBn *out, const NvBn *base, const NvBn *exponent,
+                                 const NvMont *mont) {
     NvBn reduced;
     NvBn one;
     NvBn acc;
     NvBn factor;
     int i;
-    if (nv_mont_init(&mont, n) != 0) {
-        nv_bn_from_u32(out, 0);
-        return;
-    }
-    nv_bn_mod(&reduced, base, n);
+    nv_bn_mod(&reduced, base, &mont->n);
     nv_bn_from_u32(&one, 1);
-    nv_mont_mul(&acc, &one, &mont.rr, &mont);     /* 1 in the domain */
-    nv_mont_mul(&factor, &reduced, &mont.rr, &mont); /* base in the domain */
+    nv_mont_mul(&acc, &one, &mont->rr, mont);        /* 1 in the domain */
+    nv_mont_mul(&factor, &reduced, &mont->rr, mont); /* base in the domain */
     for (i = 0; i < nv_bn_bits(exponent); i++) {
         if (nv_bn_bit(exponent, i)) {
             NvBn product;
-            nv_mont_mul(&product, &acc, &factor, &mont);
+            nv_mont_mul(&product, &acc, &factor, mont);
             acc = product;
         }
         {
             NvBn squared;
-            nv_mont_mul(&squared, &factor, &factor, &mont);
+            nv_mont_mul(&squared, &factor, &factor, mont);
             factor = squared;
         }
     }
+    *out = acc;
+}
+
+/* out = base^exponent mod n, square and multiply in the Montgomery domain. */
+static void nv_bn_modexp(NvBn *out, const NvBn *base, const NvBn *exponent, const NvBn *n) {
+    NvMont mont;
+    NvBn one;
+    NvBn acc;
+    if (nv_mont_init(&mont, n) != 0) {
+        nv_bn_from_u32(out, 0);
+        return;
+    }
+    nv_bn_modexp_mont_in(&acc, base, exponent, &mont);
+    nv_bn_from_u32(&one, 1);
     nv_mont_mul(out, &acc, &one, &mont); /* back out of the domain */
 }
 
@@ -399,12 +413,15 @@ static unsigned int nv_bn_mod_u32(const NvBn *a, unsigned int m) {
     return (unsigned int)rest;
 }
 
-/* Miller-Rabin with `rounds` random bases. */
+/* Miller-Rabin with `rounds` bases, reusing one Montgomery context and squaring
+ * directly inside the Montgomery domain. */
 static int nv_bn_is_probable_prime(const NvBn *n, int rounds) {
+    NvMont mont;
     NvBn nMinusOne;
     NvBn d;
     NvBn one;
-    NvBn two;
+    NvBn oneM;
+    NvBn nMinusOneM;
     int s = 0;
     int i;
     size_t p;
@@ -416,9 +433,13 @@ static int nv_bn_is_probable_prime(const NvBn *n, int rounds) {
             return 0;
         }
     }
+    if (nv_mont_init(&mont, n) != 0) {
+        return 0;
+    }
     nv_bn_from_u32(&one, 1);
-    nv_bn_from_u32(&two, 2);
     nv_bn_sub(&nMinusOne, n, &one);
+    nv_mont_mul(&oneM, &one, &mont.rr, &mont);
+    nv_mont_mul(&nMinusOneM, &nMinusOne, &mont.rr, &mont);
     d = nMinusOne;
     while (nv_bn_bit(&d, 0) == 0 && !nv_bn_is_zero(&d)) {
         NvBn half;
@@ -428,20 +449,20 @@ static int nv_bn_is_probable_prime(const NvBn *n, int rounds) {
     }
     for (i = 0; i < rounds; i++) {
         NvBn a;
-        NvBn x;
+        NvBn xm;
         int j;
         int witness;
         nv_bn_from_u32(&a, nv_small_primes[i % (int)(sizeof(nv_small_primes) / sizeof(nv_small_primes[0]))]);
-        nv_bn_modexp(&x, &a, &d, n);
-        if (nv_bn_cmp(&x, &one) == 0 || nv_bn_cmp(&x, &nMinusOne) == 0) {
+        nv_bn_modexp_mont_in(&xm, &a, &d, &mont);
+        if (nv_bn_cmp(&xm, &oneM) == 0 || nv_bn_cmp(&xm, &nMinusOneM) == 0) {
             continue;
         }
         witness = 1;
         for (j = 0; j < s - 1; j++) {
             NvBn squared;
-            nv_bn_modexp(&squared, &x, &two, n);
-            x = squared;
-            if (nv_bn_cmp(&x, &nMinusOne) == 0) {
+            nv_mont_mul(&squared, &xm, &xm, &mont);
+            xm = squared;
+            if (nv_bn_cmp(&xm, &nMinusOneM) == 0) {
                 witness = 0;
                 break;
             }
@@ -538,6 +559,7 @@ typedef struct {
 } NvRsaKey;
 
 #define NV_RSA_MAX 8
+NV_STATIC_MUTEX(nv_rsa_lock);
 static NvRsaKey nv_rsa_keys[NV_RSA_MAX];
 static int nv_rsa_count = 0;
 
@@ -550,10 +572,36 @@ static nv nv_crypto_rsa_generate(nv bitsValue) {
     NvBn pMinus;
     NvBn qMinus;
     NvBn phi;
-    NvRsaKey *key;
+    NvRsaKey generated;
     if (bits != 1024 && bits != 512 && bits != 2048) {
         return nv_int(-1);
     }
+    memset(&generated, 0, sizeof(generated));
+    nv_bn_from_u32(&one, 1);
+    nv_bn_from_u32(&generated.e, 65537);
+    for (;;) {
+        nv_bn_random_prime(&p, bits / 2);
+        nv_bn_random_prime(&q, bits / 2);
+        if (nv_bn_cmp(&p, &q) == 0) {
+            continue;
+        }
+        nv_bn_mul(&generated.n, &p, &q);
+        nv_bn_sub(&pMinus, &p, &one);
+        nv_bn_sub(&qMinus, &q, &one);
+        nv_bn_mul(&phi, &pMinus, &qMinus);
+        if (nv_bn_modinv(&generated.d, &generated.e, &phi) == 0) {
+            break;
+        }
+    }
+    generated.bits = bits;
+    generated.used = 1;
+    nv_memzero(&p, sizeof(p));
+    nv_memzero(&q, sizeof(q));
+    nv_memzero(&pMinus, sizeof(pMinus));
+    nv_memzero(&qMinus, sizeof(qMinus));
+    nv_memzero(&phi, sizeof(phi));
+
+    NV_STATIC_LOCK(nv_rsa_lock);
     for (slot = 0; slot < nv_rsa_count; slot++) {
         if (!nv_rsa_keys[slot].used) {
             break;
@@ -561,38 +609,37 @@ static nv nv_crypto_rsa_generate(nv bitsValue) {
     }
     if (slot == nv_rsa_count) {
         if (nv_rsa_count >= NV_RSA_MAX) {
+            NV_STATIC_UNLOCK(nv_rsa_lock);
+            nv_memzero(&generated, sizeof(generated));
             return nv_int(-1);
         }
         nv_rsa_count++;
     }
-    key = &nv_rsa_keys[slot];
-    nv_bn_from_u32(&one, 1);
-    nv_bn_from_u32(&key->e, 65537);
-    for (;;) {
-        nv_bn_random_prime(&p, bits / 2);
-        nv_bn_random_prime(&q, bits / 2);
-        if (nv_bn_cmp(&p, &q) == 0) {
-            continue;
-        }
-        nv_bn_mul(&key->n, &p, &q);
-        nv_bn_sub(&pMinus, &p, &one);
-        nv_bn_sub(&qMinus, &q, &one);
-        nv_bn_mul(&phi, &pMinus, &qMinus);
-        if (nv_bn_modinv(&key->d, &key->e, &phi) == 0) {
-            break;
-        }
-    }
-    key->bits = bits;
-    key->used = 1;
+    nv_rsa_keys[slot] = generated;
+    NV_STATIC_UNLOCK(nv_rsa_lock);
+    nv_memzero(&generated, sizeof(generated));
     return nv_int(slot);
 }
 
 static nv nv_crypto_rsa_free(nv handle) {
     long long h = nv_as_int(handle);
+    NV_STATIC_LOCK(nv_rsa_lock);
     if (h >= 0 && h < nv_rsa_count) {
-        nv_rsa_keys[h].used = 0;
+        nv_memzero(&nv_rsa_keys[h], sizeof(NvRsaKey));
     }
+    NV_STATIC_UNLOCK(nv_rsa_lock);
     return nv_nil;
+}
+
+static int nv_rsa_copy_key(long long h, NvRsaKey *out) {
+    int ok = 0;
+    NV_STATIC_LOCK(nv_rsa_lock);
+    if (h >= 0 && h < nv_rsa_count && nv_rsa_keys[h].used) {
+        *out = nv_rsa_keys[h];
+        ok = 1;
+    }
+    NV_STATIC_UNLOCK(nv_rsa_lock);
+    return ok;
 }
 
 /* ---- DER ---- */
@@ -644,19 +691,19 @@ static nv nv_crypto_rsa_public_der(nv handle) {
     unsigned char out[NV_BN_LIMBS * 4 + 160];
     static const unsigned char algorithm[] = {0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48,
                                               0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00};
-    NvRsaKey *key;
+    NvRsaKey key;
     int innerLen = 0;
     int rsaLen = 0;
     int at = 0;
     int bodyLen;
     unsigned char lengthBytes[3];
     int lengthSize;
-    if (h < 0 || h >= nv_rsa_count || !nv_rsa_keys[h].used) {
+    if (!nv_rsa_copy_key(h, &key)) {
         return nv_str("");
     }
-    key = &nv_rsa_keys[h];
-    innerLen += nv_der_integer(inner + innerLen, &key->n);
-    innerLen += nv_der_integer(inner + innerLen, &key->e);
+    innerLen += nv_der_integer(inner + innerLen, &key.n);
+    innerLen += nv_der_integer(inner + innerLen, &key.e);
+    nv_memzero(&key, sizeof(key));
 
     /* SEQUENCE { modulus, exponent } */
     rsaKey[rsaLen++] = 0x30;
@@ -693,23 +740,28 @@ static nv nv_crypto_rsa_decrypt(nv handle, nv data) {
     unsigned char block[NV_BN_LIMBS * 4];
     int size;
     int at;
-    NvRsaKey *key;
-    if (h < 0 || h >= nv_rsa_count || !nv_rsa_keys[h].used) {
+    NvRsaKey key;
+    nv outVal;
+    if (!nv_rsa_copy_key(h, &key)) {
         return nv_str("");
     }
-    key = &nv_rsa_keys[h];
-    size = key->bits / 8;
+    size = key.bits / 8;
     if (len > size) {
+        nv_memzero(&key, sizeof(key));
         return nv_str("");
     }
     nv_bn_from_bytes(&cipher, (const unsigned char *)bytes, len);
-    if (nv_bn_cmp(&cipher, &key->n) >= 0) {
+    if (nv_bn_cmp(&cipher, &key.n) >= 0) {
+        nv_memzero(&key, sizeof(key));
         return nv_str("");
     }
-    nv_bn_modexp(&plain, &cipher, &key->d, &key->n);
+    nv_bn_modexp(&plain, &cipher, &key.d, &key.n);
     nv_bn_to_bytes(&plain, block, size);
+    nv_memzero(&key, sizeof(key));
+    nv_memzero(&plain, sizeof(plain));
     /* 00 02 <at least eight non-zero bytes> 00 <payload> */
     if (block[0] != 0x00 || block[1] != 0x02) {
+        nv_memzero(block, (size_t)size);
         return nv_str("");
     }
     at = 2;
@@ -717,10 +769,13 @@ static nv nv_crypto_rsa_decrypt(nv handle, nv data) {
         at++;
     }
     if (at >= size || at < 10) {
+        nv_memzero(block, (size_t)size);
         return nv_str("");
     }
     at++;
-    return nv_strn((const char *)block + at, size - at);
+    outVal = nv_strn((const char *)block + at, size - at);
+    nv_memzero(block, (size_t)size);
+    return outVal;
 }
 
 /* Encrypting is only needed to test the pair; the client does the real one. */
@@ -733,30 +788,33 @@ static nv nv_crypto_rsa_encrypt(nv handle, nv data) {
     unsigned char block[NV_BN_LIMBS * 4];
     unsigned char out[NV_BN_LIMBS * 4];
     int size;
-    int at;
-    NvRsaKey *key;
-    if (h < 0 || h >= nv_rsa_count || !nv_rsa_keys[h].used) {
+    int at, padEnd;
+    NvRsaKey key;
+    if (!nv_rsa_copy_key(h, &key)) {
         return nv_str("");
     }
-    key = &nv_rsa_keys[h];
-    size = key->bits / 8;
+    size = key.bits / 8;
     if (len > size - 11) {
+        nv_memzero(&key, sizeof(key));
         return nv_str("");
     }
     block[0] = 0x00;
     block[1] = 0x02;
-    for (at = 2; at < size - len - 1; at++) {
-        unsigned char filler;
-        do {
-            nv_random_bytes_into(&filler, 1);
-        } while (filler == 0);
-        block[at] = filler;
+    padEnd = size - len - 1;
+    nv_random_bytes_into(block + 2, padEnd - 2);
+    for (at = 2; at < padEnd; at++) {
+        while (block[at] == 0) {
+            nv_random_bytes_into(&block[at], 1);
+        }
     }
-    block[at++] = 0x00;
-    memcpy(block + at, bytes, (size_t)len);
+    block[padEnd] = 0x00;
+    memcpy(block + padEnd + 1, bytes, (size_t)len);
     nv_bn_from_bytes(&plain, block, size);
-    nv_bn_modexp(&cipher, &plain, &key->e, &key->n);
+    nv_bn_modexp(&cipher, &plain, &key.e, &key.n);
     nv_bn_to_bytes(&cipher, out, size);
+    nv_memzero(&key, sizeof(key));
+    nv_memzero(&plain, sizeof(plain));
+    nv_memzero(block, (size_t)size);
     return nv_strn((const char *)out, size);
 }
 

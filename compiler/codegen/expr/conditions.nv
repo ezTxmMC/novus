@@ -12,6 +12,8 @@ import parser
 private final CONDITION_FUNCTIONS = {"<": "nv_lt_bool", ">": "nv_gt_bool", "<=": "nv_le_bool", ">=": "nv_ge_bool",
     "==": "nv_eq_bool", "!=": "nv_ne_bool"}
 
+private final INT_NV_CONDITIONS = {"<": "nv_lt_int_nv", ">": "nv_gt_int_nv", "<=": "nv_le_int_nv", ">=": "nv_ge_int_nv"}
+
 private final LOGICAL_OPERATORS = {"&&": true, "||": true}
 
 // A condition as a C int, avoiding the boxed bool for comparisons and
@@ -56,6 +58,9 @@ method genComparison(string node, string head, map<string, string> prog, map<str
     }
     if (isNumericKind(leftKind) && isNumericKind(rightKind)) {
         return genFloatOperand(left, prog, ctx, locals) + " " + head + " " + genFloatOperand(right, prog, ctx, locals)
+    }
+    if (leftKind == KIND_INT && isNumericKind(rightKind) == false && INT_NV_CONDITIONS.has(head) && isBareRead(left, prog, ctx, locals) == false) {
+        return INT_NV_CONDITIONS[head] + "(" + genInt(left, prog, ctx, locals) + ", " + genExpr(right, prog, ctx, locals) + ")"
     }
     return genValueComparison(head, left, right, prog, ctx, locals)
 }

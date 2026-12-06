@@ -39,7 +39,7 @@ static unsigned long long nv_bytes_raw(nv b, long long off, int n) {
     const char *s = nv_bin(b, &len);
     unsigned long long v = 0;
     int i;
-    if (off < 0 || off + n > len) {
+    if (off < 0 || n < 0 || off > (long long)len - n) {
         nv_bytes_err = 1;
         return 0;
     }
@@ -86,8 +86,11 @@ static nv nv_bytes_f64(nv b, nv off) {
  * than the protocol allows. */
 static int nv_varint_len(const char *s, int len, long long off, int maxBytes) {
     int i;
+    if (off < 0 || off >= len) {
+        return 0;
+    }
     for (i = 0; i < maxBytes; i++) {
-        if (off + i >= len) {
+        if (i >= (long long)len - off) {
             return 0;
         }
         if (((unsigned char)s[off + i] & 0x80) == 0) {
@@ -114,9 +117,13 @@ static unsigned long long nv_varint_value(nv b, long long off, int maxBytes) {
     const char *s = nv_bin(b, &len);
     unsigned long long v = 0;
     int i;
+    if (off < 0 || off >= len) {
+        nv_bytes_err = 1;
+        return 0;
+    }
     for (i = 0; i < maxBytes; i++) {
         unsigned char byte;
-        if (off + i >= len) {
+        if (i >= (long long)len - off) {
             nv_bytes_err = 1;
             return 0;
         }
@@ -229,28 +236,48 @@ static nv nv_bytes_size(nv b) {
  * payload as a list of pieces and flattens it once. */
 static nv nv_bytes_join(nv parts) {
     NvArr *a;
-    int total = 0;
-    int i;
-    char *buf;
-    int at = 0;
+    size_t total = 0;
+    int i, allStr = 1;
     if (nv_type_of(parts) != NV_ARR) {
         return nv_str("");
     }
     a = parts->a;
-    for (i = 0; i < a->len; i++) {
-        int len;
-        nv_bin(a->items[i], &len);
-        total += len;
+    if (a->len == 0) {
+        return &nv_empty_str_val;
     }
-    buf = (char *)nv_alloc_atomic((size_t)total + 1);
     for (i = 0; i < a->len; i++) {
-        int len;
-        const char *s = nv_bin(a->items[i], &len);
-        memcpy(buf + at, s, (size_t)len);
-        at += len;
+        nv it = a->items[i];
+        if (nv_is_ptr(it) && it->type == NV_STR) {
+            total += (size_t)it->slen;
+            nv_check_text_length(total);
+        } else {
+            allStr = 0;
+            break;
+        }
     }
-    buf[total] = 0;
-    return nv_str_own(buf, total);
+    if (allStr) {
+        char *buf;
+        nv v = nv_str_alloc_fused((int)total, &buf);
+        size_t at = 0;
+        for (i = 0; i < a->len; i++) {
+            nv it = a->items[i];
+            if (it->slen > 0) {
+                memcpy(buf + at, it->s, (size_t)it->slen);
+                at += (size_t)it->slen;
+            }
+        }
+        return v;
+    }
+    {
+        NvSb sb;
+        nv_sb_init(&sb);
+        for (i = 0; i < a->len; i++) {
+            int len;
+            const char *s = nv_bin(a->items[i], &len);
+            nv_sb_addn(&sb, s, len);
+        }
+        return nv_sb_finish_val(&sb);
+    }
 }
 
 /* n zero bytes. */
@@ -258,10 +285,10 @@ static nv nv_bytes_zeros(nv count) {
     long long n = nv_as_int(count);
     char *buf;
     if (n <= 0) {
-        return nv_str("");
+        return &nv_empty_str_val;
     }
-    buf = (char *)nv_alloc_atomic((size_t)n + 1);
-    memset(buf, 0, (size_t)n + 1);
+    nv_check_text_length((size_t)n);
+    buf = (char *)nv_alloc_atomic_zero((size_t)n + 1);
     return nv_str_own(buf, (int)n);
 }
 
@@ -269,8 +296,10 @@ static nv nv_bytes_hex(nv b) {
     static const char *digits = "0123456789abcdef";
     int len;
     const char *s = nv_bin(b, &len);
-    char *buf = (char *)nv_alloc_atomic((size_t)len * 2 + 1);
+    char *buf;
     int i;
+    nv_check_text_length((size_t)len * 2);
+    buf = (char *)nv_alloc_atomic((size_t)len * 2 + 1);
     for (i = 0; i < len; i++) {
         buf[i * 2] = digits[((unsigned char)s[i]) >> 4];
         buf[i * 2 + 1] = digits[((unsigned char)s[i]) & 0xf];
@@ -315,11 +344,12 @@ static nv nv_bytes_from_hex(nv text) {
 static nv nv_bytes_to_array(nv b) {
     int len;
     const char *s = nv_bin(b, &len);
-    nv out = nv_arr();
+    nv out = nv_arr_val_cap(len);
     int i;
     for (i = 0; i < len; i++) {
-        nv_arr_push(out->a, nv_int((unsigned char)s[i]));
+        out->a->items[i] = nv_int((unsigned char)s[i]);
     }
+    out->a->len = len;
     return out;
 }
 
@@ -347,19 +377,16 @@ static nv nv_bytes_index_of(nv haystack, nv needle, nv from) {
     const char *h = nv_bin(haystack, &hlen);
     const char *n = nv_bin(needle, &nlen);
     long long start = nv_as_int(from);
-    long long i;
     if (start < 0) {
         start = 0;
     }
     if (nlen == 0) {
         return nv_int(start <= hlen ? start : -1);
     }
-    for (i = start; i + nlen <= hlen; i++) {
-        if (memcmp(h + i, n, (size_t)nlen) == 0) {
-            return nv_int(i);
-        }
+    if (start > hlen || nlen > hlen - start) {
+        return nv_int(-1);
     }
-    return nv_int(-1);
+    return nv_int(nv_mem_find(h, (size_t)hlen, n, (size_t)nlen, (size_t)start));
 }
 
 /* Byte exact equality (the == operator compares NUL terminated views). */

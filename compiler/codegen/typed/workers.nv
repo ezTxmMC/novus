@@ -166,6 +166,64 @@ method analyseWorkers(array<string> decls, map<string, string> prog) {
             return
         }
     }
+    analyseClassWorkers(decls, prog)
+}
+
+// Analyses arity-0 numeric class methods so calls on class-guessed receivers
+// can dispatch directly to an unboxed `m_<Class>_<name>_0_raw(self)` worker
+// (enabling C inlining and eliminating boxing of the result).
+method analyseClassWorkers(array<string> decls, map<string, string> prog) {
+    for (d in decls) {
+        if (nodeHead(d) != "class" || classIsAbstract(d)) {
+            continue
+        }
+        var cls = nodeChild(d, 1)
+        var methods = classMethods(d)
+        var count = nodeCount(methods)
+        var k = 1
+        while (k < count) {
+            var m = nodeChild(methods, k)
+            analyseOneClassWorker(cls, m, methods, count, prog)
+            k = k + 1
+        }
+    }
+}
+
+method analyseOneClassWorker(string cls, string m, string methods, integer count, map<string, string> prog) {
+    if (isAbstractMethod(m) || isNativeMethod(m) || isAsyncMethod(m) || hasCBlock(m) || arityOf(m) != 0) {
+        return
+    }
+    var mname = methodName(m)
+    var retKind = kindOfType(methodRet(m))
+    if (isNumericKind(retKind) == false || fieldSlot(prog, cls, mname) >= 0) {
+        return
+    }
+    // Skip if overloaded at arity 0 on this class
+    var same = 0
+    var i = 1
+    while (i < count) {
+        var other = nodeChild(methods, i)
+        if (methodName(other) == mname && arityOf(other) == 0) {
+            same = same + 1
+        }
+        i = i + 1
+    }
+    if (same != 1) {
+        return
+    }
+    var ctx = {"class": cls, "pkg": classPackage(prog, cls), "func": mname, "ret": methodRet(m), "pos": "method " + cls + "." + mname}
+    var locals = {}
+    var returnKinds = []
+    markLocalKinds(nodeChild(m, 5), paramsNode(m), false, prog, ctx, locals, returnKinds)
+    if (returnKinds.length() == 0) {
+        return
+    }
+    for (rk in returnKinds) {
+        if (rk != retKind) {
+            return
+        }
+    }
+    prog["mraw:" + cls + "." + mname + "/0"] = retKind
 }
 
 // No fixpoint within the limit: no method gets a worker.

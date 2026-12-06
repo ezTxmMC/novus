@@ -24,15 +24,50 @@ method invokeCall(string receiver, string name, integer nargs, string args, map<
     return "nv_invoke(" + receiver + ", " + cstr(name) + ", " + nargs + ", " + args + ")"
 }
 
-// How the collection of a `for (x in xs)` loop is obtained. A body that
-// contains no call and no property assignment cannot change the collection,
-// so the loop can walk it directly instead of a snapshot copy. Anything that
-// looks like a call - even inside a string literal - takes the safe path.
+private final FRESH_MODULE_ARRAYS = {"strings.words": true, "strings.lines": true, "strings.chars": true,
+    "arrays.sort": true, "arrays.sortDesc": true, "arrays.reverse": true, "arrays.unique": true,
+    "arrays.range": true, "arrays.slice": true, "arrays.concat": true, "arrays.copy": true}
+
+// Does `iterNode` always produce a brand-new temporary array that no code
+// inside the loop body can possibly hold a reference to and mutate?
+method isFreshIterable(string iterNode, map<string, string> locals): bool {
+    if (isList(iterNode) == false) {
+        return false
+    }
+    var head = nodeHead(iterNode)
+    if (head == "arr") {
+        return true
+    }
+    if (head == "mcall") {
+        var target = nodeChild(iterNode, 1)
+        var name = nodeChild(iterNode, 2)
+        if (locals.has(target) == false && FRESH_MODULE_ARRAYS.has(target + "." + name)) {
+            return true
+        }
+    }
+    return false
+}
+
+// How the collection of a `for (x in xs)` loop is obtained.
 method iterCall(string body, string iter): string {
     if (body.contains("(mcall") || body.contains("(call") || body.contains("(setexpr")) {
         return "nv_iter(" + iter + ")"
     }
     return "nv_iter_live(" + iter + ")"
+}
+
+// Smarter iteration helper that skips snapshot cloning for fresh temporary
+// arrays and for non-escaping local arrays that are untouched by the loop body.
+method iterCallFor(string iterNode, string body, string iter, map<string, string> locals): string {
+    if (isFreshIterable(iterNode, locals)) {
+        return "nv_iter_live(" + iter + ")"
+    }
+    if (isList(iterNode) == false && locals.has("noescape:" + iterNode)) {
+        if (body.contains("(mcall " + iterNode + " ") == false && body.contains("(assign " + iterNode + " ") == false && body.contains("(idx " + iterNode + " ") == false) {
+            return "nv_iter_live(" + iter + ")"
+        }
+    }
+    return iterCall(body, iter)
 }
 
 // The no-argument form of invokeCall().

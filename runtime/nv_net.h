@@ -36,14 +36,32 @@ static void nv_net_fail(const char *what) {
 #endif
 }
 
+#ifdef _WIN32
+NV_STATIC_MUTEX(nv_net_start_lock);
+#endif
+
 static void nv_net_start(void) {
 #ifdef _WIN32
-    static int started = 0;
+    static volatile int started = 0;
     if (!started) {
-        WSADATA data;
-        WSAStartup(MAKEWORD(2, 2), &data);
-        started = 1;
+        NV_STATIC_LOCK(nv_net_start_lock);
+        if (!started) {
+            WSADATA data;
+            WSAStartup(MAKEWORD(2, 2), &data);
+            NV_COMPILER_BARRIER();
+            started = 1;
+        }
+        NV_STATIC_UNLOCK(nv_net_start_lock);
     }
+#endif
+}
+
+static void nv_net_nosigpipe(nv_sock s) {
+#ifdef SO_NOSIGPIPE
+    int on = 1;
+    setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, (const char *)&on, sizeof(on));
+#else
+    (void)s;
 #endif
 }
 
@@ -143,6 +161,7 @@ static nv nv_net_accept(nv server) {
         return nv_int(-1);
     }
     nv_net_nonblocking(c);
+    nv_net_nosigpipe(c);
     setsockopt(c, IPPROTO_TCP, TCP_NODELAY, (const char *)&on, sizeof(on));
     return nv_int((long long)c);
 }
@@ -173,36 +192,59 @@ static nv nv_net_connect(nv host, nv port) {
     }
     freeaddrinfo(info);
     nv_net_nonblocking(s);
+    nv_net_nosigpipe(s);
     setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&on, sizeof(on));
     return nv_int((long long)s);
 }
 
 /* Up to `max` bytes. "" with status AGAIN means nothing was ready, "" with
- * status CLOSED means the peer hung up. */
+ * status CLOSED means the peer hung up. Uses a stack buffer for small reads
+ * to avoid allocating on EAGAIN/short reads. */
 static nv nv_net_recv(nv sock, nv max) {
     nv_sock s = (nv_sock)nv_as_int(sock);
     long long want = nv_as_int(max);
+    char sbuf[4096];
     char *buf;
+    int onHeap = 0;
     long long got;
     nv_net_last = NV_NET_OK;
     if (want <= 0) {
-        return nv_str("");
+        return &nv_empty_str_val;
     }
     if (want > 1024 * 1024) {
         want = 1024 * 1024;
     }
-    buf = (char *)nv_alloc_atomic((size_t)want + 1);
+    if (want <= (long long)sizeof(sbuf)) {
+        buf = sbuf;
+    } else {
+        buf = (char *)nv_alloc_atomic((size_t)want + 1);
+        onHeap = 1;
+    }
     got = (long long)recv(s, buf, (int)want, 0);
     if (got == 0) {
+        if (onHeap) {
+            nv_gc_free_large(buf);
+        }
         nv_net_last = NV_NET_CLOSED;
-        return nv_str("");
+        return &nv_empty_str_val;
     }
     if (got < 0) {
+        if (onHeap) {
+            nv_gc_free_large(buf);
+        }
         nv_net_last = nv_net_would_block() ? NV_NET_AGAIN : NV_NET_ERROR;
         if (nv_net_last == NV_NET_ERROR) {
             nv_net_fail("recv");
         }
-        return nv_str("");
+        return &nv_empty_str_val;
+    }
+    if (!onHeap) {
+        return nv_strn(sbuf, (int)got);
+    }
+    if (got < want / 4) {
+        nv exact = nv_strn(buf, (int)got);
+        nv_gc_free_large(buf);
+        return exact;
     }
     buf[got] = 0;
     return nv_str_own(buf, (int)got);
@@ -244,16 +286,26 @@ static nv nv_net_close(nv sock) {
 
 /* poll() that sleeps on after a collection's signal interrupted it, for
  * whatever remains of the timeout (-1 blocks, 0 only looks). */
+static int nv_net_clamp_timeout(long long timeoutMs) {
+    if (timeoutMs < 0) {
+        return -1;
+    }
+    if (timeoutMs > INT_MAX) {
+        return INT_MAX;
+    }
+    return (int)timeoutMs;
+}
+
 #ifdef _WIN32
 static int nv_net_poll_fds(WSAPOLLFD *fds, int n, long long timeoutMs) {
-    return WSAPoll(fds, (ULONG)n, (INT)timeoutMs);
+    return WSAPoll(fds, (ULONG)n, (INT)nv_net_clamp_timeout(timeoutMs));
 }
 #else
 static int nv_net_poll_fds(struct pollfd *fds, int n, long long timeoutMs) {
     long long deadline = timeoutMs < 0 ? 0 : nv_now_ms() + timeoutMs;
     int count;
     for (;;) {
-        count = poll(fds, (nfds_t)n, (int)timeoutMs);
+        count = poll(fds, (nfds_t)n, nv_net_clamp_timeout(timeoutMs));
         if (count >= 0 || errno != EINTR) {
             return count;
         }
@@ -265,16 +317,16 @@ static int nv_net_poll_fds(struct pollfd *fds, int n, long long timeoutMs) {
 }
 #endif
 
-/* Waits until one of `sockets` is readable (or `timeoutMs` passes) and
- * returns those that are. A timeout of 0 polls, -1 blocks. */
-static nv nv_net_poll(nv sockets, nv timeoutMs) {
+static nv nv_net_poll_events(nv sockets, nv timeoutMs, short ev) {
     NvArr *a;
     nv out = nv_arr();
     int i;
     int count;
 #ifdef _WIN32
+    WSAPOLLFD stackFds[64];
     WSAPOLLFD *fds;
 #else
+    struct pollfd stackFds[64];
     struct pollfd *fds;
 #endif
     nv_net_last = NV_NET_OK;
@@ -285,14 +337,18 @@ static nv nv_net_poll(nv sockets, nv timeoutMs) {
     if (a->len == 0) {
         return out;
     }
+    if (a->len <= 64) {
+        fds = stackFds;
+    } else {
 #ifdef _WIN32
-    fds = (WSAPOLLFD *)nv_alloc_atomic(sizeof(WSAPOLLFD) * (size_t)a->len);
+        fds = (WSAPOLLFD *)nv_alloc_atomic(sizeof(WSAPOLLFD) * (size_t)a->len);
 #else
-    fds = (struct pollfd *)nv_alloc_atomic(sizeof(struct pollfd) * (size_t)a->len);
+        fds = (struct pollfd *)nv_alloc_atomic(sizeof(struct pollfd) * (size_t)a->len);
 #endif
+    }
     for (i = 0; i < a->len; i++) {
         fds[i].fd = (nv_sock)nv_as_int(a->items[i]);
-        fds[i].events = POLLIN;
+        fds[i].events = ev;
         fds[i].revents = 0;
     }
     count = nv_net_poll_fds(fds, a->len, nv_as_int(timeoutMs));
@@ -310,46 +366,16 @@ static nv nv_net_poll(nv sockets, nv timeoutMs) {
     return out;
 }
 
+/* Waits until one of `sockets` is readable (or `timeoutMs` passes) and
+ * returns those that are. A timeout of 0 polls, -1 blocks. */
+static nv nv_net_poll(nv sockets, nv timeoutMs) {
+    return nv_net_poll_events(sockets, timeoutMs, POLLIN);
+}
+
 /* Like poll(), but reports writability - used to drain a backed up send
  * buffer without spinning. */
 static nv nv_net_poll_write(nv sockets, nv timeoutMs) {
-    NvArr *a;
-    nv out = nv_arr();
-    int i;
-    int count;
-#ifdef _WIN32
-    WSAPOLLFD *fds;
-#else
-    struct pollfd *fds;
-#endif
-    nv_net_last = NV_NET_OK;
-    if (nv_type_of(sockets) != NV_ARR) {
-        return out;
-    }
-    a = sockets->a;
-    if (a->len == 0) {
-        return out;
-    }
-#ifdef _WIN32
-    fds = (WSAPOLLFD *)nv_alloc_atomic(sizeof(WSAPOLLFD) * (size_t)a->len);
-#else
-    fds = (struct pollfd *)nv_alloc_atomic(sizeof(struct pollfd) * (size_t)a->len);
-#endif
-    for (i = 0; i < a->len; i++) {
-        fds[i].fd = (nv_sock)nv_as_int(a->items[i]);
-        fds[i].events = POLLOUT;
-        fds[i].revents = 0;
-    }
-    count = nv_net_poll_fds(fds, a->len, nv_as_int(timeoutMs));
-    if (count < 0) {
-        return out;
-    }
-    for (i = 0; i < a->len; i++) {
-        if (fds[i].revents != 0) {
-            nv_arr_push(out->a, a->items[i]);
-        }
-    }
-    return out;
+    return nv_net_poll_events(sockets, timeoutMs, POLLOUT);
 }
 
 static nv nv_net_status(void) { return nv_int(nv_net_last); }

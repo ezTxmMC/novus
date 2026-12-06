@@ -10,11 +10,12 @@ method lex(string source, string file): array<string> {
     var i = 0
     var n = source.length()
     var line = 1
+    var pos = file + ":1"
     while (i < n) {
         var c = source.charAt(i)
-        var pos = file + ":" + line
         if (c == NEWLINE) {
             line = line + 1
+            pos = file + ":" + line
             i = i + 1
             continue
         }
@@ -23,11 +24,17 @@ method lex(string source, string file): array<string> {
             continue
         }
         if (isAlpha(c)) {
-            var block = lexCBlock(source, i, pos, tokens)
-            if (block > i) {
-                line = line + countNewlines(source, i, block)
-                i = block
-                continue
+            if (c == "c") {
+                var block = lexCBlock(source, i, pos, tokens)
+                if (block > i) {
+                    var delta = countNewlines(source, i, block)
+                    if (delta > 0) {
+                        line = line + delta
+                        pos = file + ":" + line
+                    }
+                    i = block
+                    continue
+                }
             }
             i = lexWord(source, i, pos, tokens)
             continue
@@ -38,12 +45,17 @@ method lex(string source, string file): array<string> {
         }
         var start = i
         i = lexQuotedOrComment(source, i, pos, tokens)
-        line = line + countNewlines(source, start, i)
-        if (i == start) {
-            i = lexSymbol(source, i, pos, tokens)
+        if (i > start) {
+            var delta = countNewlines(source, start, i)
+            if (delta > 0) {
+                line = line + delta
+                pos = file + ":" + line
+            }
+            continue
         }
+        i = lexSymbol(source, i, pos, tokens)
     }
-    tokens.append("EOF " + file + ":" + line + " ")
+    tokens.append("EOF " + pos + " ")
     return tokens
 }
 
@@ -70,30 +82,26 @@ method twoChars(string source, integer i): string {
 }
 
 method countNewlines(string source, integer from, integer to): integer {
-    var count = 0
-    var i = from
-    // an unterminated string or comment ends beyond the text
     var end = to
     if (end > source.length()) {
         end = source.length()
     }
-    while (i < end) {
-        if (source.charAt(i) == NEWLINE) {
-            count = count + 1
-        }
-        i = i + 1
+    var count = 0
+    var at = source.indexOf(NEWLINE, from)
+    while (at >= 0 && at < end) {
+        count = count + 1
+        at = source.indexOf(NEWLINE, at + 1)
     }
     return count
 }
 
 method lexWord(string source, integer from, string pos, array<string> tokens): integer {
     var n = source.length()
-    var i = from
-    var word = ""
+    var i = from + 1
     while (i < n && isAlphaNum(source.charAt(i))) {
-        word = word + source.charAt(i)
         i = i + 1
     }
+    var word = source.substring(from, i)
     var kind = "IDENT"
     if (isKeywordWord(word)) {
         kind = "KEYWORD"
@@ -108,23 +116,19 @@ method lexNumber(string source, integer from, string pos, array<string> tokens):
         return lexHex(source, from, pos, tokens)
     }
     var n = source.length()
-    var i = from
-    var num = ""
+    var i = from + 1
     var kind = "INT"
     while (i < n && isDigit(source.charAt(i))) {
-        num = num + source.charAt(i)
         i = i + 1
     }
     if (i + 1 < n && source.charAt(i) == "." && isDigit(source.charAt(i + 1))) {
         kind = "FLOAT"
-        num = num + "."
-        i = i + 1
+        i = i + 2
         while (i < n && isDigit(source.charAt(i))) {
-            num = num + source.charAt(i)
             i = i + 1
         }
     }
-    tokens.append(kind + " " + pos + " " + num)
+    tokens.append(kind + " " + pos + " " + source.substring(from, i))
     return i
 }
 
@@ -153,36 +157,45 @@ method lexHex(string source, integer from, string pos, array<string> tokens): in
 method lexString(string source, integer from, string pos, array<string> tokens): integer {
     var n = source.length()
     var i = from + 1
+    var runStart = i
     var text = ""
+    var hasEsc = false
     while (i < n && source.charAt(i) != QUOTE) {
-        var c = source.charAt(i)
-        if (c == BACKSLASH && i + 1 < n) {
+        if (source.charAt(i) == BACKSLASH && i + 1 < n) {
+            if (i > runStart) {
+                text = text + source.substring(runStart, i)
+            }
             text = text + lexEscape(source.charAt(i + 1))
+            hasEsc = true
             i = i + 2
+            runStart = i
             continue
         }
-        text = text + c
         i = i + 1
+    }
+    if (hasEsc == false) {
+        text = source.substring(runStart, i)
+    } else if (i > runStart) {
+        text = text + source.substring(runStart, i)
     }
     tokens.append("STRING " + pos + " " + text)
     return i + 1
 }
 
 method skipLineComment(string source, integer from): integer {
-    var i = from
-    while (i < source.length() && source.charAt(i) != NEWLINE) {
-        i = i + 1
+    var nl = source.indexOf(NEWLINE, from)
+    if (nl < 0) {
+        return source.length()
     }
-    return i
+    return nl
 }
 
 method skipBlockComment(string source, integer from): integer {
-    var n = source.length()
-    var i = from + 2
-    while (i + 1 < n && (source.charAt(i) != "*" || source.charAt(i + 1) != "/")) {
-        i = i + 1
+    var close = source.indexOf("*/", from + 2)
+    if (close < 0) {
+        return source.length() + 1
     }
-    return i + 2
+    return close + 2
 }
 
 // A two character operator, else a single symbol character; anything else is skipped.

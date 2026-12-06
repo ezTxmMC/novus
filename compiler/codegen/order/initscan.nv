@@ -62,13 +62,20 @@ method noteKey(string key, map<string, string> sources, array<string> found, map
     found.append(key)
 }
 
-// The key a C identifier stands for: g_x is a global, f_x a free function.
+// The key a C identifier stands for: g_x is a global, f_x a free function,
+// nv_make_X / nv_cls_X a class.
 method identifierKey(string token): string {
     if (token.startsWith(GLOBAL_PREFIX)) {
         return "g:" + token.substring(GLOBAL_PREFIX.length(), token.length())
     }
     if (token.startsWith(FUNCTION_PREFIX)) {
         return "f:" + token
+    }
+    if (token.startsWith("nv_make_")) {
+        return "c:" + token.substring(8, token.length())
+    }
+    if (token.startsWith("nv_cls_")) {
+        return "c:" + token.substring(7, token.length())
     }
     return ""
 }

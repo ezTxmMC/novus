@@ -1,15 +1,26 @@
 package base64
 
-import math
-
 // Base64 encoding (RFC 4648, with padding).
 
+private final B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+private final B64_INDEX = {
+    "A": 0, "B": 1, "C": 2, "D": 3, "E": 4, "F": 5, "G": 6, "H": 7,
+    "I": 8, "J": 9, "K": 10, "L": 11, "M": 12, "N": 13, "O": 14, "P": 15,
+    "Q": 16, "R": 17, "S": 18, "T": 19, "U": 20, "V": 21, "W": 22, "X": 23,
+    "Y": 24, "Z": 25, "a": 26, "b": 27, "c": 28, "d": 29, "e": 30, "f": 31,
+    "g": 32, "h": 33, "i": 34, "j": 35, "k": 36, "l": 37, "m": 38, "n": 39,
+    "o": 40, "p": 41, "q": 42, "r": 43, "s": 44, "t": 45, "u": 46, "v": 47,
+    "w": 48, "x": 49, "y": 50, "z": 51, "0": 52, "1": 53, "2": 54, "3": 55,
+    "4": 56, "5": 57, "6": 58, "7": 59, "8": 60, "9": 61, "+": 62, "/": 63
+}
+
 method alphabet(): string {
-    return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    return B64_CHARS
 }
 
 method encode(string text): string {
-    var table = alphabet()
+    var table = B64_CHARS
     var out = ""
     var i = 0
     var n = text.length()
@@ -23,46 +34,41 @@ method encode(string text): string {
         if (i + 2 < n) {
             b2 = ord(text.charAt(i + 2))
         }
-        var triple = b0 * 65536 + b1 * 256 + b2
-        out = out + table.charAt(triple / 262144)
-        out = out + table.charAt((triple / 4096) % 64)
+        var triple = (b0 << 16) | (b1 << 8) | b2
+        var c0 = table.charAt((triple >> 18) & 63)
+        var c1 = table.charAt((triple >> 12) & 63)
+        var c2 = "="
         if (i + 1 < n) {
-            out = out + table.charAt((triple / 64) % 64)
+            c2 = table.charAt((triple >> 6) & 63)
         }
-        if (i + 1 >= n) {
-            out = out + "="
-        }
+        var c3 = "="
         if (i + 2 < n) {
-            out = out + table.charAt(triple % 64)
+            c3 = table.charAt(triple & 63)
         }
-        if (i + 2 >= n) {
-            out = out + "="
-        }
+        out = out + c0 + c1 + c2 + c3
         i = i + 3
     }
     return out
 }
 
 method decode(string encoded): string {
-    var table = alphabet()
     var out = ""
     var bits = 0
     var value = 0
-    for (c in encoded) {
-        if (c == "=" || c == "\n" || c == "\r" || c == " ") {
+    var i = 0
+    var n = encoded.length()
+    while (i < n) {
+        var c = encoded.charAt(i)
+        i = i + 1
+        if (B64_INDEX.has(c) == false) {
             continue
         }
-        var index = table.indexOf(c)
-        if (index < 0) {
-            continue
-        }
-        value = value * 64 + index
+        value = (value << 6) | B64_INDEX[c]
         bits = bits + 6
         if (bits >= 8) {
             bits = bits - 8
-            var byte = value / math.powInt(2, bits)
-            out = out + chr(byte % 256)
-            value = value % math.powInt(2, bits)
+            out = out + chr((value >> bits) & 255)
+            value = value & ((1 << bits) - 1)
         }
     }
     return out

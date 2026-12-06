@@ -50,8 +50,13 @@ method save(object value, string dir, string file) native "nv_json_save"  // cre
 // fallback here, although parse reads them. Use tryParse when lenient reading
 // is wanted; use parseOr when the text must really be JSON.
 method parseOr(string text, object fallback): object {
-    if (isValid(text)) {
-        return parse(text)
+    if (isValid(text) == false) {
+        return fallback
     }
-    return fallback
+    var parsed = tryParse(text)
+    var unset
+    if (parsed == unset && text.trim() != "null") {
+        return fallback
+    }
+    return parsed
 }

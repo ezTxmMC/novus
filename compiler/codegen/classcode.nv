@@ -22,9 +22,54 @@ method genClassCode(string node, map<string, string> prog, array<string> protos,
     registry.append("    c = nv_class_define(" + cstr(cls) + ", " + cstr(base) + ", " + flagOf(classIsAbstract(node)) + ", " + flagOf(nodeHead(node) == "enum") + ");" + nl())
     registry.append("    nv_cls_" + cls + " = c;" + nl())
     registerFields(node, registry)
+    genClassFactory(node, cls, prog, protos, bodies, sources)
     genClassConstructor(cls, classCtor(node), prog, protos, bodies, registry, sources)
     genClassMethods(cls, classMethods(node), prog, protos, bodies, registry, sources)
     return 0
+}
+
+// Positional factory `nv_make_<Class>(a0, ...)` for concrete classes with no
+// explicit constructor and 1..8 fields. Coerces arguments before allocating so
+// no uninitialized field slot is ever visible to GC.
+method genClassFactory(string node, string cls, map<string, string> prog, array<string> protos, array<string> bodies, map<string, string> sources) {
+    if (nodeHead(node) != "class") {
+        return
+    }
+    var ftypes = classFlatFieldTypes(prog, cls)
+    var n = ftypes.length()
+    if (hasDirectFactory(prog, cls, n) == false) {
+        return
+    }
+    var params = []
+    var coerced = []
+    var pre = ""
+    var stores = ""
+    var i = 0
+    while (i < n) {
+        var arg = "a" + i
+        params.append("nv " + arg)
+        var expr = coerceCode(arg, ftypes[i])
+        if (expr != arg) {
+            pre = pre + "    nv v" + i + " = " + expr + ";" + nl()
+            coerced.append("v" + i)
+        } else {
+            coerced.append(arg)
+        }
+        i = i + 1
+    }
+    var sig = "static inline nv nv_make_" + cls + "(" + params.join(", ") + ")"
+    protos.append(sig + ";" + nl())
+    i = 0
+    while (i < n) {
+        stores = stores + "    f[" + i + "] = " + coerced[i] + ";" + nl()
+        i = i + 1
+    }
+    var body = sig + " {" + nl() + pre
+    body = body + "    nv v = nv_alloc_object_raw(nv_cls_" + cls + ", " + n + ");" + nl()
+    body = body + "    nv *f = nv_obj_fields(v);" + nl()
+    body = body + stores + "    return v;" + nl() + "}" + nl()
+    bodies.append(body)
+    addSource(sources, "c:" + cls, body)
 }
 
 // The C flag for a boolean of the class table.
@@ -64,6 +109,14 @@ method genClassMethods(string cls, string methods, map<string, string> prog, arr
         var m = nodeChild(methods, k)
         if (isAbstractMethod(m) == false) {
             var cname = methodCName(cls, m, methodVariant(methods, k))
+            var rawKey = "mraw:" + cls + "." + methodName(m) + "/0"
+            if (arityOf(m) == 0 && prog.has(rawKey)) {
+                var rtype = "long long"
+                if (prog[rawKey] == KIND_FLOAT) {
+                    rtype = "double"
+                }
+                protos.append("static " + rtype + " " + cname + "_raw(nv self);" + nl())
+            }
             protos.append("static nv " + cname + "(nv self, nv *args, int n);" + nl())
             var methodBody = genClassMethod(cls, m, cname, prog)
             bodies.append(methodBody)

@@ -1,0 +1,90 @@
+package main
+
+import arrays
+import base64
+import bits
+import cli
+import crypto
+import csv
+import fmt
+import hash
+import json
+import math
+import random
+import strings
+import zlib
+
+method echo(string s): string {
+    return s
+}
+
+method main {
+    // 1. bits.isSet precedence fix
+    println "bits: ${bits.isSet(5, 0)} ${bits.isSet(5, 1)} ${bits.isSet(5, 2)} ${bits.mask(-1, 63) > 0}"
+
+    // 2. fmt.thousands repeated-group fix
+    println "thousands: ${fmt.thousands(123123)} ${fmt.thousands(100100100)} ${fmt.thousands(-123123)} ${fmt.thousands(0)}"
+
+    // 3. json.parseOr NUL key safety + strict contract
+    var nulKey = "{\"\\u0000\":1}"
+    var j1 = json.stringify(json.parseOr(nulKey, "fallback"))
+    var j2 = json.stringify(json.parseOr("[01]", "strict"))
+    var j3 = json.stringify(json.parseOr("null", "wrong"))
+    println "json.parseOr: ${j1} ${j2} ${j3}"
+
+    // 4. arrays.chunk non-positive guard
+    println "chunk: ${arrays.chunk([1, 2, 3], 0).length()} ${arrays.chunk([1, 2, 3], -3).length()} ${arrays.chunk([1, 2, 3, 4], 2).length()}"
+
+    // 5. strings empty-fill guard, O(log N) repeat, single-char isDigit/isAlpha
+    var p1 = strings.padLeftWith("a", 5, "")
+    var p2 = strings.padRightWith("a", 5, "")
+    var p3 = strings.padLeftWith("a", 4, "xy")
+    var rep = strings.repeat("ab", 5)
+    println "strings: [${p1}] [${p2}] [${p3}] [${rep}] ${strings.isDigit(\"5\")} ${strings.isDigit(\"12\")} ${strings.isAlpha(\"z\")} ${strings.isAlpha(\"ab\")}"
+
+    // 6. math.powInt, overflow-safe lcm, fast isPrime
+    println "math: ${math.powInt(2, 30)} ${math.powInt(3, 0)} ${math.lcm(1000000000, 1000000000)} ${math.isPrime(2)} ${math.isPrime(104729)} ${math.isPrime(104730)}"
+
+    // 7. nested generic typed declaration (`>>` closing two levels)
+    var grid: array<array<integer>> = [[1, 2], [3, 4]]
+    println "grid: ${grid[0][1]} ${grid[1][0]}"
+
+    // 8. string interpolation with quotes containing braces
+    println "interp: ${echo(\"a}b\")}"
+
+    // 9. zlib roundtrip, zip-bomb limit enforcement, and Adler-32 check
+    var big = strings.repeat("A", 50000)
+    var comp = zlib.compress(big)
+    var ok = zlib.decompress(comp, 60000)
+    println "zlib ok: ${zlib.failed() == false} ${ok.length()}"
+    var bombed = zlib.decompress(comp, 1000)
+    println "zlib limit: ${zlib.failed()} ${bombed.length()}"
+    var corrupt = comp.substring(0, comp.length() - 1) + chr((ord(comp.charAt(comp.length() - 1)) ^ 1))
+    var bad = zlib.decompress(corrupt, 60000)
+    println "zlib checksum: ${zlib.failed()} ${bad.length()}"
+
+    // 10. RSA-512 and RSA-2048 roundtrip (verifies NV_BN_LIMBS headroom + fast Miller-Rabin)
+    var k512 = crypto.rsaGenerate(512)
+    var c512 = crypto.rsaEncrypt(k512, "hello-512")
+    println "rsa512: ${crypto.rsaDecrypt(k512, c512)}"
+    crypto.rsaRelease(k512)
+
+    var k2048 = crypto.rsaGenerate(2048)
+    var c2048 = crypto.rsaEncrypt(k2048, "hello-2048-novus")
+    println "rsa2048: ${crypto.rsaDecrypt(k2048, c2048)}"
+    crypto.rsaRelease(k2048)
+
+    // 11. base64, hash, cli, csv, random edge guards
+    var enc = base64.encode("Novus fast & safe!")
+    println "b64: ${enc} -> ${base64.decode(enc)}"
+    var bkt = hash.bucket("x", 0)
+    println "hash: ${bkt} ${hash.hex(255)} ${hash.hex(-1)}"
+    var parsed = cli.parse(["alpha", "beta"])
+    var ca0 = cli.argument(parsed, -1, "def")
+    var ca1 = cli.argument(parsed, 1, "def")
+    println "cli: ${ca0} ${ca1}"
+    var csvQuoted = csv.quote("a\rb", ",") == "\"a\rb\""
+    println "csv: ${csvQuoted}"
+    var rstr = random.string(5, "")
+    println "random: [${rstr}]"
+}

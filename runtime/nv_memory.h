@@ -1,127 +1,118 @@
-/* nv_memory.h - allocator, garbage collector and the thread registry. Part of the Novus runtime; included by novus_rt.h. */
+/* nv_memory.h - Novus Memory Handler v2: 64 KB region slab allocator, deferred-bitmap bump-pointer TLABs,
+ * page-granular in-place large realloc, reciprocal-division fast mark-sweep GC, and thread registry.
+ * Part of the Novus runtime; included by novus_rt.h. */
 #ifndef NV_MEMORY_H
 #define NV_MEMORY_H
 
 /* ------------------------------------------------------------------ */
-/* Memory                                                              */
+/* Novus Memory Handler v2                                             */
 /* ------------------------------------------------------------------ */
-
 /*
- * A mark-sweep garbage collector that keeps the heap the size of what the
- * program is using, with no compiler support beyond one call per global.
+ * Architecture:
  *
- * Layout. Memory comes from the operating system in regions of 256 KB,
- * aligned to their size. A region holds cells of one size class (16, 24,
- * 32, ... 128 in steps of 8 or 16, then four steps per doubling up to
- * 32768 bytes, so a block wastes at most a quarter of its cell and the
- * common small ones - a value, an array header, a two field object - waste
- * nothing) and of one kind: SCAN cells may contain pointers
- * and are walked by the collector, ATOMIC cells are known to hold bytes
- * only (string contents, hash indexes, buffers) and are never looked into.
- * Anything larger than a class gets a mapping of its own. A two level
- * table keyed on the address bits above the region size maps any address
- * to its region, which is how the collector decides in a few loads whether
- * a word it finds on a stack points into the heap at all.
+ * 1. Compact 64 KB Regions (vs 256 KB):
+ *    Small and medium objects (16 B .. 16 KB, 38 tightly-graded size classes)
+ *    live in 64 KB OS-aligned regions with a 1280-byte header (< 2% metadata).
+ *    Large objects (> 16 KB) use a 128-byte header with no bitmaps and commit
+ *    only the OS pages actually touched.
  *
- * Allocation. Every thread owns, per size class and kind, a region it is
- * currently filling; it claims runs of free cells from that region's
- * allocation bitmap and hands them out with a pointer increment (nv_alloc
- * is inline for that reason). Nothing is locked on that path; the heap
- * lock is taken only when a thread needs another region. A cell's bit in
- * the allocation bitmap is set as it is handed out, so the collector knows
- * which cells hold values and which are free and full of stale bytes.
+ * 2. Three Heap Kinds:
+ *    - NV_GC_SCAN   (0): general cells that may hold interior string pointers
+ *                        (NvVal string views, NvEntry arrays).
+ *    - NV_GC_PTRS   (1): aligned nv / pointer slots (nv[] arrays, NvObj blocks,
+ *                        NvArr, NvMap). On 64-bit Offset-NaN-boxing, immediate
+ *                        ints and floats (>= NV_PTR_MAX) are skipped in 1 cycle
+ *                        with zero false retention.
+ *    - NV_GC_ATOMIC (2): pointer-free bytes and numbers (strings, hash indexes,
+ *                        ord arrays, big ints). Never pushed to the mark stack.
  *
- * Roots. The collector is conservative about stacks and registers: every
- * word on every thread's stack (and every parked virtual thread's stack)
- * that could be a pointer into an allocated cell keeps that cell alive.
- * Interior pointers count too - a substring points into the middle of its
- * parent's bytes, a map key into a string's bytes. A pointer just past the
- * end of a cell does not: it is the address of the next cell, and treating
- * it as both would keep every dead neighbour of a live cell alive (nothing
- * in the runtime holds only an end pointer). Everything else that reaches the heap from
- * outside it is registered: the compiler emits nv_gc_root() for each
- * global, the runtime keeps its own tables (classes, the argument vector,
- * task results, channel buffers) in root blocks (nv_root_alloc) that are
- * scanned in full. The heap itself is scanned as it is marked: a SCAN cell
- * is walked word by word, an ATOMIC cell is not.
+ * 3. Deferred-Bitmap Bump-Pointer TLABs:
+ *    Each thread allocates from bounded slices (<= 8 KB) via a 3-instruction
+ *    bump pointer (`cur < end ? (p = cur, cur += cellSize, p) : slow`) with
+ *    ZERO bitmap writes and ZERO region-header touches on the fast path.
+ *    Compile-time constant sizes resolve size class and cell size statically.
+ *    Allocation bitmaps are committed in bulk (64 cells per word) when a slice
+ *    finishes or at the start of stop-the-world GC. Fresh OS regions skip
+ *    zero-initialization on `nv_alloc_zero_*`.
  *
- * Stopping the world. A collection begins on whichever thread ran out of
- * room. It brings every other registered thread to a halt - with a signal
- * on unix, whose handler notes the stack pointer and waits for a second
- * signal; with SuspendThread and GetThreadContext on Windows - marks,
- * sweeps and lets them go. The collector itself never allocates, never
- * takes a lock a stopped thread might hold and never calls into the C
- * library beyond mmap/munmap, so a thread may be stopped anywhere.
+ * 4. In-Place Large Growth & Immediate Reclaim:
+ *    Growing large backing buffers (arrays, maps, string buffers) uses in-place
+ *    `mremap` on Linux when possible and immediately unmaps replaced large
+ *    blocks under the heap lock, avoiding 2x peak RSS spikes during growth.
+ *    Internal map hash indexes and order tables are unmapped immediately on
+ *    rehash/drop when large.
  *
- * Sweeping. Free cells are simply cells whose mark bit stayed clear:
- * alloc &= mark, per 64 cells at a time. A region with nothing left in it
- * goes back to the system at once, except for a reserve the size of the
- * next collection threshold that is kept for reuse, so a program that
- * churns through memory does not churn through page faults as well.
- *
- * Pacing. The next collection runs once as many bytes have been claimed as
- * were live after the last one (NOVUS_GC_GROWTH percent of it, default
- * 100), never sooner than every NOVUS_GC_MIN megabytes (default 8) per
- * registered thread: every thread that allocates gets that much between
- * collections, so a program on thirty-two threads is not stopped thirty-two
- * times as often as the same program on one. The heap therefore stays
- * within about twice the live data, or the threads' allowance. NOVUS_GC=off
- * turns collection off; NOVUS_GC_STATS=1 prints a summary at exit,
- * NOVUS_GC_STATS=2 a line per collection as well and NOVUS_GC_STATS=3 what
- * survived the last one, per size class.
- *
- * Costs worth knowing: a thread that allocates owns one region per size
- * class it touches, so an operating system thread costs a few hundred KB
- * of address space per class (only the pages it fills are ever resident);
- * virtual threads share their carrier's. And conservative scanning means a
- * stale word on a stack can keep a dead object alive for a while - tables
- * are zeroed on allocation and growth so that at least the heap itself
- * never does.
+ * 5. Reciprocal-Division Fast Mark & O(1) Sweep:
+ *    Marking computes cell indices with a precomputed 32-bit magic multiplier
+ *    `(off * invMul) >> 32` instead of 64-bit integer division, caches heap
+ *    bounds in registers, and includes an OOM-safe region-overflow rescan
+ *    fallback. Sweeping separates partial and full regions for O(1) region
+ *    acquisition and promptly returns excess empty regions to the OS.
  */
 
-#define NV_GC_REGION_SHIFT 18
-#define NV_GC_REGION ((size_t)1 << NV_GC_REGION_SHIFT) /* 256 KB */
-#define NV_GC_HEADER 8192                              /* region header, bitmaps included */
-#define NV_GC_LARGE 32768                              /* above this a block maps its own region */
+#define NV_GC_REGION_SHIFT 16
+#define NV_GC_REGION ((size_t)1 << NV_GC_REGION_SHIFT) /* 64 KB */
+#define NV_GC_HEADER 1280                              /* small/medium region header (cache-line aligned) */
+#define NV_GC_LARGE_HEADER 128                         /* large block header (no bitmaps) */
+#define NV_GC_LARGE 16384                              /* above this -> large block */
 #define NV_GC_MIN_CELL 16
-#define NV_GC_CELLS_MAX ((NV_GC_REGION - NV_GC_HEADER) / NV_GC_MIN_CELL)
-#define NV_GC_BITMAP_WORDS ((NV_GC_CELLS_MAX + 63) / 64)
-#define NV_GC_NCLASSES 43
-#define NV_GC_L1_BITS 18 /* address bits 47..30 */
-#define NV_GC_L2_BITS 12 /* address bits 29..18 */
+#define NV_GC_CELLS_MAX ((NV_GC_REGION - NV_GC_HEADER) / NV_GC_MIN_CELL) /* 4016 */
+#define NV_GC_BITMAP_WORDS 64                          /* 64 * 64 = 4096 >= 4016 */
+#define NV_GC_NCLASSES 38
+#define NV_GC_NKINDS 3
+#define NV_GC_L1_BITS 16                               /* address bits 47..32 -> 512 KB (< 2 MB THP) */
+#define NV_GC_L2_BITS 16                               /* address bits 31..16 -> 512 KB (< 2 MB THP) */
+#define NV_GC_TLAB_SLICE_BYTES 8192                    /* bounded slice for accurate pacing & low RSS */
+#define NV_GC_HOT_SPARE_MAX ((size_t)1 << 20)          /* keep at most 1 MB hot empty regions */
 
-enum { NV_GC_SCAN = 0, NV_GC_ATOMIC = 1 };
+enum { NV_GC_SCAN = 0, NV_GC_PTRS = 1, NV_GC_ATOMIC = 2 };
 
 static const unsigned nv_gc_class_size[NV_GC_NCLASSES] = {
-    16,   24,   32,   40,   48,   56,   64,   80,   96,    112,   128,   160,   192,  224,
-    256,  320,  384,  448,  512,  640,  768,  896,  1024,  1280,  1536,  1792,  2048, 2560,
-    3072, 3584, 4096, 5120, 6144, 7168, 8192, 10240, 12288, 14336, 16384, 20480, 24576, 28672,
-    32768};
+    16,   24,   32,   40,   48,   56,   64,   72,   80,   96,   112,  128,
+    144,  160,  192,  224,  256,  320,  384,  448,  512,  640,  768,  896,
+    1024, 1280, 1536, 1792, 2048, 2560, 3072, 3584, 4096, 5120, 6144, 8192,
+    12288, 16384
+};
 
-/* size in 8 byte steps -> class; built once by nv_gc_init */
+/* size in 8-byte steps -> class; built once by nv_gc_init */
 static unsigned char nv_gc_class_of[NV_GC_LARGE / 8 + 1];
+/* precomputed 32-bit reciprocal multipliers for exact `off / cellSize` (0 <= off < 65536) */
+static uint32_t nv_gc_class_inv[NV_GC_NCLASSES];
 
 typedef struct NvRegion {
-    struct NvRegion *next;      /* every region, the sweep walks this list */
-    struct NvRegion *classNext; /* the regions of one size class and kind */
-    void *mapBase;              /* what to hand back (on Windows the reservation) */
-    size_t mapSize;
+    struct NvRegion *next;      /* all active regions */
+    struct NvRegion *classNext; /* partial regions of one (kind, cls) */
+    void *mapBase;              /* base pointer to pass to os_unmap */
+    size_t mapSize;             /* mapped OS size */
     char *cells;                /* first cell */
-    size_t cellSize;
+    size_t cellSize;            /* cell size (or usable byte length for large) */
+    uint32_t invMul;            /* magic multiplier: (off * invMul) >> 32 == off / cellSize */
     unsigned ncells;
-    unsigned nalloc;            /* allocated cells, exact after each sweep */
-    unsigned cursor;            /* allocation: first cell not yet looked at */
-    unsigned char cls, kind, large, owned;
+    unsigned nalloc;            /* live/allocated cells, exact after each sweep */
+    unsigned cursor;            /* first cell index not yet scanned for allocation */
+    unsigned char cls;
+    unsigned char kind;
+    unsigned char large;
+    unsigned char owned;
+    unsigned char fresh;        /* 1 while cells past cursor are kernel-zeroed */
+    unsigned char markLarge;    /* single mark bit for large blocks */
+    unsigned char overflow;     /* mark stack overflowed while marking this region */
+    unsigned char pad;
+    /* Only small/medium regions allocate the bitmaps below (large blocks stop at NV_GC_LARGE_HEADER). */
     uint64_t alloc[NV_GC_BITMAP_WORDS];
     uint64_t mark[NV_GC_BITMAP_WORDS];
 } NvRegion;
 
-/* A thread's current run of free cells in a region, per class and kind. */
+typedef char nv_gc_check_hdr[sizeof(NvRegion) <= NV_GC_HEADER ? 1 : -1];
+
+/* A thread's active bump-pointer allocation slice in a region. */
 typedef struct NvTlab {
     char *cur;
     char *end;
+    char *runStart;
     NvRegion *region;
-    unsigned idx; /* cell index of cur */
+    unsigned cellSize;
+    unsigned fresh;
 } NvTlab;
 
 typedef struct NvThread {
@@ -138,7 +129,7 @@ typedef struct NvThread {
 #else
     pthread_t id;
 #endif
-    NvTlab tlab[2][NV_GC_NCLASSES];
+    NvTlab tlab[NV_GC_NKINDS][NV_GC_NCLASSES];
 } NvThread;
 
 static NV_TLS NvThread *nv_cur_thread = 0;
@@ -157,7 +148,7 @@ static size_t nv_atomic_add_size(volatile size_t *p, size_t v) {
 static size_t nv_atomic_add_size(volatile size_t *p, size_t v) { return __atomic_add_fetch(p, v, __ATOMIC_ACQ_REL); }
 #endif
 
-static int nv_gc_popcount(uint64_t x) {
+static inline int nv_gc_popcount(uint64_t x) {
 #if defined(__GNUC__)
     return __builtin_popcountll(x);
 #else
@@ -170,7 +161,7 @@ static int nv_gc_popcount(uint64_t x) {
 #endif
 }
 
-static int nv_gc_ctz(uint64_t x) {
+static inline int nv_gc_ctz(uint64_t x) {
 #if defined(__GNUC__)
     return __builtin_ctzll(x);
 #else
@@ -193,10 +184,9 @@ static int nv_gc_enabled = 1;
 static int nv_gc_collecting = 0;
 static int nv_gc_stats_wanted = 0;
 
-static NvRegion *nv_gc_regions = 0; /* all regions in use */
-static NvRegion *nv_gc_class_list[2][NV_GC_NCLASSES];
-static NvRegion *nv_gc_class_scan[2][NV_GC_NCLASSES]; /* where the search for room resumes */
-static NvRegion *nv_gc_spare = 0;                       /* empty regions kept for reuse */
+static NvRegion *nv_gc_regions = 0;                               /* all active regions */
+static NvRegion *nv_gc_partial[NV_GC_NKINDS][NV_GC_NCLASSES];     /* O(1) regions with free space */
+static NvRegion *nv_gc_spare = 0;                                 /* hot empty 64 KB regions kept for reuse */
 static size_t nv_gc_spare_bytes = 0;
 static NvThread *nv_gc_threads = 0;
 
@@ -204,21 +194,25 @@ static NvRegion ***nv_gc_l1 = 0;
 static uintptr_t nv_gc_lo = ~(uintptr_t)0; /* bounds of everything ever mapped */
 static uintptr_t nv_gc_hi = 0;
 
-static volatile size_t nv_gc_since = 0; /* bytes claimed since the last collection */
+static volatile size_t nv_gc_since = 0; /* bytes allocated since the last collection */
 static size_t nv_gc_threshold = 0;
-static size_t nv_gc_min_bytes = 8u << 20;
-static size_t nv_gc_growth = 100; /* percent of the live set */
-static size_t nv_gc_live = 0;     /* bytes in allocated cells after the last sweep */
-static size_t nv_gc_mapped = 0;   /* bytes of regions in use or spare */
+static size_t nv_gc_min_bytes = 4u << 20; /* 4 MB default floor per thread */
+static size_t nv_gc_growth = 75;          /* 75% of live set */
+static size_t nv_gc_live = 0;             /* live bytes after last sweep */
+static size_t nv_gc_mapped = 0;           /* bytes of regions in use or spare */
 static size_t nv_gc_mapped_peak = 0;
 static long long nv_gc_count = 0;
-static volatile long long nv_gc_epoch = 0; /* bumped at the start of every collection, while the world is stopped: what was cached about the heap before it may be gone */
+static volatile long long nv_gc_epoch = 0;
 static long long nv_gc_pause_total_us = 0;
 static long long nv_gc_pause_max_us = 0;
 
-static void **nv_gc_mstack = 0; /* (cell, size) pairs still to be walked */
+/* Mark stack: pairs of (cell pointer, size | kind). */
+static void **nv_gc_mstack = 0;
+static void *nv_gc_mstack_base = 0;
+static size_t nv_gc_mstack_mapsize = 0;
 static size_t nv_gc_mstack_cap = 0;
 static size_t nv_gc_mstack_len = 0;
+static int nv_gc_overflowed = 0;
 
 typedef struct NvRootBlock {
     struct NvRootBlock *next;
@@ -237,20 +231,13 @@ static NvRootRange *nv_gc_root_ranges = 0;
 static int nv_gc_root_len = 0;
 static int nv_gc_root_cap = 0;
 
-/* Implemented with the scheduler (nv_threads.h): the stack bounds of a
- * virtual thread, and a walk over every parked virtual thread's stack. */
+/* Implemented with the scheduler (nv_threads.h): virtual thread stack hooks. */
 static int nv_gc_vt_bounds(void *vt, char **lo, char **hi);
 static void nv_gc_scan_fibers(void);
 
 static void nv_gc_print_stats(void);
 
-/* Ends the process. exit() would lock every open stream to flush it, and
- * stdin is locked for as long as another thread is blocked reading it - a
- * program whose reader thread waits for input could then never terminate.
- * So the two output streams are flushed by hand, which is all a program
- * relies on (files are closed by their writers), and the process ends
- * without exit handlers. */
-static void nv_terminate(int code) {
+static NV_NORETURN void nv_terminate(int code) {
     if (nv_gc_stats_wanted) {
         nv_gc_print_stats();
     }
@@ -259,7 +246,7 @@ static void nv_terminate(int code) {
     _exit(code);
 }
 
-static void nv_gc_fatal(const char *what) {
+static NV_NOINLINE NV_COLD NV_NORETURN void nv_gc_fatal(const char *what) {
     fprintf(stderr, "error: %s\n", what);
     nv_terminate(1);
 }
@@ -281,8 +268,8 @@ static long long nv_gc_now_us(void) {
 
 /* --- pages from the system ----------------------------------------- */
 
-/* `size` bytes (a multiple of the region size) aligned to the region size.
- * Fresh pages are zero and cost nothing until touched. */
+/* `size` bytes (a multiple of NV_GC_REGION) aligned to NV_GC_REGION.
+ * Fresh pages are kernel-zeroed and cost no RSS until touched. */
 static void *nv_gc_os_map(size_t size, void **mapBase, size_t *mapSize) {
     size_t total = size + NV_GC_REGION;
     char *p, *aligned;
@@ -303,6 +290,17 @@ static void *nv_gc_os_map(size_t size, void **mapBase, size_t *mapSize) {
 #ifdef MAP_NORESERVE
     flags |= MAP_NORESERVE;
 #endif
+    /* Fast attempt: on Linux 64-bit, mmap is very often already 64 KB aligned when
+     * size is a multiple of 64 KB, saving 2 munmap syscalls on the common path. */
+    p = (char *)mmap(0, size, PROT_READ | PROT_WRITE, flags, -1, 0);
+    if (p != MAP_FAILED && (((uintptr_t)p & (NV_GC_REGION - 1)) == 0)) {
+        *mapBase = p;
+        *mapSize = size;
+        return p;
+    }
+    if (p != MAP_FAILED) {
+        munmap(p, size);
+    }
     p = (char *)mmap(0, total, PROT_READ | PROT_WRITE, flags, -1, 0);
     if (p == MAP_FAILED) {
         return 0;
@@ -320,6 +318,17 @@ static void *nv_gc_os_map(size_t size, void **mapBase, size_t *mapSize) {
     return aligned;
 }
 
+/* Plain page-aligned mapping (for directory tables; stays < 2 MB so Linux
+ * never faults a 2 MB Transparent Huge Page on first touch). */
+static void *nv_gc_os_map_pages(size_t size) {
+#ifdef _WIN32
+    return VirtualAlloc(0, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+    void *p = mmap(0, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    return p == MAP_FAILED ? 0 : p;
+#endif
+}
+
 static void nv_gc_os_unmap(void *mapBase, size_t mapSize) {
 #ifdef _WIN32
     (void)mapSize;
@@ -335,9 +344,8 @@ static NvRegion **nv_gc_l2_for(uintptr_t a, int create) {
     size_t i1 = (a >> (NV_GC_REGION_SHIFT + NV_GC_L2_BITS)) & (((size_t)1 << NV_GC_L1_BITS) - 1);
     NvRegion **l2 = nv_gc_l1[i1];
     if (!l2 && create) {
-        void *base;
-        size_t size;
-        l2 = (NvRegion **)nv_gc_os_map(NV_GC_REGION, &base, &size); /* room for far more than 4096 entries */
+        size_t l2Bytes = ((size_t)1 << NV_GC_L2_BITS) * sizeof(void *); /* 512 KB */
+        l2 = (NvRegion **)nv_gc_os_map_pages(l2Bytes);
         if (!l2) {
             nv_gc_fatal("out of memory");
         }
@@ -360,23 +368,77 @@ static void nv_gc_dir_set(char *base, size_t size, NvRegion *r) {
     }
 }
 
-static inline NvRegion *nv_gc_region_of(uintptr_t a) {
-    NvRegion **l2;
-    if (a - nv_gc_lo >= nv_gc_hi - nv_gc_lo) {
-        return 0;
+static void nv_gc_dir_clear(char *base, size_t size) {
+    uintptr_t a;
+    for (a = (uintptr_t)base; a < (uintptr_t)base + size; a += NV_GC_REGION) {
+        NvRegion **l2 = nv_gc_l2_for(a, 0);
+        if (l2) {
+            l2[(a >> NV_GC_REGION_SHIFT) & (((size_t)1 << NV_GC_L2_BITS) - 1)] = 0;
+        }
     }
-    l2 = nv_gc_l1[(a >> (NV_GC_REGION_SHIFT + NV_GC_L2_BITS)) & (((size_t)1 << NV_GC_L1_BITS) - 1)];
-    if (!l2) {
+}
+
+static inline NvRegion *nv_gc_region_of_fast(NvRegion ***l1, uintptr_t a) {
+    NvRegion **l2 = l1[(a >> (NV_GC_REGION_SHIFT + NV_GC_L2_BITS)) & (((size_t)1 << NV_GC_L1_BITS) - 1)];
+    if (NV_UNLIKELY(!l2)) {
         return 0;
     }
     return l2[(a >> NV_GC_REGION_SHIFT) & (((size_t)1 << NV_GC_L2_BITS) - 1)];
 }
 
+static inline NvRegion *nv_gc_region_of(uintptr_t a) {
+    if (a - nv_gc_lo >= nv_gc_hi - nv_gc_lo) {
+        return 0;
+    }
+    return nv_gc_region_of_fast(nv_gc_l1, a);
+}
+
+/* --- bitmap helpers ------------------------------------------------ */
+
+/* Bulk-sets bits [start, end) in r->alloc[], 64 cells per store. */
+static inline void nv_gc_set_bits(uint64_t *bitmap, unsigned start, unsigned end) {
+    unsigned w, wEnd;
+    if (start >= end) {
+        return;
+    }
+    w = start >> 6;
+    wEnd = (end - 1) >> 6;
+    if (w == wEnd) {
+        unsigned count = end - start;
+        uint64_t mask = (count == 64 ? ~(uint64_t)0 : (((uint64_t)1 << count) - 1)) << (start & 63);
+        bitmap[w] |= mask;
+        return;
+    }
+    bitmap[w] |= (~(uint64_t)0) << (start & 63);
+    for (w++; w < wEnd; w++) {
+        bitmap[w] = ~(uint64_t)0;
+    }
+    {
+        unsigned rem = end & 63;
+        bitmap[wEnd] |= rem ? (((uint64_t)1 << rem) - 1) : ~(uint64_t)0;
+    }
+}
+
+/* Commits the cells handed out so far from `tl` into its region's alloc bitmap. */
+static inline void nv_gc_commit_tlab(NvTlab *tl) {
+    NvRegion *r = tl->region;
+    char *start = tl->runStart;
+    char *cur = tl->cur;
+    if (r && cur > start) {
+        unsigned iStart = (unsigned)(((uint64_t)(size_t)(start - r->cells) * (uint64_t)r->invMul) >> 32);
+        unsigned iCur = (unsigned)(((uint64_t)(size_t)(cur - r->cells) * (uint64_t)r->invMul) >> 32);
+        nv_gc_set_bits(r->alloc, iStart, iCur);
+        tl->runStart = cur;
+        nv_atomic_add_size(&nv_gc_since, (size_t)(cur - start));
+    }
+}
+
 /* --- regions ------------------------------------------------------- */
 
-static void nv_gc_region_setup(NvRegion *r, int cls, int kind) {
+static void nv_gc_region_setup(NvRegion *r, int cls, int kind, unsigned char fresh) {
     r->cells = (char *)r + NV_GC_HEADER;
     r->cellSize = nv_gc_class_size[cls];
+    r->invMul = nv_gc_class_inv[cls];
     r->ncells = (unsigned)((NV_GC_REGION - NV_GC_HEADER) / r->cellSize);
     r->nalloc = 0;
     r->cursor = 0;
@@ -384,16 +446,23 @@ static void nv_gc_region_setup(NvRegion *r, int cls, int kind) {
     r->kind = (unsigned char)kind;
     r->large = 0;
     r->owned = 0;
-    memset(r->alloc, 0, sizeof(r->alloc));
-    memset(r->mark, 0, sizeof(r->mark));
+    r->fresh = fresh;
+    r->markLarge = 0;
+    r->overflow = 0;
+    if (!fresh) {
+        memset(r->alloc, 0, sizeof(r->alloc));
+        memset(r->mark, 0, sizeof(r->mark));
+    }
 }
 
 /* Called with the heap lock held. */
 static NvRegion *nv_gc_region_new(int cls, int kind) {
     NvRegion *r = nv_gc_spare;
+    unsigned char fresh = 0;
     if (r) {
         nv_gc_spare = r->next;
         nv_gc_spare_bytes -= NV_GC_REGION;
+        fresh = r->fresh;
     } else {
         void *base;
         size_t size;
@@ -408,77 +477,104 @@ static NvRegion *nv_gc_region_new(int cls, int kind) {
         if (nv_gc_mapped > nv_gc_mapped_peak) {
             nv_gc_mapped_peak = nv_gc_mapped;
         }
+        fresh = 1;
     }
-    nv_gc_region_setup(r, cls, kind);
+    nv_gc_region_setup(r, cls, kind, fresh);
     r->next = nv_gc_regions;
     nv_gc_regions = r;
-    r->classNext = nv_gc_class_list[kind][cls];
-    nv_gc_class_list[kind][cls] = r;
+    r->classNext = 0;
     return r;
 }
 
-/* A region of this class with room in it, or a new one. Called with the
- * heap lock held; the caller owns the result until it is used up. */
+/* O(1) region acquisition: pops from the partial list or maps a new region.
+ * Called with the heap lock held. */
 static NvRegion *nv_gc_region_get(int cls, int kind) {
-    NvRegion *r = nv_gc_class_scan[kind][cls];
+    NvRegion *r = nv_gc_partial[kind][cls];
     while (r && (r->owned || r->cursor >= r->ncells)) {
         r = r->classNext;
     }
     if (r) {
-        nv_gc_class_scan[kind][cls] = r->classNext;
+        nv_gc_partial[kind][cls] = r->classNext;
+        r->classNext = 0;
     } else {
-        nv_gc_class_scan[kind][cls] = 0;
+        nv_gc_partial[kind][cls] = 0;
         r = nv_gc_region_new(cls, kind);
     }
     r->owned = 1;
     return r;
 }
 
-/* Claims the next run of free cells of the thread's current region into
- * its allocation buffer. 0 when the region has none left. */
-static int nv_gc_take_run(NvTlab *t) {
-    NvRegion *r = t->region;
-    unsigned i = r->cursor, n = r->ncells, end;
-    while (i < n) {
-        uint64_t w = r->alloc[i >> 6] >> (i & 63);
-        if (w & 1) {
-            /* allocated: skip to the next clear bit of this word */
-            unsigned skip = (unsigned)nv_gc_ctz(~w);
-            i += skip;
-            continue;
+/* Claims the next bounded run (<= NV_GC_TLAB_SLICE_BYTES) of free cells from
+ * the thread's owned region. Returns 0 when the region has no free cells left. */
+static int nv_gc_take_run(NvTlab *tl) {
+    NvRegion *r = tl->region;
+    unsigned i, n, end, maxCells;
+    char *startPtr, *endPtr;
+    nv_gc_commit_tlab(tl);
+    i = r->cursor;
+    n = r->ncells;
+    if (r->fresh) {
+        /* Fresh region: everything from cursor..ncells is contiguous and free! */
+        if (i >= n) {
+            return 0;
         }
-        break;
-    }
-    if (i >= n) {
-        r->cursor = n;
-        return 0;
-    }
-    /* the run: clear bits from i on, within this word, then whole words */
-    end = i;
-    for (;;) {
-        uint64_t w = r->alloc[end >> 6] >> (end & 63);
-        unsigned room = 64 - (end & 63);
-        unsigned free_ = w ? (unsigned)nv_gc_ctz(w) : room;
-        end += free_;
-        if (free_ < room || end >= n) {
+        maxCells = (unsigned)(NV_GC_TLAB_SLICE_BYTES / r->cellSize);
+        if (maxCells < 1) {
+            maxCells = 1;
+        }
+        end = i + maxCells;
+        if (end > n) {
+            end = n;
+        }
+    } else {
+        while (i < n) {
+            uint64_t w = r->alloc[i >> 6] >> (i & 63);
+            if (w & 1) {
+                unsigned skip = (unsigned)nv_gc_ctz(~w);
+                i += skip;
+                continue;
+            }
             break;
         }
-    }
-    if (end > n) {
-        end = n;
+        if (i >= n) {
+            r->cursor = n;
+            return 0;
+        }
+        maxCells = (unsigned)(NV_GC_TLAB_SLICE_BYTES / r->cellSize);
+        if (maxCells < 1) {
+            maxCells = 1;
+        }
+        end = i;
+        for (;;) {
+            uint64_t w = r->alloc[end >> 6] >> (end & 63);
+            unsigned room = 64 - (end & 63);
+            unsigned free_ = w ? (unsigned)nv_gc_ctz(w) : room;
+            end += free_;
+            if (free_ < room || end >= n || (end - i) >= maxCells) {
+                break;
+            }
+        }
+        if (end > n) {
+            end = n;
+        }
     }
     r->cursor = end;
-    t->idx = i;
-    t->cur = r->cells + (size_t)i * r->cellSize;
-    t->end = r->cells + (size_t)end * r->cellSize;
-    nv_atomic_add_size(&nv_gc_since, (size_t)(end - i) * r->cellSize);
+    startPtr = r->cells + (size_t)i * r->cellSize;
+    endPtr = r->cells + (size_t)end * r->cellSize;
+    /* Signal-safe TLAB publish order: end=0 first, then start/cur, barrier, end=endPtr. */
+    tl->end = 0;
+    NV_COMPILER_BARRIER();
+    tl->cellSize = (unsigned)r->cellSize;
+    tl->fresh = r->fresh;
+    tl->runStart = startPtr;
+    tl->cur = startPtr;
+    NV_COMPILER_BARRIER();
+    tl->end = endPtr;
     return 1;
 }
 
 /* --- root blocks and ranges ---------------------------------------- */
 
-/* Memory outside the heap that may point into it: scanned in full at
- * every collection. Zeroed, like calloc. */
 static void *nv_root_alloc(size_t n) {
     NvRootBlock *b = (NvRootBlock *)calloc(1, sizeof(NvRootBlock) + n);
     if (!b) {
@@ -491,7 +587,7 @@ static void *nv_root_alloc(size_t n) {
     if (nv_gc_root_blocks) {
         nv_gc_root_blocks->prev = b;
     }
-    nv_gc_root_blocks = b; /* one store: a collector walking the list sees either state */
+    nv_gc_root_blocks = b;
     NV_MUTEX_UNLOCK(&nv_gc_root_lock);
     return b + 1;
 }
@@ -524,7 +620,6 @@ static void *nv_root_realloc(void *p, size_t oldn, size_t newn) {
     return q;
 }
 
-/* A static or global that holds heap pointers. */
 static void nv_gc_add_root(void *at, size_t bytes) {
     NV_MUTEX_LOCK(&nv_gc_root_lock);
     if (nv_gc_root_len == nv_gc_root_cap) {
@@ -542,7 +637,6 @@ static void nv_gc_add_root(void *at, size_t bytes) {
     NV_MUTEX_UNLOCK(&nv_gc_root_lock);
 }
 
-/* The compiler emits one of these per global before initializing it. */
 static void nv_gc_root(nv *slot) { nv_gc_add_root(slot, sizeof(nv)); }
 
 /* --- threads ------------------------------------------------------- */
@@ -569,9 +663,6 @@ static char *nv_gc_stack_top(void) {
 #endif
 }
 
-/* Registers the calling thread: from now on a collection stops it and
- * scans its stack. `top` is the highest stack address to scan, 0 for the
- * one the system reports. */
 static NvThread *nv_gc_thread_attach(char *top) {
     NvThread *t = nv_cur_thread;
     if (t) {
@@ -602,8 +693,6 @@ static NvThread *nv_gc_thread_attach(char *top) {
     return t;
 }
 
-/* The reverse, for a thread about to end: whatever it still holds is on
- * its stack no more, so nothing of it must be scanned again. */
 static void nv_gc_thread_detach(void) {
     NvThread *t = nv_cur_thread;
     NvThread **at;
@@ -612,13 +701,24 @@ static void nv_gc_thread_detach(void) {
         return;
     }
     NV_MUTEX_LOCK(&nv_gc_lock);
-    for (kind = 0; kind < 2; kind++) {
+    for (kind = 0; kind < NV_GC_NKINDS; kind++) {
         for (cls = 0; cls < NV_GC_NCLASSES; cls++) {
             NvTlab *tl = &t->tlab[kind][cls];
             if (tl->region) {
-                tl->region->owned = 0; /* the room it still has is found again after a sweep */
+                NvRegion *r = tl->region;
+                nv_gc_commit_tlab(tl);
+                /* Return unused cells in this slice by moving cursor back if possible,
+                 * or simply release ownership so sweep / next getter can reuse it. */
+                if (tl->cur < tl->end && r->cursor == (unsigned)(((uint64_t)(size_t)(tl->end - r->cells) * (uint64_t)r->invMul) >> 32)) {
+                    r->cursor = (unsigned)(((uint64_t)(size_t)(tl->cur - r->cells) * (uint64_t)r->invMul) >> 32);
+                }
+                r->owned = 0;
+                if (r->cursor < r->ncells) {
+                    r->classNext = nv_gc_partial[kind][cls];
+                    nv_gc_partial[kind][cls] = r;
+                }
                 tl->region = 0;
-                tl->cur = tl->end = 0;
+                tl->runStart = tl->cur = tl->end = 0;
             }
         }
     }
@@ -650,9 +750,6 @@ static void nv_gc_thread_detach(void) {
 #define NV_GC_SIG_RESUME SIGXFSZ
 #endif
 
-/* Runs on the thread being stopped, on its own stack: the registers the
- * kernel saved on the way in lie above this frame, so a scan from here to
- * the top of the stack sees them all. */
 static void nv_gc_suspend_handler(int sig) {
     NvThread *t = nv_cur_thread;
     sigset_t wait;
@@ -667,7 +764,7 @@ static void nv_gc_suspend_handler(int sig) {
     sigdelset(&wait, NV_GC_SIG_RESUME);
     NV_ATOMIC_STORE(&t->stopped, 1);
     while (!NV_ATOMIC_LOAD(&t->go)) {
-        sigsuspend(&wait); /* the resume signal is blocked outside this call: no lost wakeup */
+        sigsuspend(&wait);
     }
     NV_ATOMIC_STORE(&t->go, 0);
     NV_ATOMIC_STORE(&t->stopped, 0);
@@ -697,8 +794,6 @@ static void nv_gc_signals_init(void) {
     sigaction(NV_GC_SIG_RESUME, &sa, 0);
 }
 
-/* Called with the thread lock held, which stays held until the world runs
- * again: no thread can register or leave in between. */
 static void nv_gc_stop_world(NvThread *self) {
     NvThread *t;
     for (t = nv_gc_threads; t; t = t->next) {
@@ -708,7 +803,7 @@ static void nv_gc_stop_world(NvThread *self) {
         t->lost = 0;
         NV_ATOMIC_STORE(&t->stopped, 0);
         if (pthread_kill(t->id, NV_GC_SIG_SUSPEND) != 0) {
-            t->lost = 1; /* gone without detaching: nothing of it to scan */
+            t->lost = 1;
         }
     }
     for (t = nv_gc_threads; t; t = t->next) {
@@ -757,7 +852,7 @@ static void nv_gc_stop_world(NvThread *self) {
         }
         memset(&t->regs, 0, sizeof(t->regs));
         t->regs.ContextFlags = CONTEXT_FULL;
-        if (!GetThreadContext(t->handle, &t->regs)) { /* also waits for the suspension to land */
+        if (!GetThreadContext(t->handle, &t->regs)) {
             t->lost = 1;
             continue;
         }
@@ -782,26 +877,71 @@ static void nv_gc_start_world(NvThread *self) {
 
 #endif
 
+/* --- flushing TLABs before mark ------------------------------------ */
+
+/* Commits every thread's deferred bump-pointer allocations into the region
+ * alloc bitmaps. Detaches `self`'s own TLABs completely so all of `self`'s
+ * empty or partial regions can be immediately reclaimed; leaves other stopped
+ * threads' owned regions attached so resuming mid-slice is 100% signal-safe. */
+static void nv_gc_flush_tlabs(NvThread *self) {
+    NvThread *t;
+    int kind, cls;
+    for (t = nv_gc_threads; t; t = t->next) {
+        int isSelf = (t == self);
+        for (kind = 0; kind < NV_GC_NKINDS; kind++) {
+            for (cls = 0; cls < NV_GC_NCLASSES; cls++) {
+                NvTlab *tl = &t->tlab[kind][cls];
+                if (!tl->region) {
+                    continue;
+                }
+                nv_gc_commit_tlab(tl);
+                tl->fresh = 0;
+                if (isSelf) {
+                    tl->region->owned = 0;
+                    tl->region = 0;
+                    tl->runStart = tl->cur = tl->end = 0;
+                }
+            }
+        }
+    }
+}
+
 /* --- marking ------------------------------------------------------- */
 
-static void nv_gc_mstack_push(void *cell, size_t size) {
-    if (nv_gc_mstack_len + 2 > nv_gc_mstack_cap) {
-        size_t cap = nv_gc_mstack_cap ? nv_gc_mstack_cap * 2 : (NV_GC_REGION / sizeof(void *));
-        void *base;
-        size_t mapped;
-        void **grown = (void **)nv_gc_os_map((cap * sizeof(void *) + NV_GC_REGION - 1) & ~(NV_GC_REGION - 1), &base, &mapped);
-        if (!grown) {
-            nv_gc_fatal("out of memory");
+static NV_NOINLINE void nv_gc_mstack_grow(void *cell, size_t sizeKind, NvRegion *r) {
+    size_t cap = nv_gc_mstack_cap ? nv_gc_mstack_cap * 2 : (NV_GC_REGION / sizeof(void *));
+    size_t bytes = (cap * sizeof(void *) + NV_GC_REGION - 1) & ~(NV_GC_REGION - 1);
+    void *base;
+    size_t mapped;
+    void **grown = (void **)nv_gc_os_map(bytes, &base, &mapped);
+    if (!grown) {
+        /* OOM-safe fallback: mark region overflowed and rescan later. */
+        if (r) {
+            r->overflow = 1;
+            nv_gc_overflowed = 1;
         }
-        if (nv_gc_mstack) {
-            memcpy(grown, nv_gc_mstack, nv_gc_mstack_len * sizeof(void *));
-            nv_gc_os_unmap(nv_gc_mstack, nv_gc_mstack_cap * sizeof(void *));
-        }
-        nv_gc_mstack = grown;
-        nv_gc_mstack_cap = cap;
+        return;
+    }
+    if (nv_gc_mstack) {
+        memcpy(grown, nv_gc_mstack, nv_gc_mstack_len * sizeof(void *));
+        nv_gc_os_unmap(nv_gc_mstack_base, nv_gc_mstack_mapsize);
+    }
+    nv_gc_mstack = grown;
+    nv_gc_mstack_base = base;
+    nv_gc_mstack_mapsize = mapped;
+    nv_gc_mstack_cap = cap;
+    nv_gc_mstack[nv_gc_mstack_len++] = cell;
+    nv_gc_mstack[nv_gc_mstack_len++] = (void *)sizeKind;
+}
+
+static inline void nv_gc_mstack_push(void *cell, size_t size, unsigned char kind, NvRegion *r) {
+    size_t sizeKind = size | (size_t)kind;
+    if (NV_UNLIKELY(nv_gc_mstack_len + 2 > nv_gc_mstack_cap)) {
+        nv_gc_mstack_grow(cell, sizeKind, r);
+        return;
     }
     nv_gc_mstack[nv_gc_mstack_len++] = cell;
-    nv_gc_mstack[nv_gc_mstack_len++] = (void *)size;
+    nv_gc_mstack[nv_gc_mstack_len++] = (void *)sizeKind;
 }
 
 static inline void nv_gc_mark_cell(NvRegion *r, size_t idx) {
@@ -811,25 +951,35 @@ static inline void nv_gc_mark_cell(NvRegion *r, size_t idx) {
         return;
     }
     r->mark[w] |= bit;
-    if (r->kind == NV_GC_SCAN) {
-        nv_gc_mstack_push(r->cells + idx * r->cellSize, r->cellSize);
+    if (r->kind != NV_GC_ATOMIC) {
+        nv_gc_mstack_push(r->cells + idx * r->cellSize, r->cellSize, r->kind, r);
     }
 }
 
-/* Marks whatever `a` points into: a cell, or the inside of one. */
-static inline void nv_gc_mark_word(uintptr_t a) {
+/* Marks whatever `a` points into: a cell, or the inside of one.
+ * Uses precomputed 32-bit reciprocal multiplication (zero DIV instructions). */
+static inline void nv_gc_mark_word_fast(NvRegion ***l1, uintptr_t lo, uintptr_t span, uintptr_t a) {
     NvRegion *r;
     size_t off, idx;
-    if (a - nv_gc_lo >= nv_gc_hi - nv_gc_lo) {
+    if (NV_LIKELY(a - lo >= span)) {
         return;
     }
-    r = nv_gc_region_of(a);
-    if (!r || a < (uintptr_t)r->cells) {
+    r = nv_gc_region_of_fast(l1, a);
+    if (NV_UNLIKELY(!r || a < (uintptr_t)r->cells)) {
         return;
     }
     off = a - (uintptr_t)r->cells;
-    idx = r->large ? (off < r->cellSize ? 0 : 1) : off / r->cellSize;
-    if (idx < r->ncells) {
+    if (NV_UNLIKELY(r->large)) {
+        if (off < r->cellSize && !r->markLarge) {
+            r->markLarge = 1;
+            if (r->kind != NV_GC_ATOMIC) {
+                nv_gc_mstack_push(r->cells, r->cellSize, r->kind, r);
+            }
+        }
+        return;
+    }
+    idx = (size_t)(((uint64_t)off * (uint64_t)r->invMul) >> 32);
+    if (NV_LIKELY(idx < r->ncells)) {
         nv_gc_mark_cell(r, idx);
     }
 }
@@ -837,21 +987,81 @@ static inline void nv_gc_mark_word(uintptr_t a) {
 static void nv_gc_scan_range(const char *lo, const char *hi) {
     const uintptr_t *p = (const uintptr_t *)(((uintptr_t)lo + sizeof(uintptr_t) - 1) & ~(uintptr_t)(sizeof(uintptr_t) - 1));
     const uintptr_t *end = (const uintptr_t *)((uintptr_t)hi & ~(uintptr_t)(sizeof(uintptr_t) - 1));
+    NvRegion ***l1 = nv_gc_l1;
+    uintptr_t hlo = nv_gc_lo;
+    uintptr_t hspan = nv_gc_hi - hlo;
     for (; p < end; p++) {
-        nv_gc_mark_word(*p);
+        nv_gc_mark_word_fast(l1, hlo, hspan, *p);
     }
 }
 
 static void nv_gc_drain(void) {
-    while (nv_gc_mstack_len) {
-        size_t size = (size_t)nv_gc_mstack[--nv_gc_mstack_len];
-        const char *cell = (const char *)nv_gc_mstack[--nv_gc_mstack_len];
-        nv_gc_scan_range(cell, cell + size);
+    NvRegion ***l1 = nv_gc_l1;
+    uintptr_t hlo = nv_gc_lo;
+    uintptr_t hspan = nv_gc_hi - hlo;
+    for (;;) {
+        while (nv_gc_mstack_len) {
+            size_t sizeKind = (size_t)nv_gc_mstack[--nv_gc_mstack_len];
+            const char *cell = (const char *)nv_gc_mstack[--nv_gc_mstack_len];
+            unsigned char kind = (unsigned char)(sizeKind & 3u);
+            size_t size = sizeKind & ~(size_t)3u;
+            const uintptr_t *p = (const uintptr_t *)cell;
+            const uintptr_t *end = (const uintptr_t *)(cell + size);
+            if (kind == NV_GC_PTRS) {
+                /* Aligned pointer/nv slots: skip immediate ints/floats & unaligned words immediately. */
+                for (; p < end; p++) {
+                    uintptr_t w = *p;
+#ifdef NV_NANBOX
+                    if (NV_LIKELY(w - hlo >= hspan || (w & 7u) != 0)) {
+                        continue;
+                    }
+#else
+                    if (NV_LIKELY((w & 7u) != 0 || w - hlo >= hspan)) {
+                        continue;
+                    }
+#endif
+                    nv_gc_mark_word_fast(l1, hlo, hspan, w);
+                }
+            } else {
+                for (; p < end; p++) {
+                    nv_gc_mark_word_fast(l1, hlo, hspan, *p);
+                }
+            }
+        }
+        if (NV_LIKELY(!nv_gc_overflowed)) {
+            break;
+        }
+        /* Rare OOM-safe fallback: rescan any region whose mark push overflowed. */
+        nv_gc_overflowed = 0;
+        {
+            NvRegion *r;
+            for (r = nv_gc_regions; r; r = r->next) {
+                if (!r->overflow) {
+                    continue;
+                }
+                r->overflow = 0;
+                if (r->large) {
+                    if (r->markLarge && r->kind != NV_GC_ATOMIC) {
+                        nv_gc_scan_range(r->cells, r->cells + r->cellSize);
+                    }
+                } else if (r->kind != NV_GC_ATOMIC) {
+                    unsigned words = (r->ncells + 63) / 64, w;
+                    for (w = 0; w < words; w++) {
+                        uint64_t m = r->mark[w];
+                        while (m) {
+                            unsigned b = (unsigned)nv_gc_ctz(m);
+                            size_t idx = (size_t)w * 64 + b;
+                            m &= m - 1;
+                            nv_gc_scan_range(r->cells + idx * r->cellSize,
+                                             r->cells + (idx + 1) * r->cellSize);
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
-/* The stack a stopped thread was on when it stopped: its own, or that of
- * the virtual thread it was running. */
 static void nv_gc_scan_thread_stack(NvThread *t, char *sp) {
     char *lo, *hi;
     if (t->vt && nv_gc_vt_bounds(t->vt, &lo, &hi) && sp >= lo && sp < hi) {
@@ -863,9 +1073,6 @@ static void nv_gc_scan_thread_stack(NvThread *t, char *sp) {
     }
 }
 
-/* Roots on the collecting thread itself. Its callee saved registers are
- * spilled into this frame first, and the frame of the function called next
- * lies below it, so scanning up from a local there sees everything. */
 static NV_NOINLINE void nv_gc_scan_self_from_here(NvThread *self) {
     volatile char marker = 0;
     nv_gc_scan_thread_stack(self, (char *)&marker);
@@ -907,36 +1114,31 @@ static void nv_gc_mark_roots(NvThread *self) {
 
 /* --- sweeping ------------------------------------------------------ */
 
-static void nv_gc_dir_clear(char *base, size_t size) {
-    uintptr_t a;
-    for (a = (uintptr_t)base; a < (uintptr_t)base + size; a += NV_GC_REGION) {
-        NvRegion **l2 = nv_gc_l2_for(a, 0);
-        if (l2) {
-            l2[(a >> NV_GC_REGION_SHIFT) & (((size_t)1 << NV_GC_L2_BITS) - 1)] = 0;
-        }
-    }
-}
-
 static void nv_gc_release(NvRegion *r) {
-    nv_gc_dir_clear((char *)r, r->large ? r->mapSize : NV_GC_REGION);
-    nv_gc_mapped -= r->large ? r->mapSize : NV_GC_REGION;
+    size_t span = r->large ? r->mapSize : NV_GC_REGION;
+    nv_gc_dir_clear((char *)r, span);
+    nv_gc_mapped -= span;
     nv_gc_os_unmap(r->mapBase, r->mapSize);
 }
 
 static void nv_gc_sweep(void) {
     NvRegion *r, *next, **at = &nv_gc_regions;
     size_t live = 0;
+    size_t spareLimit = nv_gc_threshold / 4;
     int kind, cls;
-    for (kind = 0; kind < 2; kind++) {
+    if (spareLimit > NV_GC_HOT_SPARE_MAX) {
+        spareLimit = NV_GC_HOT_SPARE_MAX;
+    }
+    for (kind = 0; kind < NV_GC_NKINDS; kind++) {
         for (cls = 0; cls < NV_GC_NCLASSES; cls++) {
-            nv_gc_class_list[kind][cls] = 0;
+            nv_gc_partial[kind][cls] = 0;
         }
     }
     for (r = nv_gc_regions; r; r = next) {
         next = r->next;
         if (r->large) {
-            if (r->mark[0] & 1) {
-                r->mark[0] = 0;
+            if (r->markLarge) {
+                r->markLarge = 0;
                 live += r->cellSize;
                 at = &r->next;
             } else {
@@ -949,18 +1151,22 @@ static void nv_gc_sweep(void) {
             unsigned words = (r->ncells + 63) / 64, w, count = 0;
             unsigned first = r->ncells;
             for (w = 0; w < words; w++) {
-                r->alloc[w] &= r->mark[w];
+                uint64_t liveBits = r->alloc[w] & r->mark[w];
+                r->alloc[w] = liveBits;
                 r->mark[w] = 0;
-                count += (unsigned)nv_gc_popcount(r->alloc[w]);
-                if (first == r->ncells && r->alloc[w] != ~(uint64_t)0) {
-                    first = w * 64 + (unsigned)nv_gc_ctz(~r->alloc[w]);
+                if (liveBits) {
+                    count += (unsigned)nv_gc_popcount(liveBits);
+                }
+                if (first == r->ncells && liveBits != ~(uint64_t)0) {
+                    first = w * 64 + (unsigned)nv_gc_ctz(~liveBits);
                 }
             }
             r->nalloc = count;
+            r->fresh = 0;
             live += (size_t)count * r->cellSize;
             if (count == 0 && !r->owned) {
                 *at = next;
-                if (nv_gc_spare_bytes + NV_GC_REGION <= nv_gc_threshold) {
+                if (nv_gc_spare_bytes + NV_GC_REGION <= spareLimit) {
                     r->next = nv_gc_spare;
                     nv_gc_spare = r;
                     nv_gc_spare_bytes += NV_GC_REGION;
@@ -970,21 +1176,15 @@ static void nv_gc_sweep(void) {
                 continue;
             }
             if (!r->owned) {
-                r->cursor = first < r->ncells ? first : r->ncells; /* an owner's run is beyond its cursor: leave it */
+                r->cursor = first < r->ncells ? first : r->ncells;
+                if (r->cursor < r->ncells) {
+                    r->classNext = nv_gc_partial[r->kind][r->cls];
+                    nv_gc_partial[r->kind][r->cls] = r;
+                } else {
+                    r->classNext = 0;
+                }
             }
             at = &r->next;
-        }
-    }
-    /* the class lists, rebuilt from what survived */
-    for (r = nv_gc_regions; r; r = r->next) {
-        if (!r->large) {
-            r->classNext = nv_gc_class_list[r->kind][r->cls];
-            nv_gc_class_list[r->kind][r->cls] = r;
-        }
-    }
-    for (kind = 0; kind < 2; kind++) {
-        for (cls = 0; cls < NV_GC_NCLASSES; cls++) {
-            nv_gc_class_scan[kind][cls] = nv_gc_class_list[kind][cls];
         }
     }
     nv_gc_live = live;
@@ -992,8 +1192,6 @@ static void nv_gc_sweep(void) {
 
 /* --- a collection -------------------------------------------------- */
 
-/* Called with the heap lock held. */
-/* How many threads are registered. Called with nv_gc_thread_lock held. */
 static int nv_gc_thread_count(void) {
     NvThread *t;
     int count = 0;
@@ -1014,23 +1212,28 @@ static void nv_gc_collect_locked(void) {
     NV_MUTEX_LOCK(&nv_gc_thread_lock);
     nv_gc_stop_world(self);
     nv_gc_epoch++;
+    nv_gc_flush_tlabs(self);
     nv_gc_mark_roots(self);
     nv_gc_drain();
     nv_gc_sweep();
-    nv_gc_threshold = nv_gc_live / 100 * nv_gc_growth;
+    nv_gc_threshold = (nv_gc_live / 100) * nv_gc_growth;
     {
-        /* the floor is per thread: with the thread list held, count them */
         size_t floor = nv_gc_min_bytes * (size_t)nv_gc_thread_count();
         if (nv_gc_threshold < floor) {
             nv_gc_threshold = floor;
         }
     }
-    /* the reserve is sized by the new threshold: trim what no longer fits */
-    while (nv_gc_spare && nv_gc_spare_bytes > nv_gc_threshold) {
-        NvRegion *r = nv_gc_spare;
-        nv_gc_spare = r->next;
-        nv_gc_spare_bytes -= NV_GC_REGION;
-        nv_gc_release(r);
+    {
+        size_t spareLimit = nv_gc_threshold / 4;
+        if (spareLimit > NV_GC_HOT_SPARE_MAX) {
+            spareLimit = NV_GC_HOT_SPARE_MAX;
+        }
+        while (nv_gc_spare && nv_gc_spare_bytes > spareLimit) {
+            NvRegion *r = nv_gc_spare;
+            nv_gc_spare = r->next;
+            nv_gc_spare_bytes -= NV_GC_REGION;
+            nv_gc_release(r);
+        }
     }
     NV_ATOMIC_STORE(&nv_gc_since, (size_t)0);
     nv_gc_start_world(self);
@@ -1044,11 +1247,9 @@ static void nv_gc_collect_locked(void) {
         }
         if (nv_gc_stats_wanted > 1) {
             int threads = 0;
-            for (t0 = 0; t0 < 1; t0++) {
-                NvThread *t;
-                for (t = nv_gc_threads; t; t = t->next) {
-                    threads++;
-                }
+            NvThread *t;
+            for (t = nv_gc_threads; t; t = t->next) {
+                threads++;
             }
             fprintf(stderr, "[gc] #%lld live %.1f MB, heap %.1f MB, spare %.1f MB, threads %d, pause %.2f ms\n",
                     nv_gc_count, (double)nv_gc_live / 1048576.0, (double)nv_gc_mapped / 1048576.0,
@@ -1058,13 +1259,12 @@ static void nv_gc_collect_locked(void) {
     nv_gc_collecting = 0;
 }
 
-static void nv_gc_maybe_collect_locked(void) {
-    if (NV_ATOMIC_LOAD(&nv_gc_since) >= nv_gc_threshold) {
+static inline void nv_gc_maybe_collect_locked(void) {
+    if (NV_UNLIKELY(NV_ATOMIC_LOAD(&nv_gc_since) >= nv_gc_threshold)) {
         nv_gc_collect_locked();
     }
 }
 
-/* `collect()` from a program: a full collection, whatever the pacing. */
 static void nv_gc_collect(void) {
     if (!nv_gc_ready) {
         return;
@@ -1079,10 +1279,10 @@ static void nv_gc_print_stats(void) {
             nv_gc_count, (double)nv_gc_pause_total_us / 1000.0, (double)nv_gc_pause_max_us / 1000.0,
             (double)nv_gc_live / 1048576.0, (double)nv_gc_mapped_peak / 1048576.0);
     if (nv_gc_stats_wanted > 2) {
-        /* what survived the last collection, per size class */
         NvRegion *r;
         size_t large = 0, largeBytes = 0;
-        unsigned regions[2][NV_GC_NCLASSES], cells[2][NV_GC_NCLASSES];
+        unsigned regions[NV_GC_NKINDS][NV_GC_NCLASSES], cells[NV_GC_NKINDS][NV_GC_NCLASSES];
+        const char *knames[NV_GC_NKINDS] = {"scan  ", "ptrs  ", "atomic"};
         int kind, cls;
         memset(regions, 0, sizeof(regions));
         memset(cells, 0, sizeof(cells));
@@ -1095,10 +1295,10 @@ static void nv_gc_print_stats(void) {
                 cells[r->kind][r->cls] += r->nalloc;
             }
         }
-        for (kind = 0; kind < 2; kind++) {
+        for (kind = 0; kind < NV_GC_NKINDS; kind++) {
             for (cls = 0; cls < NV_GC_NCLASSES; cls++) {
                 if (regions[kind][cls]) {
-                    fprintf(stderr, "[gc]   %s %5u B: %4u regions, %9u cells, %.1f MB\n", kind ? "atomic" : "scan  ",
+                    fprintf(stderr, "[gc]   %s %5u B: %4u regions, %9u cells, %.1f MB\n", knames[kind],
                             nv_gc_class_size[cls], regions[kind][cls], cells[kind][cls],
                             (double)cells[kind][cls] * nv_gc_class_size[cls] / 1048576.0);
                 }
@@ -1110,12 +1310,9 @@ static void nv_gc_print_stats(void) {
 
 /* --- initialisation ------------------------------------------------ */
 
-/* Before the first allocation, on the main thread. `top` bounds the scan
- * of the main thread's stack when the system cannot tell. */
 static void nv_gc_init(char *top) {
     const char *env;
-    void *base;
-    size_t size, i;
+    size_t i;
     int cls;
     if (nv_gc_ready) {
         return;
@@ -1124,13 +1321,17 @@ static void nv_gc_init(char *top) {
     NV_MUTEX_INIT(&nv_gc_lock);
     NV_MUTEX_INIT(&nv_gc_thread_lock);
     NV_MUTEX_INIT(&nv_gc_root_lock);
+    for (cls = 0; cls < NV_GC_NCLASSES; cls++) {
+        uint64_t s = nv_gc_class_size[cls];
+        nv_gc_class_inv[cls] = (uint32_t)((((uint64_t)1 << 32) + s - 1) / s);
+    }
     for (i = 0, cls = 0; i <= NV_GC_LARGE / 8; i++) {
         while (i * 8 > nv_gc_class_size[cls]) {
             cls++;
         }
         nv_gc_class_of[i] = (unsigned char)cls;
     }
-    nv_gc_l1 = (NvRegion ***)nv_gc_os_map(((size_t)1 << NV_GC_L1_BITS) * sizeof(void *), &base, &size);
+    nv_gc_l1 = (NvRegion ***)nv_gc_os_map_pages(((size_t)1 << NV_GC_L1_BITS) * sizeof(void *));
     if (!nv_gc_l1) {
         nv_gc_fatal("out of memory");
     }
@@ -1146,7 +1347,7 @@ static void nv_gc_init(char *top) {
     if (env && atoi(env) > 0) {
         nv_gc_growth = (size_t)atoi(env);
     }
-    env = getenv("NOVUS_GC_STATS"); /* 1: a summary at exit, 2: a line per collection, 3: survivors per class */
+    env = getenv("NOVUS_GC_STATS");
     if (env && env[0] && strcmp(env, "0") != 0) {
         nv_gc_stats_wanted = atoi(env) > 1 ? atoi(env) : 1;
     }
@@ -1157,24 +1358,21 @@ static void nv_gc_init(char *top) {
 
 /* --- allocation ---------------------------------------------------- */
 
-static void *nv_gc_alloc_large(size_t n, int kind) {
+static NvRegion *nv_gc_large_map_locked(size_t n, int kind) {
     NvRegion *r;
     void *base;
-    void *cells;
     size_t size, mapped;
     n = (n + 7) & ~(size_t)7;
-    size = (NV_GC_HEADER + n + NV_GC_REGION - 1) & ~(NV_GC_REGION - 1);
-    NV_MUTEX_LOCK(&nv_gc_lock);
-    nv_atomic_add_size(&nv_gc_since, n);
-    nv_gc_maybe_collect_locked();
+    size = (NV_GC_LARGE_HEADER + n + NV_GC_REGION - 1) & ~(NV_GC_REGION - 1);
     r = (NvRegion *)nv_gc_os_map(size, &base, &mapped);
     if (!r) {
         nv_gc_fatal("out of memory");
     }
     r->mapBase = base;
     r->mapSize = mapped;
-    r->cells = (char *)r + NV_GC_HEADER;
+    r->cells = (char *)r + NV_GC_LARGE_HEADER;
     r->cellSize = n;
+    r->invMul = 0;
     r->ncells = 1;
     r->nalloc = 1;
     r->cursor = 1;
@@ -1182,8 +1380,9 @@ static void *nv_gc_alloc_large(size_t n, int kind) {
     r->kind = (unsigned char)kind;
     r->large = 1;
     r->owned = 0;
-    r->alloc[0] = 1;
-    r->mark[0] = 0;
+    r->fresh = 1;
+    r->markLarge = 0;
+    r->overflow = 0;
     nv_gc_dir_set((char *)r, size, r);
     nv_gc_mapped += size;
     if (nv_gc_mapped > nv_gc_mapped_peak) {
@@ -1191,21 +1390,143 @@ static void *nv_gc_alloc_large(size_t n, int kind) {
     }
     r->next = nv_gc_regions;
     nv_gc_regions = r;
-    /* The block's address has to be in this thread's hands before the lock
-     * goes: another thread may collect the moment it does, and the only
-     * thing that keeps a block nobody has seen yet alive is this pointer on
-     * this stack. Read through the header afterwards and the collection
-     * may have unmapped it. */
+    return r;
+}
+
+static NV_NOINLINE void *nv_gc_alloc_large(size_t n, int kind) {
+    NvRegion *r;
+    void *cells;
+    NV_MUTEX_LOCK(&nv_gc_lock);
+    nv_atomic_add_size(&nv_gc_since, n);
+    nv_gc_maybe_collect_locked();
+    r = nv_gc_large_map_locked(n, kind);
     cells = r->cells;
     NV_MUTEX_UNLOCK(&nv_gc_lock);
     return cells;
 }
 
-static NV_NOINLINE void *nv_alloc_slow(size_t n, int kind) {
+static void nv_gc_unlink_region_locked(NvRegion *target) {
+    NvRegion **at;
+    for (at = &nv_gc_regions; *at; at = &(*at)->next) {
+        if (*at == target) {
+            *at = target->next;
+            return;
+        }
+    }
+}
+
+/* Immediately releases an internal-only large block (e.g. replaced map hash index or ord). */
+static void nv_gc_free_large(void *ptr) {
+    NvRegion *r;
+    if (!ptr) {
+        return;
+    }
+    NV_MUTEX_LOCK(&nv_gc_lock);
+    r = nv_gc_region_of((uintptr_t)ptr);
+    if (r && r->large && ptr == r->cells) {
+        nv_gc_unlink_region_locked(r);
+        nv_gc_release(r);
+    }
+    NV_MUTEX_UNLOCK(&nv_gc_lock);
+}
+
+static inline void *nv_alloc_zero_kind(size_t n, int kind);
+
+/* Grows a container's private backing buffer (`*slotPtr`) to `newBytes`,
+ * preserving `oldUsed` bytes and leaving the tail zeroed.
+ * For large blocks: expands in place via existing slack or Linux `mremap(0)`
+ * with zero copy and zero extra RSS, or immediately unmaps the old large block
+ * after copying to avoid 2x peak RSS during growth. */
+static NV_NOINLINE void *nv_gc_realloc_buf(void **slotPtr, size_t oldUsed, size_t newBytes, int kind) {
+    void *oldPtr = *slotPtr;
+    if (newBytes <= NV_GC_LARGE) {
+        void *p = nv_alloc_zero_kind(newBytes, kind);
+        if (oldPtr && oldUsed) {
+            memcpy(p, oldPtr, oldUsed);
+        }
+        *slotPtr = p;
+        return p;
+    }
+    NV_MUTEX_LOCK(&nv_gc_lock);
+    {
+        NvRegion *r = oldPtr ? nv_gc_region_of((uintptr_t)oldPtr) : 0;
+        size_t newAligned = (newBytes + 7) & ~(size_t)7;
+        size_t newMap = (NV_GC_LARGE_HEADER + newAligned + NV_GC_REGION - 1) & ~(NV_GC_REGION - 1);
+        if (r && r->large && oldPtr == r->cells && r->kind == (unsigned char)kind) {
+            if (newMap <= r->mapSize) {
+                /* Fits within existing OS mapping - zero syscalls! */
+                size_t oldCell = r->cellSize;
+                r->cellSize = newAligned;
+                if (newAligned > oldCell) {
+                    nv_atomic_add_size(&nv_gc_since, newAligned - oldCell);
+                }
+                if (oldCell > oldUsed) {
+                    memset((char *)oldPtr + oldUsed, 0, oldCell - oldUsed);
+                }
+                if (!r->fresh && newAligned > oldCell) {
+                    memset((char *)oldPtr + oldCell, 0, newAligned - oldCell);
+                }
+                NV_MUTEX_UNLOCK(&nv_gc_lock);
+                return oldPtr;
+            }
+#if defined(__linux__) && defined(MREMAP_MAYMOVE)
+            {
+                /* In-place mremap (flags == 0): preserves 64 KB alignment, zero copy, zero extra RSS. */
+                size_t oldMap = r->mapSize;
+                void *grown = mremap(r, oldMap, newMap, 0);
+                if (grown != MAP_FAILED && grown == (void *)r) {
+                    size_t delta = newMap - oldMap;
+                    r->mapSize = newMap;
+                    r->cellSize = newAligned;
+                    nv_gc_dir_set((char *)r + oldMap, delta, r);
+                    nv_gc_mapped += delta;
+                    if (nv_gc_mapped > nv_gc_mapped_peak) {
+                        nv_gc_mapped_peak = nv_gc_mapped;
+                    }
+                    nv_atomic_add_size(&nv_gc_since, delta);
+                    NV_MUTEX_UNLOCK(&nv_gc_lock);
+                    return oldPtr;
+                }
+            }
+#endif
+            /* Allocate replacement large block, copy live prefix, and unmap old block immediately. */
+            {
+                NvRegion *nr = nv_gc_large_map_locked(newAligned, kind);
+                void *cells = nr->cells;
+                if (oldUsed) {
+                    memcpy(cells, oldPtr, oldUsed);
+                }
+                *slotPtr = cells;
+                nv_gc_unlink_region_locked(r);
+                nv_gc_release(r);
+                nv_atomic_add_size(&nv_gc_since, newAligned);
+                NV_MUTEX_UNLOCK(&nv_gc_lock);
+                return cells;
+            }
+        }
+        /* Growing from small/medium cell or NULL into a large block. */
+        {
+            NvRegion *nr;
+            void *cells;
+            nv_atomic_add_size(&nv_gc_since, newAligned);
+            nv_gc_maybe_collect_locked();
+            nr = nv_gc_large_map_locked(newAligned, kind);
+            cells = nr->cells;
+            if (oldPtr && oldUsed) {
+                memcpy(cells, oldPtr, oldUsed);
+            }
+            *slotPtr = cells;
+            NV_MUTEX_UNLOCK(&nv_gc_lock);
+            return cells;
+        }
+    }
+}
+
+static NV_NOINLINE void *nv_alloc_slow(size_t n, int kind, int needZero) {
     NvThread *t = nv_cur_thread;
     NvTlab *tl;
     unsigned cls;
-    if (!t) {
+    if (NV_UNLIKELY(!t)) {
         if (!nv_gc_ready) {
             volatile char marker = 0;
             nv_gc_init((char *)&marker + 4096);
@@ -1215,6 +1536,7 @@ static NV_NOINLINE void *nv_alloc_slow(size_t n, int kind) {
         }
     }
     if (n > NV_GC_LARGE) {
+        /* Freshly mapped OS pages are already zero-filled. */
         return nv_gc_alloc_large(n, kind);
     }
     cls = nv_gc_class_of[(n + 7) >> 3];
@@ -1226,49 +1548,99 @@ static NV_NOINLINE void *nv_alloc_slow(size_t n, int kind) {
         }
         NV_MUTEX_LOCK(&nv_gc_lock);
         if (tl->region) {
-            tl->region->owned = 0; /* used up; a sweep gives it room again */
+            nv_gc_commit_tlab(tl);
+            tl->region->owned = 0;
             tl->region = 0;
+            tl->runStart = tl->cur = tl->end = 0;
         }
         nv_gc_maybe_collect_locked();
         r = nv_gc_region_get((int)cls, kind);
         NV_MUTEX_UNLOCK(&nv_gc_lock);
         tl->region = r;
-        tl->cur = tl->end = 0;
-        tl->idx = 0;
+        tl->runStart = tl->cur = tl->end = 0;
     }
     {
-        void *p = tl->cur;
-        NvRegion *r = tl->region;
-        r->alloc[tl->idx >> 6] |= (uint64_t)1 << (tl->idx & 63);
-        tl->idx++;
-        tl->cur += r->cellSize;
+        char *p = tl->cur;
+        tl->cur = p + tl->cellSize;
+        if (needZero && !tl->fresh) {
+            memset(p, 0, n);
+        }
         return p;
     }
 }
 
-/* A block of `n` bytes that may hold pointers into the heap. */
+/* Compile-time size class lookup when `n` is a constant expression. */
+static inline unsigned nv_gc_class_const(size_t n) {
+    if (n <= 16) return 0;
+    if (n <= 24) return 1;
+    if (n <= 32) return 2;
+    if (n <= 40) return 3;
+    if (n <= 48) return 4;
+    if (n <= 56) return 5;
+    if (n <= 64) return 6;
+    if (n <= 72) return 7;
+    if (n <= 80) return 8;
+    if (n <= 96) return 9;
+    if (n <= 112) return 10;
+    if (n <= 128) return 11;
+    return nv_gc_class_of[(n + 7) >> 3];
+}
+
+/* Ultra-fast bump-pointer allocation (3 instructions on fast path, zero bitmap writes). */
 static inline void *nv_alloc_kind(size_t n, int kind) {
     NvThread *t = nv_cur_thread;
     NvTlab *tl;
+    char *p;
+    unsigned cls;
     if (NV_UNLIKELY(n > NV_GC_LARGE || !t)) {
-        return nv_alloc_slow(n, kind);
+        return nv_alloc_slow(n, kind, 0);
     }
-    tl = &t->tlab[kind][nv_gc_class_of[(n + 7) >> 3]];
-    if (NV_LIKELY(tl->cur < tl->end)) {
-        void *p = tl->cur;
-        NvRegion *r = tl->region;
-        r->alloc[tl->idx >> 6] |= (uint64_t)1 << (tl->idx & 63);
-        tl->idx++;
-        tl->cur += r->cellSize;
+#ifdef __GNUC__
+    cls = __builtin_constant_p(n) ? nv_gc_class_const(n) : nv_gc_class_of[(n + 7) >> 3];
+#else
+    cls = nv_gc_class_of[(n + 7) >> 3];
+#endif
+    tl = &t->tlab[kind][cls];
+    p = tl->cur;
+    if (NV_LIKELY(p < tl->end)) {
+        tl->cur = p + tl->cellSize;
         return p;
     }
-    return nv_alloc_slow(n, kind);
+    return nv_alloc_slow(n, kind, 0);
+}
+
+/* Zeroed allocation: skips memset completely on freshly mapped OS regions! */
+static inline void *nv_alloc_zero_kind(size_t n, int kind) {
+    NvThread *t = nv_cur_thread;
+    NvTlab *tl;
+    char *p;
+    unsigned cls;
+    if (NV_UNLIKELY(n > NV_GC_LARGE || !t)) {
+        return nv_alloc_slow(n, kind, 1);
+    }
+#ifdef __GNUC__
+    cls = __builtin_constant_p(n) ? nv_gc_class_const(n) : nv_gc_class_of[(n + 7) >> 3];
+#else
+    cls = nv_gc_class_of[(n + 7) >> 3];
+#endif
+    tl = &t->tlab[kind][cls];
+    p = tl->cur;
+    if (NV_LIKELY(p < tl->end)) {
+        tl->cur = p + tl->cellSize;
+        if (!tl->fresh) {
+            memset(p, 0, n);
+        }
+        return p;
+    }
+    return nv_alloc_slow(n, kind, 1);
 }
 
 static inline void *nv_alloc(size_t n) { return nv_alloc_kind(n, NV_GC_SCAN); }
-
-/* A block that holds bytes only - the collector never looks inside it. */
+static inline void *nv_alloc_ptrs(size_t n) { return nv_alloc_kind(n, NV_GC_PTRS); }
+static inline void *nv_alloc_ptrs_zero(size_t n) { return nv_alloc_zero_kind(n, NV_GC_PTRS); }
+static inline void *nv_alloc_zero(size_t n) { return nv_alloc_zero_kind(n, NV_GC_SCAN); }
 static inline void *nv_alloc_atomic(size_t n) { return nv_alloc_kind(n, NV_GC_ATOMIC); }
+static inline void *nv_alloc_atomic_zero(size_t n) { return nv_alloc_zero_kind(n, NV_GC_ATOMIC); }
 
 static char *nv_strndup(const char *s, size_t n) {
     char *r = (char *)nv_alloc_atomic(n + 1);
@@ -1277,23 +1649,15 @@ static char *nv_strndup(const char *s, size_t n) {
     return r;
 }
 
-/* Growable string buffers.
- *
- * Only nv_concat() and nv_add_chain() leave spare room at the end of a
- * buffer, and only they append into it. Those buffers - and no others -
- * keep their capacity in a word right in front of the bytes, which takes it
- * out of NvVal: a value is 16 bytes instead of 24, and the literals,
- * substrings and plain copies that are almost every string in a program
- * stop paying for a capacity they never had a use for. */
+/* Growable string buffers: capacity stored in 4 bytes right before the bytes. */
 static char *nv_buf_alloc(size_t cap) {
     char *p = (char *)nv_alloc_atomic(sizeof(unsigned) + cap);
     *(unsigned *)p = (unsigned)cap;
     return p + sizeof(unsigned);
 }
 
-static size_t nv_buf_cap(const char *s) { return *(const unsigned *)(s - sizeof(unsigned)); }
+static inline size_t nv_buf_cap(const char *s) { return *(const unsigned *)(s - sizeof(unsigned)); }
 
-/* What a program sees: memory.collect(), memory.used(), memory.heap(). */
 static size_t nv_gc_used_bytes(void) { return nv_gc_live + NV_ATOMIC_LOAD(&nv_gc_since); }
 static size_t nv_gc_heap_bytes(void) { return nv_gc_mapped; }
 

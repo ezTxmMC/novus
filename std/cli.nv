@@ -63,7 +63,7 @@ method flag(map<string, object> parsed, string name): bool {
 // Positional argument at `index` or a fallback.
 method argument(map<string, object> parsed, integer index, string fallback): string {
     var args = parsed["args"]
-    if (index < args.length()) {
+    if (index >= 0 && index < args.length()) {
         return args[index]
     }
     return fallback

@@ -1,29 +1,36 @@
-/* nv_typed.h - unboxed numbers for the code the compiler has typed. Part of the Novus runtime; included by novus_rt.h. */
+/* nv_typed.h - unboxed numbers, typed fields, typed array reads and class guards. Part of the Novus runtime; included by novus_rt.h. */
 #ifndef NV_TYPED_H
 #define NV_TYPED_H
 
 /* ------------------------------------------------------------------ */
-/* Declared numbers read out of a field                                */
+/* Declared numbers read out of fields and typed arrays                */
 /* ------------------------------------------------------------------ */
 
-/* A field declared `float` or `integer` holds a number of that kind (every
- * way of storing into one converts, see nv_coerce_numeric_field), and the
- * compiler computes with it unboxed. A value that is not what the
- * declaration says is a type error, reported here instead of being mistaken
- * for a number. */
-static NV_NOINLINE double nv_unbox_float_slow(nv v) {
+#ifdef NV_NANBOX
+static NV_NOINLINE NV_COLD NV_NORETURN void nv_unbox_float_fail(nv v) {
+    nv_error("expected a float but found %s", nv_type_name(v));
+}
+
+static inline double nv_unbox_float(nv v) {
+    if (NV_LIKELY(nv_is_imm_float(v))) {
+        return nv_fval(v);
+    }
+    nv_unbox_float_fail(v);
+}
+#else
+static NV_NOINLINE NV_COLD double nv_unbox_float_slow(nv v) {
     if (nv_type_of(v) == NV_FLOAT) {
         return nv_fval(v);
     }
     nv_error("expected a float but found %s", nv_type_name(v));
-    return 0.0;
 }
 
 static inline double nv_unbox_float(nv v) {
-    return nv_is_imm_float(v) ? nv_fval(v) : nv_unbox_float_slow(v);
+    return NV_LIKELY(nv_is_imm_float(v)) ? nv_fval(v) : nv_unbox_float_slow(v);
 }
+#endif
 
-static NV_NOINLINE long long nv_unbox_int_slow(nv v) {
+static NV_NOINLINE NV_COLD long long nv_unbox_int_slow(nv v) {
     if (nv_type_of(v) == NV_INT) {
         return nv_ival(v);
     }
@@ -32,35 +39,83 @@ static NV_NOINLINE long long nv_unbox_int_slow(nv v) {
 }
 
 static inline long long nv_unbox_int(nv v) {
-    return nv_is_tagged(v) ? nv_ival(v) : nv_unbox_int_slow(v);
+    return NV_LIKELY(nv_is_tagged(v)) ? nv_ival_tagged(v) : nv_unbox_int_slow(v);
 }
 
-/* `target.name` where the compiler guessed the class of `target`: an object
- * of exactly that class has the field in the slot the compiler worked out;
- * any other value (a subclass, a different class) is asked the way a call
- * without a guess asks it. */
-static inline nv nv_get_field(NvIc *ic, nv t, NvClass *cls, int slot, const char *name) {
-    if (nv_is_object(t) && t->o->cls == cls) {
-        return nv_fields(t->o)[slot];
-    }
+static inline int nv_is_obj_of(nv t, NvClass *cls) {
+    return nv_is_ptr(t) && t->type == NV_OBJ && t->cls == cls;
+}
+
+/* `target.name()` where the compiler guessed the class of `target`. */
+static NV_NOINLINE NV_COLD nv nv_get_field_slow(NvIc *ic, nv t, const char *name) {
     return nv_ic0(ic, t, name);
+}
+
+static inline nv nv_get_field(NvIc *ic, nv t, NvClass *cls, int slot, const char *name) {
+    if (NV_LIKELY(nv_is_obj_of(t, cls))) {
+        return nv_obj_fields(t)[slot];
+    }
+    return nv_get_field_slow(ic, t, name);
+}
+
+static NV_NOINLINE NV_COLD double nv_get_field_float_slow(NvIc *ic, nv t, const char *name) {
+    return nv_unbox_float(nv_ic0(ic, t, name));
+}
+
+static inline double nv_get_field_float(NvIc *ic, nv t, NvClass *cls, int slot, const char *name) {
+    if (NV_LIKELY(nv_is_obj_of(t, cls))) {
+        return nv_unbox_float(nv_obj_fields(t)[slot]);
+    }
+    return nv_get_field_float_slow(ic, t, name);
+}
+
+static NV_NOINLINE NV_COLD long long nv_get_field_int_slow(NvIc *ic, nv t, const char *name) {
+    return nv_unbox_int(nv_ic0(ic, t, name));
+}
+
+static inline long long nv_get_field_int(NvIc *ic, nv t, NvClass *cls, int slot, const char *name) {
+    if (NV_LIKELY(nv_is_obj_of(t, cls))) {
+        return nv_unbox_int(nv_obj_fields(t)[slot]);
+    }
+    return nv_get_field_int_slow(ic, t, name);
+}
+
+/* Typed field setters: skip nv_ic1, TLS lookup and nv_coerce_kind on fast path. */
+static NV_NOINLINE NV_COLD nv nv_set_field_float_slow(NvIc *ic, nv t, const char *name, double val) {
+    return nv_ic1(ic, t, name, nv_float(val));
+}
+
+static inline nv nv_set_field_float(NvIc *ic, nv t, NvClass *cls, int slot, const char *name, double val) {
+    if (NV_LIKELY(nv_is_obj_of(t, cls))) {
+        nv_obj_fields(t)[slot] = nv_float(val);
+        return nv_nil;
+    }
+    return nv_set_field_float_slow(ic, t, name, val);
+}
+
+static NV_NOINLINE NV_COLD nv nv_set_field_int_slow(NvIc *ic, nv t, const char *name, long long val) {
+    return nv_ic1(ic, t, name, nv_int(val));
+}
+
+static inline nv nv_set_field_int(NvIc *ic, nv t, NvClass *cls, int slot, const char *name, long long val) {
+    if (NV_LIKELY(nv_is_obj_of(t, cls))) {
+        nv_obj_fields(t)[slot] = nv_int(val);
+        return nv_nil;
+    }
+    return nv_set_field_int_slow(ic, t, name, val);
 }
 
 /* ------------------------------------------------------------------ */
 /* A float on one side, any value on the other                         */
 /* ------------------------------------------------------------------ */
 
-/* `x - v` with x a double and v anything: a number gives the same double the
- * general operator would box, anything else is the error the general
- * operator reports. (`+` is not here: with a string on one side it
- * concatenates, so its result is not always a number.) */
 static inline int nv_numeric_double(nv v, double *d) {
-    if (nv_is_imm_float(v)) {
+    if (NV_LIKELY(nv_is_imm_float(v))) {
         *d = nv_fval(v);
         return 1;
     }
     if (nv_is_tagged(v)) {
-        *d = (double)nv_ival(v);
+        *d = (double)nv_ival_tagged(v);
         return 1;
     }
     if (!nv_is_num(v)) {
@@ -70,30 +125,28 @@ static inline int nv_numeric_double(nv v, double *d) {
     return 1;
 }
 
-static NV_NOINLINE double nv_mixed_fail_right(double a, nv r, const char *op) {
-    nv_arith_check(nv_float(a), r, op);
-    return 0.0;
+static NV_NOINLINE NV_COLD NV_NORETURN void nv_mixed_fail_right(nv r, const char *op) {
+    nv_error("cannot apply '%s' to float and %s", op, nv_type_name(r));
 }
 
-static NV_NOINLINE double nv_mixed_fail_left(nv l, double b, const char *op) {
-    nv_arith_check(l, nv_float(b), op);
-    return 0.0;
+static NV_NOINLINE NV_COLD NV_NORETURN void nv_mixed_fail_left(nv l, const char *op) {
+    nv_error("cannot apply '%s' to %s and float", op, nv_type_name(l));
 }
 
 #define NV_MIXED_OPERATOR(name, op_text, expr)                              \
     static inline double nv_f##name##_du(double a, nv r) {                  \
         double b;                                                           \
-        if (nv_numeric_double(r, &b)) {                                     \
+        if (NV_LIKELY(nv_numeric_double(r, &b))) {                          \
             return expr;                                                    \
         }                                                                   \
-        return nv_mixed_fail_right(a, r, op_text);                          \
+        nv_mixed_fail_right(r, op_text);                                    \
     }                                                                       \
     static inline double nv_f##name##_ud(nv l, double b) {                  \
         double a;                                                           \
-        if (nv_numeric_double(l, &a)) {                                     \
+        if (NV_LIKELY(nv_numeric_double(l, &a))) {                          \
             return expr;                                                    \
         }                                                                   \
-        return nv_mixed_fail_left(l, b, op_text);                           \
+        nv_mixed_fail_left(l, op_text);                                     \
     }
 
 NV_MIXED_OPERATOR(sub, "-", a - b)

@@ -41,7 +41,7 @@ method highestBit(integer value): integer native "nv_bits_highest"
 
 // Whether bit `index` is set.
 method isSet(integer value, integer index): bool {
-    return ushr(value, index) & 1 == 1
+    return (ushr(value, index) & 1) == 1
 }
 
 // `value` with bit `index` set.

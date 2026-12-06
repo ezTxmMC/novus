@@ -10,7 +10,12 @@ import parser
 
 
 method genIndex(string node, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
-    return "nv_index(" + genExpr(nodeChild(node, 1), prog, ctx, locals) + ", " + genExpr(nodeChild(node, 2), prog, ctx, locals) + ")"
+    var target = nodeChild(node, 1)
+    var index = nodeChild(node, 2)
+    if (isTypedContext(ctx) && kindOf(index, prog, ctx, locals) == KIND_INT) {
+        return "nv_index_int(" + genExpr(target, prog, ctx, locals) + ", " + genInt(index, prog, ctx, locals) + ")"
+    }
+    return "nv_index(" + genExpr(target, prog, ctx, locals) + ", " + genExpr(index, prog, ctx, locals) + ")"
 }
 
 // `target.member` without parentheses: a field, an enum constant, a global of a
@@ -23,6 +28,12 @@ method genMemberGet(string node, map<string, string> prog, map<string, string> c
     }
     if (target == "this" && ctx["class"] != "" && fieldSlot(prog, ctx["class"], member) >= 0) {
         return nv_fieldSlotCode(prog, ctx, member)
+    }
+    if (isList(target) == false && locals.has("exact:" + target)) {
+        var slot = fieldSlot(prog, locals["exact:" + target], member)
+        if (slot >= 0) {
+            return "nv_obj_fields(" + locals[target] + ")[" + slot + "]"
+        }
     }
     return "nv_get_member(" + genExpr(target, prog, ctx, locals) + ", " + cstr(member) + ")"
 }
@@ -64,14 +75,74 @@ method genMethodCall(string node, map<string, string> prog, map<string, string> 
         return genNamedMethodCall(target, name, node, prog, ctx, locals)
     }
     if (nargs == 0) {
-        return genNoArgumentCall(target, name, prog, ctx, locals)
+        return genNoArgumentCall(node, target, name, prog, ctx, locals)
+    }
+    if (nargs == 1 && isTypedContext(ctx)) {
+        var setter = genTypedFieldSetter(node, target, name, prog, ctx, locals)
+        if (setter != "") {
+            return setter
+        }
     }
     return invokeCall(genExpr(target, prog, ctx, locals), name, nargs, genArgs(node, 3, prog, ctx, locals), prog)
 }
 
-method genNoArgumentCall(string target, string name, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+// Typed 1-argument field setter `target.field(value)`: uses direct slot write on
+// `this` / `exact:` guarded receivers or `nv_set_field_float`/`nv_set_field_int`
+// when `value` is known to be a number (excluding bare field passthrough reads).
+method genTypedFieldSetter(string node, string target, string name, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    var cls = classOf(target, prog, ctx, locals)
+    if (cls == "") {
+        return ""
+    }
+    var slot = fieldSlot(prog, cls, name)
+    if (slot < 0) {
+        return ""
+    }
+    var ftype = fieldType(prog, cls, name)
+    var fkind = kindOfType(ftype)
+    var arg = nodeChild(node, 3)
+    var exact = target == "this" || (isList(target) == false && locals.has("exact:" + target))
+    if (exact) {
+        var recv = "self"
+        if (target != "this") {
+            recv = locals[target]
+        }
+        if (fkind == KIND_FLOAT && isNumericKind(valueKind(arg, prog, ctx, locals))) {
+            return "(nv_obj_fields(" + recv + ")[" + slot + "] = nv_float(" + genNumberAs(arg, KIND_FLOAT, prog, ctx, locals) + "), nv_nil)"
+        }
+        if (fkind == KIND_INT && valueKind(arg, prog, ctx, locals) == KIND_INT) {
+            return "(nv_obj_fields(" + recv + ")[" + slot + "] = nv_int(" + genInt(arg, prog, ctx, locals) + "), nv_nil)"
+        }
+        return "(nv_obj_fields(" + recv + ")[" + slot + "] = " + coerceCode(genExpr(arg, prog, ctx, locals), ftype) + ", nv_nil)"
+    }
+    var vkind = valueKind(arg, prog, ctx, locals)
+    if (fkind == KIND_FLOAT && isNumericKind(vkind)) {
+        return "nv_set_field_float(" + icSite(prog) + ", " + genExpr(target, prog, ctx, locals) + ", nv_cls_" + cls + ", " + slot + ", " + cstr(name) + ", " + genNumberAs(arg, KIND_FLOAT, prog, ctx, locals) + ")"
+    }
+    if (fkind == KIND_INT && vkind == KIND_INT) {
+        return "nv_set_field_int(" + icSite(prog) + ", " + genExpr(target, prog, ctx, locals) + ", nv_cls_" + cls + ", " + slot + ", " + cstr(name) + ", " + genInt(arg, prog, ctx, locals) + ")"
+    }
+    return ""
+}
+
+method genNoArgumentCall(string node, string target, string name, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
     if (target == "this" && ctx["class"] != "" && fieldSlot(prog, ctx["class"], name) >= 0) {
         return nv_fieldSlotCode(prog, ctx, name)
+    }
+    if (isList(target) == false && locals.has("exact:" + target)) {
+        var slot = fieldSlot(prog, locals["exact:" + target], name)
+        if (slot >= 0) {
+            return "nv_obj_fields(" + locals[target] + ")[" + slot + "]"
+        }
+    }
+    if (isTypedContext(ctx)) {
+        var mkind = classMethodRawKind(node, prog, ctx, locals)
+        if (mkind == KIND_INT) {
+            return "nv_int(" + genClassMethodWorkerCall(node, mkind, prog, ctx, locals) + ")"
+        }
+        if (mkind == KIND_FLOAT) {
+            return "nv_float(" + genClassMethodWorkerCall(node, mkind, prog, ctx, locals) + ")"
+        }
     }
     return invokeCall0(genExpr(target, prog, ctx, locals), name, prog)
 }

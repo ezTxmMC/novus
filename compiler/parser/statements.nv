@@ -62,10 +62,16 @@ method isTypedDecl(array<string> tokens, integer pos): bool {
             if (isSym(tokens, p, ">")) {
                 depth = depth - 1
             }
+            if (isSym(tokens, p, ">>")) {
+                depth = depth - 2
+            }
             p = p + 1
-            if (depth == 0) {
+            if (depth <= 0) {
                 break
             }
+        }
+        if (depth != 0) {
+            return false
         }
     }
     return isIdent(tokens, p) && isSym(tokens, p + 1, "=")

@@ -132,7 +132,7 @@ method unboxCode(string boxed, string kind): string {
 
 // The slot of a field of `this` as C.
 method nv_fieldSlotCode(map<string, string> prog, map<string, string> ctx, string name): string {
-    return "nv_fields(self->o)[" + fieldSlot(prog, ctx["class"], name) + "]"
+    return "nv_obj_fields(self)[" + fieldSlot(prog, ctx["class"], name) + "]"
 }
 
 // The unboxed expression of a node whose kind is `kind`.

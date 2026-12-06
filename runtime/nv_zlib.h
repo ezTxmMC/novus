@@ -14,10 +14,15 @@
 static unsigned long nv_adler32(const unsigned char *data, size_t len) {
     unsigned long a = 1;
     unsigned long b = 0;
-    size_t i;
-    for (i = 0; i < len; i++) {
-        a = (a + data[i]) % 65521;
-        b = (b + a) % 65521;
+    while (len > 0) {
+        size_t chunk = len > 5552 ? 5552 : len;
+        len -= chunk;
+        while (chunk--) {
+            a += *data++;
+            b += a;
+        }
+        a %= 65521;
+        b %= 65521;
     }
     return (b << 16) | a;
 }
@@ -28,18 +33,27 @@ typedef struct {
     const unsigned char *in;
     size_t inlen;
     size_t inpos;
-    int bitbuf;
+    uint32_t bitbuf;
     int bitcnt;
     unsigned char *out;
     size_t outlen;
     size_t outcap;
+    size_t outlimit;
     int error;
 } NvInfl;
 
 static void nv_infl_put(NvInfl *s, unsigned char c) {
+    if (s->outlimit > 0 && s->outlen >= s->outlimit) {
+        s->error = 1;
+        return;
+    }
     if (s->outlen == s->outcap) {
         size_t cap = s->outcap ? s->outcap * 2 : 1024;
-        unsigned char *grown = (unsigned char *)realloc(s->out, cap);
+        unsigned char *grown;
+        if (s->outlimit > 0 && cap > s->outlimit) {
+            cap = s->outlimit;
+        }
+        grown = (unsigned char *)realloc(s->out, cap);
         if (!grown) {
             s->error = 1;
             return;
@@ -51,18 +65,18 @@ static void nv_infl_put(NvInfl *s, unsigned char c) {
 }
 
 static int nv_infl_bits(NvInfl *s, int need) {
-    long value = s->bitbuf;
+    uint32_t value = s->bitbuf;
     while (s->bitcnt < need) {
         if (s->inpos >= s->inlen) {
             s->error = 1;
             return 0;
         }
-        value |= (long)s->in[s->inpos++] << s->bitcnt;
+        value |= (uint32_t)s->in[s->inpos++] << s->bitcnt;
         s->bitcnt += 8;
     }
-    s->bitbuf = (int)(value >> need);
+    s->bitbuf = value >> need;
     s->bitcnt -= need;
-    return (int)(value & ((1L << need) - 1));
+    return (int)(value & ((1u << need) - 1u));
 }
 
 /* ---- canonical Huffman ---- */
@@ -185,15 +199,23 @@ static int nv_infl_codes(NvInfl *s, const NvHuff *lencode, const NvHuff *distcod
 }
 
 static int nv_infl_stored(NvInfl *s) {
-    unsigned len;
+    unsigned len, nlen;
+    s->inpos -= (size_t)(s->bitcnt >> 3);
     s->bitbuf = 0;
     s->bitcnt = 0;
     if (s->inpos + 4 > s->inlen) {
         return -1;
     }
     len = (unsigned)s->in[s->inpos] | ((unsigned)s->in[s->inpos + 1] << 8);
-    s->inpos += 4; /* LEN and its complement NLEN */
+    nlen = (unsigned)s->in[s->inpos + 2] | ((unsigned)s->in[s->inpos + 3] << 8);
+    s->inpos += 4;
+    if (nlen != ((~len) & 0xffffu)) {
+        return -1;
+    }
     if (s->inpos + len > s->inlen) {
+        return -1;
+    }
+    if (s->outlimit > 0 && (len > s->outlimit || s->outlen > s->outlimit - len)) {
         return -1;
     }
     while (len--) {
@@ -205,6 +227,8 @@ static int nv_infl_stored(NvInfl *s) {
     return 0;
 }
 
+NV_STATIC_MUTEX(nv_zlib_fixed_lock);
+
 static int nv_infl_fixed(NvInfl *s) {
     static short lencnt[16];
     static short lensym[288];
@@ -212,32 +236,37 @@ static int nv_infl_fixed(NvInfl *s) {
     static short distsym[30];
     static NvHuff lencode;
     static NvHuff distcode;
-    static int built = 0;
+    static volatile int built = 0;
     if (!built) {
-        short lengths[288];
-        int symbol;
-        for (symbol = 0; symbol < 144; symbol++) {
-            lengths[symbol] = 8;
+        NV_STATIC_LOCK(nv_zlib_fixed_lock);
+        if (!built) {
+            short lengths[288];
+            int symbol;
+            for (symbol = 0; symbol < 144; symbol++) {
+                lengths[symbol] = 8;
+            }
+            for (; symbol < 256; symbol++) {
+                lengths[symbol] = 9;
+            }
+            for (; symbol < 280; symbol++) {
+                lengths[symbol] = 7;
+            }
+            for (; symbol < 288; symbol++) {
+                lengths[symbol] = 8;
+            }
+            lencode.count = lencnt;
+            lencode.symbol = lensym;
+            nv_huff_build(&lencode, lengths, 288);
+            for (symbol = 0; symbol < 30; symbol++) {
+                lengths[symbol] = 5;
+            }
+            distcode.count = distcnt;
+            distcode.symbol = distsym;
+            nv_huff_build(&distcode, lengths, 30);
+            NV_COMPILER_BARRIER();
+            built = 1;
         }
-        for (; symbol < 256; symbol++) {
-            lengths[symbol] = 9;
-        }
-        for (; symbol < 280; symbol++) {
-            lengths[symbol] = 7;
-        }
-        for (; symbol < 288; symbol++) {
-            lengths[symbol] = 8;
-        }
-        lencode.count = lencnt;
-        lencode.symbol = lensym;
-        nv_huff_build(&lencode, lengths, 288);
-        for (symbol = 0; symbol < 30; symbol++) {
-            lengths[symbol] = 5;
-        }
-        distcode.count = distcnt;
-        distcode.symbol = distsym;
-        nv_huff_build(&distcode, lengths, 30);
-        built = 1;
+        NV_STATIC_UNLOCK(nv_zlib_fixed_lock);
     }
     return nv_infl_codes(s, &lencode, &distcode);
 }
@@ -321,15 +350,16 @@ static int nv_infl_dynamic(NvInfl *s) {
     return nv_infl_codes(s, &lencode, &distcode);
 }
 
-/* Raw deflate stream -> bytes. `limit` (when > 0) caps the output so a tiny
- * hostile packet cannot expand into gigabytes. */
+/* Raw deflate stream -> bytes. `limit` (when > 0) caps the output immediately
+ * during decoding so a tiny hostile packet cannot expand into gigabytes. */
 static int nv_inflate_raw(const unsigned char *in, size_t inlen, size_t limit, unsigned char **out,
-                          size_t *outlen) {
+                          size_t *outlen, size_t *consumed) {
     NvInfl s;
     int last;
     memset(&s, 0, sizeof(s));
     s.in = in;
     s.inlen = inlen;
+    s.outlimit = limit;
     do {
         int type;
         int rc;
@@ -359,6 +389,9 @@ static int nv_inflate_raw(const unsigned char *in, size_t inlen, size_t limit, u
     } while (!last);
     *out = s.out;
     *outlen = s.outlen;
+    if (consumed) {
+        *consumed = s.inpos - (size_t)(s.bitcnt >> 3);
+    }
     return 0;
 }
 
@@ -368,7 +401,7 @@ typedef struct {
     unsigned char *out;
     size_t len;
     size_t cap;
-    int bitbuf;
+    uint32_t bitbuf;
     int bitcnt;
     int error;
 } NvDefl;
@@ -388,11 +421,11 @@ static void nv_defl_byte(NvDefl *s, unsigned char c) {
 }
 
 /* Deflate is a little endian bit stream: values go in LSB first. */
-static void nv_defl_bits(NvDefl *s, int value, int count) {
+static void nv_defl_bits(NvDefl *s, unsigned value, int count) {
     s->bitbuf |= value << s->bitcnt;
     s->bitcnt += count;
     while (s->bitcnt >= 8) {
-        nv_defl_byte(s, (unsigned char)(s->bitbuf & 0xff));
+        nv_defl_byte(s, (unsigned char)(s->bitbuf & 0xffu));
         s->bitbuf >>= 8;
         s->bitcnt -= 8;
     }
@@ -402,7 +435,7 @@ static void nv_defl_bits(NvDefl *s, int value, int count) {
 static void nv_defl_huff(NvDefl *s, int code, int count) {
     int i;
     for (i = count - 1; i >= 0; i--) {
-        nv_defl_bits(s, (code >> i) & 1, 1);
+        nv_defl_bits(s, (unsigned)((code >> i) & 1), 1);
     }
 }
 
@@ -457,7 +490,7 @@ static int nv_deflate_raw(const unsigned char *in, size_t inlen, unsigned char *
     size_t i;
     memset(&s, 0, sizeof(s));
     head = (int *)malloc(sizeof(int) * NV_DEFL_HSIZE);
-    prev = (int *)malloc(sizeof(int) * (inlen > 0 ? inlen : 1));
+    prev = (int *)malloc(sizeof(int) * NV_DEFL_WSIZE);
     if (!head || !prev) {
         free(head);
         free(prev);
@@ -465,6 +498,9 @@ static int nv_deflate_raw(const unsigned char *in, size_t inlen, unsigned char *
     }
     for (i = 0; i < NV_DEFL_HSIZE; i++) {
         head[i] = -1;
+    }
+    for (i = 0; i < NV_DEFL_WSIZE; i++) {
+        prev[i] = -1;
     }
     nv_defl_bits(&s, 1, 1); /* BFINAL */
     nv_defl_bits(&s, 1, 2); /* fixed Huffman */
@@ -481,6 +517,7 @@ static int nv_deflate_raw(const unsigned char *in, size_t inlen, unsigned char *
                 while (candidate >= 0 && tries-- > 0) {
                     size_t dist = pos - (size_t)candidate;
                     int len = 0;
+                    int nextCand;
                     if (dist == 0 || dist > NV_DEFL_WSIZE) {
                         break;
                     }
@@ -495,19 +532,23 @@ static int nv_deflate_raw(const unsigned char *in, size_t inlen, unsigned char *
                             break;
                         }
                     }
-                    candidate = prev[candidate];
+                    nextCand = prev[(size_t)candidate & (NV_DEFL_WSIZE - 1)];
+                    if (nextCand >= candidate) {
+                        break;
+                    }
+                    candidate = nextCand;
                 }
             }
-            prev[pos] = head[hash];
+            prev[pos & (NV_DEFL_WSIZE - 1)] = head[hash];
             head[hash] = (int)pos;
         }
         if (bestLen >= NV_DEFL_MINMATCH) {
             int lc = nv_defl_length_code(bestLen);
             int dc = nv_defl_dist_code((int)bestDist);
             nv_defl_literal(&s, 257 + lc);
-            nv_defl_bits(&s, bestLen - nv_len_base[lc], nv_len_extra[lc]);
+            nv_defl_bits(&s, (unsigned)(bestLen - nv_len_base[lc]), nv_len_extra[lc]);
             nv_defl_huff(&s, dc, 5);
-            nv_defl_bits(&s, (int)bestDist - nv_dist_base[dc], nv_dist_extra[dc]);
+            nv_defl_bits(&s, (unsigned)((int)bestDist - nv_dist_base[dc]), nv_dist_extra[dc]);
             /* every skipped position still has to enter the hash chain */
             for (i = 1; i < (size_t)bestLen; i++) {
                 size_t at = pos + i;
@@ -515,7 +556,7 @@ static int nv_deflate_raw(const unsigned char *in, size_t inlen, unsigned char *
                     unsigned h = ((unsigned)in[at] << 10) ^ ((unsigned)in[at + 1] << 5) ^
                                  (unsigned)in[at + 2];
                     h &= NV_DEFL_HSIZE - 1;
-                    prev[at] = head[h];
+                    prev[at & (NV_DEFL_WSIZE - 1)] = head[h];
                     head[h] = (int)at;
                 }
             }
@@ -557,6 +598,7 @@ static nv nv_zlib_compress(nv data) {
     }
     adler = nv_adler32((const unsigned char *)bytes, (size_t)len);
     total = rawlen + 6;
+    nv_check_text_length(total);
     result = (char *)nv_alloc_atomic(total + 1);
     result[0] = (char)0x78;
     result[1] = (char)0x9c;
@@ -579,25 +621,51 @@ static nv nv_zlib_decompress(nv data, nv limit) {
     const char *bytes = nv_bin(data, &len);
     unsigned char *raw = 0;
     size_t rawlen = 0;
-    size_t cap = (size_t)nv_as_int(limit);
+    size_t consumed = 0;
+    long long lim = nv_as_int(limit);
+    size_t cap = lim > 0 ? (size_t)lim : 0;
+    unsigned char cmf, flg;
+    unsigned long expected, actual;
+    const unsigned char *tr;
     char *result;
     nv_zlib_err = 0;
-    if (len < 2) {
+    if (len < 6) {
         nv_zlib_err = 1;
         return nv_str("");
     }
-    /* skip the 2 byte zlib header; FDICT (bit 5 of FLG) is not supported */
-    if (((unsigned char)bytes[1] & 0x20) != 0) {
+    cmf = (unsigned char)bytes[0];
+    flg = (unsigned char)bytes[1];
+    /* RFC 1950 header validation: deflate method (8), window <= 32K, header % 31 == 0, no FDICT */
+    if ((cmf & 0x0f) != 8 || (cmf >> 4) > 7 || ((((unsigned)cmf << 8) | flg) % 31u) != 0 ||
+        (flg & 0x20) != 0) {
         nv_zlib_err = 1;
         return nv_str("");
     }
-    if (nv_inflate_raw((const unsigned char *)bytes + 2, (size_t)len - 2, cap, &raw, &rawlen) != 0) {
+    if (nv_inflate_raw((const unsigned char *)bytes + 2, (size_t)len - 2, cap, &raw, &rawlen,
+                       &consumed) != 0) {
         free(raw);
         nv_zlib_err = 1;
         return nv_str("");
     }
+    if (2 + consumed + 4 > (size_t)len) {
+        free(raw);
+        nv_zlib_err = 1;
+        return nv_str("");
+    }
+    tr = (const unsigned char *)bytes + 2 + consumed;
+    expected = ((unsigned long)tr[0] << 24) | ((unsigned long)tr[1] << 16) |
+               ((unsigned long)tr[2] << 8) | (unsigned long)tr[3];
+    actual = nv_adler32(raw, rawlen);
+    if (actual != expected) {
+        free(raw);
+        nv_zlib_err = 1;
+        return nv_str("");
+    }
+    nv_check_text_length(rawlen);
     result = (char *)nv_alloc_atomic(rawlen + 1);
-    memcpy(result, raw, rawlen);
+    if (rawlen > 0) {
+        memcpy(result, raw, rawlen);
+    }
     result[rawlen] = 0;
     free(raw);
     return nv_str_own(result, (int)rawlen);

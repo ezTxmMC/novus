@@ -59,7 +59,7 @@ method cacheLimitBytes(): integer {
     if (multiplier == 1) {
         digits = text
     }
-    if (multiplier == 0 || isCount(digits) == false || parseInt(digits) > MAX_LIMIT_BYTES / multiplier) {
+    if (multiplier == 0 || isCount(digits) == false || digits.length() > 16 || parseInt(digits) > MAX_LIMIT_BYTES / multiplier) {
         eprintln "novusc: NOVUS_CACHE_LIMIT must be a size like 256M, 512K or a number of bytes, at most 1 PiB (got '${text}')"
         exit(1)
     }

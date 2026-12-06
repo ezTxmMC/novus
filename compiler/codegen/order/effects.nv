@@ -93,7 +93,8 @@ method typedReads(string node, map<string, string> prog, map<string, string> ctx
         return readsOnly(nodeChild(node, 1), prog, ctx, locals)
     }
     if (head == "mcall" && nodeCount(node) == 3) {
-        return nodeChild(node, 1) == "this" && fieldReadKind(node, prog, ctx, locals) != KIND_NONE
+        var target = nodeChild(node, 1)
+        return (target == "this" || locals.has("exact:" + target)) && fieldReadKind(node, prog, ctx, locals) != KIND_NONE
     }
     if (head == "mcall" && isModuleTarget(nodeChild(node, 1), prog, ctx, locals) && isMathNative(nativeOf(node, prog))) {
         return childrenReadOnly(node, 3, prog, ctx, locals)

@@ -113,7 +113,7 @@ method isBareRead(string node, map<string, string> prog, map<string, string> ctx
     if (isList(node) == false) {
         return isNumberAtom(node) == false && isIntLocal(locals, node) == false && isFloatLocal(locals, node) == false && isNumericKind(atomKind(node, prog, ctx, locals))
     }
-    return nodeHead(node) == "mcall" && nodeCount(node) == 3 && isModuleTarget(nodeChild(node, 1), prog, ctx, locals) == false && isNumericKind(kindOf(node, prog, ctx, locals))
+    return nodeHead(node) == "mcall" && nodeCount(node) == 3 && isModuleTarget(nodeChild(node, 1), prog, ctx, locals) == false && isNumericKind(fieldReadKind(node, prog, ctx, locals))
 }
 
 // The kind of a value that is stored or returned as it is: a bare field read

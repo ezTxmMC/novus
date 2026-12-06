@@ -42,14 +42,16 @@ method isAbsolutePath(string p): bool {
 // Adds one path segment to the normalized segment list.
 method pushSegment(array<string> parts, string seg, bool leading): array<string> {
     if (seg == "..") {
-        if (parts.length() > 0 && parts[parts.length() - 1] != "..") {
-            var trimmed = []
-            var k = 0
-            while (k < parts.length() - 1) {
-                trimmed.append(parts[k])
-                k = k + 1
+        if (parts.length() > 0) {
+            var last = parts[parts.length() - 1]
+            if (last == "") {
+                // cannot climb above filesystem root "/"
+                return parts
             }
-            return trimmed
+            if (last != "..") {
+                parts.pop()
+                return parts
+            }
         }
         parts.append(seg)
         return parts
@@ -67,7 +69,7 @@ method pushSegment(array<string> parts, string seg, bool leading): array<string>
 // Collapses "./" segments and "a/../" pairs.
 method normalizePath(string p): string {
     var parts = []
-    var seg = ""
+    var start = 0
     var i = 0
     var n = p.length()
     while (i <= n) {
@@ -76,27 +78,20 @@ method normalizePath(string p): string {
             c = p.charAt(i)
         }
         if (i == n || c == "/" || c == BACKSLASH) {
-            parts = pushSegment(parts, seg, i == 0)
-            seg = ""
+            parts = pushSegment(parts, p.substring(start, i), i == 0)
             i = i + 1
+            start = i
             continue
         }
-        seg = seg + c
         i = i + 1
     }
-    var out = ""
-    var j = 0
-    while (j < parts.length()) {
-        if (j > 0) {
-            out = out + "/"
-        }
-        out = out + parts[j]
-        j = j + 1
+    if (parts.length() == 1 && parts[0] == "") {
+        return "/"
     }
-    if (out == "") {
+    if (parts.length() == 0) {
         return "."
     }
-    return out
+    return parts.join("/")
 }
 
 method joinPath(string dir, string rel): string {

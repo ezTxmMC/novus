@@ -78,10 +78,16 @@ method claimClass(map<string, string> claims, string name, string cls) {
 }
 
 // The class guesses of a body, added to `view` (and so to `locals`).
-method inferClasses(array<string> names, array<string> values, array<string> loops, map<string, string> flags, map<string, string> parameters, map<string, string> prog, map<string, string> ctx, map<string, string> view, map<string, string> locals) {
+method inferClasses(array<string> names, array<string> values, array<string> loops, array<string> appends, map<string, string> escaped, map<string, string> flags, map<string, string> parameters, map<string, string> prog, map<string, string> ctx, map<string, string> view, map<string, string> locals) {
     addDeclaredClasses(flags, prog, view)
+    markLocalArrays(names, values, escaped, flags, parameters, locals)
     var rounds = 0
-    while (rounds < MAX_CLASS_ROUNDS && guessLocalClasses(names, values, loops, flags, parameters, prog, ctx, view)) {
+    while (rounds < MAX_CLASS_ROUNDS) {
+        var changedElems = guessArrayElements(names, values, appends, flags, parameters, prog, ctx, view)
+        var changedLocals = guessLocalClasses(names, values, loops, flags, parameters, prog, ctx, view)
+        if (changedElems == false && changedLocals == false) {
+            break
+        }
         rounds = rounds + 1
     }
     for (key in view.keys()) {
@@ -89,6 +95,66 @@ method inferClasses(array<string> names, array<string> values, array<string> loo
             locals[key] = view[key]
         }
     }
+}
+
+// Marks locals initialized solely to array literals `(arr ...)` that never escape.
+method markLocalArrays(array<string> names, array<string> values, map<string, string> escaped, map<string, string> flags, map<string, string> parameters, map<string, string> locals) {
+    var arrayOnly = {}
+    var i = 0
+    while (i < names.length()) {
+        var name = names[i]
+        var val = values[i]
+        var isArrLit = isList(val) && nodeHead(val) == "arr"
+        if (arrayOnly.has(name) == false) {
+            arrayOnly[name] = "1"
+        }
+        if (isArrLit == false) {
+            arrayOnly[name] = "0"
+        }
+        i = i + 1
+    }
+    for (name in arrayOnly.keys()) {
+        if (arrayOnly[name] == "1" && parameters.has(name) == false && flags.has(FLAG_LOOP + name) == false && escaped.has(name) == false) {
+            locals["noescape:" + name] = "1"
+        }
+    }
+}
+
+// Infers `elem:arr = Class` for locals assigned only array literals `(arr ...)`
+// whose literal items and `.append(...)` values all agree on one class.
+method guessArrayElements(array<string> names, array<string> values, array<string> appends, map<string, string> flags, map<string, string> parameters, map<string, string> prog, map<string, string> ctx, map<string, string> view): bool {
+    var claims = {}
+    var bad = {}
+    var i = 0
+    while (i < names.length()) {
+        var name = names[i]
+        var val = values[i]
+        if (isList(val) && nodeHead(val) == "arr") {
+            var k = 1
+            var count = nodeCount(val)
+            while (k < count) {
+                claimClass(claims, name, classOf(nodeChild(val, k), prog, ctx, view))
+                k = k + 1
+            }
+        } else {
+            bad[name] = "1"
+        }
+        i = i + 1
+    }
+    var a = 0
+    while (a < appends.length()) {
+        claimClass(claims, appends[a], classOf(appends[a + 1], prog, ctx, view))
+        a = a + 2
+    }
+    var changed = false
+    for (name in claims.keys()) {
+        var cls = claims[name]
+        if (cls != "" && bad.has(name) == false && view.has("elem:" + name) == false && parameters.has(name) == false && flags.has(FLAG_LOOP + name) == false) {
+            view["elem:" + name] = cls
+            changed = true
+        }
+    }
+    return changed
 }
 
 // A local declared with a class type holds an object of it.

@@ -12,7 +12,7 @@ import runtime
 // Invoking the C compiler: flags, building, running.
 
 method quoted(string s): string {
-    return "\"" + s + "\""
+    return os.shellQuote(s)
 }
 
 method isWindows(map<string, string> options): bool {

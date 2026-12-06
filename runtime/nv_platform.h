@@ -89,13 +89,27 @@
 #ifdef __GNUC__
 #define NV_UNUSED __attribute__((unused))
 #define NV_NOINLINE __attribute__((noinline))
+#define NV_COLD __attribute__((cold))
+#define NV_NORETURN __attribute__((noreturn))
 #define NV_LIKELY(x) __builtin_expect(!!(x), 1)
 #define NV_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#define NV_COMPILER_BARRIER() __asm__ __volatile__("" ::: "memory")
+#elif defined(_MSC_VER)
+#define NV_UNUSED
+#define NV_NOINLINE __declspec(noinline)
+#define NV_COLD
+#define NV_NORETURN __declspec(noreturn)
+#define NV_LIKELY(x) (x)
+#define NV_UNLIKELY(x) (x)
+#define NV_COMPILER_BARRIER() ((void)0)
 #else
 #define NV_UNUSED
 #define NV_NOINLINE
+#define NV_COLD
+#define NV_NORETURN
 #define NV_LIKELY(x) (x)
 #define NV_UNLIKELY(x) (x)
+#define NV_COMPILER_BARRIER() ((void)0)
 #endif
 
 /* Thread local storage. Everything a thread mutates while it runs - its
@@ -122,6 +136,9 @@ typedef CONDITION_VARIABLE NvCondRaw;
 #define NV_MUTEX_INIT(m) InitializeCriticalSection(m)
 #define NV_MUTEX_LOCK(m) EnterCriticalSection(m)
 #define NV_MUTEX_UNLOCK(m) LeaveCriticalSection(m)
+#define NV_STATIC_MUTEX(name) static SRWLOCK name = SRWLOCK_INIT
+#define NV_STATIC_LOCK(name) AcquireSRWLockExclusive(&(name))
+#define NV_STATIC_UNLOCK(name) ReleaseSRWLockExclusive(&(name))
 #define NV_COND_INIT(c) InitializeConditionVariable(c)
 #define NV_COND_WAIT(c, m) SleepConditionVariableCS(c, m, INFINITE)
 #define NV_COND_WAIT_MS(c, m, ms) SleepConditionVariableCS(c, m, (DWORD)(ms))
@@ -143,6 +160,9 @@ typedef pthread_cond_t NvCondRaw;
 #define NV_MUTEX_INIT(m) pthread_mutex_init(m, 0)
 #define NV_MUTEX_LOCK(m) pthread_mutex_lock(m)
 #define NV_MUTEX_UNLOCK(m) pthread_mutex_unlock(m)
+#define NV_STATIC_MUTEX(name) static pthread_mutex_t name = PTHREAD_MUTEX_INITIALIZER
+#define NV_STATIC_LOCK(name) pthread_mutex_lock(&(name))
+#define NV_STATIC_UNLOCK(name) pthread_mutex_unlock(&(name))
 #define NV_COND_INIT(c) pthread_cond_init(c, 0)
 #define NV_COND_WAIT(c, m) pthread_cond_wait(c, m)
 #define NV_COND_SIGNAL(c) pthread_cond_signal(c)

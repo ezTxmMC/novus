@@ -66,7 +66,7 @@ static void nv_cmd_reject_line_break(NvSb *sb, char byte) {
     if (byte != '\n' && byte != '\r') {
         return;
     }
-    free(sb->buf);
+    nv_sb_free(sb);
     nv_error("os.shellQuote: a line break cannot be quoted for cmd.exe");
 }
 
@@ -109,16 +109,21 @@ static const char *nv_shell_quote(const char *argument) {
 #endif
 }
 
-static nv nv_os_shell_quote(nv argument) { return nv_str(nv_shell_quote(nv_display(argument))); }
+static nv nv_os_shell_quote(nv argument) {
+    const char *s = nv_shell_quote(nv_display(argument));
+    return nv_str_own(s, (int)strlen(s));
+}
 
 /* The quoting for another platform: "windows" (cmd.exe), "linux", "macos" or "unix" (sh). */
 static nv nv_os_shell_quote_for(nv platform, nv argument) {
     const char *name = nv_display(platform);
     if (strcmp(name, "windows") == 0) {
-        return nv_str(nv_shell_quote_cmd(nv_display(argument)));
+        const char *s = nv_shell_quote_cmd(nv_display(argument));
+        return nv_str_own(s, (int)strlen(s));
     }
     if (strcmp(name, "unix") == 0 || strcmp(name, "linux") == 0 || strcmp(name, "macos") == 0) {
-        return nv_str(nv_shell_quote_unix(nv_display(argument)));
+        const char *s = nv_shell_quote_unix(nv_display(argument));
+        return nv_str_own(s, (int)strlen(s));
     }
     nv_error("os.shellQuoteFor: unknown platform '%s'", name);
     return nv_nil;

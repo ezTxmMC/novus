@@ -45,10 +45,14 @@ method shuffle(array<object> items): array<object> {
 
 // Random string of `length` characters from `alphabet`.
 method string(integer length, string alphabet): string {
+    if (length <= 0 || alphabet.length() == 0) {
+        return ""
+    }
     var out = ""
     var i = 0
+    var maxIdx = alphabet.length() - 1
     while (i < length) {
-        out = out + alphabet.charAt(int(0, alphabet.length() - 1))
+        out = out + alphabet.charAt(int(0, maxIdx))
         i = i + 1
     }
     return out

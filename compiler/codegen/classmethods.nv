@@ -46,6 +46,10 @@ method methodCName(string cls, string m, integer variant): string {
 method genClassMethod(string cls, string m, string cname, map<string, string> prog): string {
     var ctx = {"class": cls, "pkg": classPackage(prog, cls), "func": methodName(m), "ret": methodRet(m), "pos": "method " + cls + "." + methodName(m)}
     var locals = {}
+    var rawKey = "mraw:" + cls + "." + methodName(m) + "/0"
+    if (arityOf(m) == 0 && prog.has(rawKey)) {
+        return genRawClassMethod(m, cname, prog[rawKey], prog, ctx, locals)
+    }
     var out = "static nv " + cname + "(nv self, nv *args, int n) {" + nl()
     out = out + bindArrayParams(m, "    ", locals)
     markLocalKinds(nodeChild(m, 5), paramsNode(m), false, prog, ctx, locals, [])
@@ -57,6 +61,34 @@ method genClassMethod(string cls, string m, string cname, map<string, string> pr
     var body = genBlock(nodeChild(m, 5), "    ", prog, ctx, locals)
     out = out + tempDecls(ctx, "    ") + body
     return out + "    return " + defaultCode(methodRet(m)) + ";" + nl() + "}" + nl()
+}
+
+// Arity-0 numeric class method with an unboxed worker `m_<Class>_<name>_0_raw(self)`
+// and a boxed wrapper `m_<Class>_<name>_0(self, args, n)`.
+method genRawClassMethod(string m, string cname, string rawKind, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    var raw = cname + "_raw"
+    var rtype = "long long"
+    var defVal = "0"
+    var boxFn = "nv_int"
+    if (rawKind == KIND_FLOAT) {
+        rtype = "double"
+        defVal = "0.0"
+        boxFn = "nv_float"
+    }
+    ctx["rawret"] = rawKind
+    markLocalKinds(nodeChild(m, 5), paramsNode(m), false, prog, ctx, locals, [])
+    var out = "static " + rtype + " " + raw + "(nv self) {" + nl()
+    var dep = deprecationCode(m, "    ", "dep_" + cname)
+    if (dep != "") {
+        out = "static int dep_" + cname + " = 0;" + nl() + out + dep
+    }
+    out = out + "    (void)self;" + nl()
+    var body = genBlock(nodeChild(m, 5), "    ", prog, ctx, locals)
+    out = out + tempDecls(ctx, "    ") + body
+    out = out + "    return " + defVal + ";" + nl() + "}" + nl()
+    out = out + "static nv " + cname + "(nv self, nv *args, int n) {" + nl()
+    out = out + "    (void)args;" + nl() + "    (void)n;" + nl()
+    return out + "    return " + boxFn + "(" + raw + "(self));" + nl() + "}" + nl()
 }
 
 method genCtor(string cls, string ctor, map<string, string> prog): string {

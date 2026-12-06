@@ -1,4 +1,4 @@
-/* nv_std.h - std natives: math, time, random, fmt, hash, io, arrays. Part of the Novus runtime; included by novus_rt.h. */
+/* nv_std.h - std natives: math, time, random, fmt, hash, io, arrays (radix/introsort, unique). Part of the Novus runtime; included by novus_rt.h. */
 #ifndef NV_STD_H
 #define NV_STD_H
 
@@ -9,10 +9,6 @@
 static nv nv_math_sqrt(nv x) { return nv_float(sqrt(nv_as_double(x))); }
 static nv nv_math_pow(nv b, nv e) { return nv_float(pow(nv_as_double(b), nv_as_double(e))); }
 static nv nv_math_floor(nv x) { return nv_int(nv_d2i(floor(nv_as_double(x)))); }
-/* The nearest value a 32 bit float can hold. A program that has to agree
- * with one written in a language whose floats are 32 bit - a file format, a
- * protocol, another implementation of the same arithmetic - needs the
- * narrowing to happen where that program has it. */
 static nv nv_math_to_float32(nv x) { return nv_float((double)(float)nv_as_double(x)); }
 static nv nv_math_ceil(nv x) { return nv_int(nv_d2i(ceil(nv_as_double(x)))); }
 static nv nv_math_round(nv x) { return nv_int(nv_d2i(floor(nv_as_double(x) + 0.5))); }
@@ -48,7 +44,7 @@ static nv nv_time_iso(nv unixSeconds) { return nv_time_format(unixSeconds, nv_st
 
 static nv nv_time_parts(nv unixSeconds) {
     struct tm tm;
-    nv m = nv_map();
+    nv m = nv_map_val_cap(8);
     nv_gmtime(unixSeconds, &tm);
     nv_map_set_static(m->m, "year", nv_int(tm.tm_year + 1900));
     nv_map_set_static(m->m, "month", nv_int(tm.tm_mon + 1));
@@ -61,8 +57,6 @@ static nv nv_time_parts(nv unixSeconds) {
     return m;
 }
 
-/* Per thread, so two threads drawing numbers never step on one another -
- * and so seed() makes the thread that calls it reproducible. */
 static NV_TLS unsigned long long nv_rng_state = 0;
 
 static nv nv_random_seed(nv value) {
@@ -86,14 +80,15 @@ static nv nv_random_next(void) {
 static nv nv_fmt_fixed(nv x, nv decimals) {
     char buf[64];
     int d = (int)nv_as_int(decimals);
+    int n;
     if (d < 0) {
         d = 0;
     }
     if (d > 20) {
         d = 20;
     }
-    sprintf(buf, "%.*f", d, nv_as_double(x));
-    return nv_str(buf);
+    n = sprintf(buf, "%.*f", d, nv_as_double(x));
+    return nv_strn(buf, n);
 }
 
 static nv nv_hash_fnv1a(nv text) {
@@ -125,13 +120,11 @@ static nv nv_read_all(void) {
     NvSb sb;
     char buf[4096];
     size_t n;
-    int len;
     nv_sb_init(&sb);
     while ((n = fread(buf, 1, sizeof(buf), stdin)) > 0) {
         nv_sb_addn(&sb, buf, (int)n);
     }
-    len = sb.len;
-    return nv_str_own(nv_sb_finish(&sb), len);
+    return nv_sb_finish_val(&sb);
 }
 
 static nv nv_io_write(nv text) {
@@ -150,6 +143,10 @@ static nv nv_io_flush(void) {
     return nv_nil;
 }
 
+/* ------------------------------------------------------------------ */
+/* Sorting: in-place LSD Radix Sort + true Introsort for ints & text   */
+/* ------------------------------------------------------------------ */
+
 static int nv_sort_cmp(const void *a, const void *b) {
     nv l = *(const nv *)a;
     nv r = *(const nv *)b;
@@ -160,41 +157,68 @@ static int nv_sort_cmp(const void *a, const void *b) {
     return nv_data_compare(l, r);
 }
 
-/* Specialised comparators: no type dispatch and no string materialisation
- * per comparison, which is most of the work when sorting a large array. */
-static int nv_sort_cmp_tagged(const void *a, const void *b) {
-    long long x = nv_ival(*(const nv *)a);
-    long long y = nv_ival(*(const nv *)b);
-    return x < y ? -1 : (x > y ? 1 : 0);
+#ifdef NV_NANBOX
+/* Order-preserving uint64_t key comparison for Offset-NaN-boxed tagged ints. */
+static inline int nv_tagged_lt(nv a, nv b) { return (uint64_t)(uintptr_t)a < (uint64_t)(uintptr_t)b; }
+#else
+static inline int nv_tagged_lt(nv a, nv b) { return nv_ival_tagged(a) < nv_ival_tagged(b); }
+#endif
+
+static void nv_sift_down_tagged(nv *a, int start, int count) {
+    int root = start;
+    while (root * 2 + 1 < count) {
+        int child = root * 2 + 1;
+        if (child + 1 < count && nv_tagged_lt(a[child], a[child + 1])) {
+            child++;
+        }
+        if (nv_tagged_lt(a[root], a[child])) {
+            nv tmp = a[root];
+            a[root] = a[child];
+            a[child] = tmp;
+            root = child;
+        } else {
+            return;
+        }
+    }
 }
 
-static int nv_sort_cmp_text(const void *a, const void *b) {
-    nv l = *(const nv *)a;
-    nv r = *(const nv *)b;
-    return nv_text_compare(l->s, (size_t)l->slen, r->s, (size_t)r->slen);
+static void nv_heapsort_tagged(nv *a, int n) {
+    int i;
+    for (i = (n - 2) / 2; i >= 0; i--) {
+        nv_sift_down_tagged(a, i, n);
+    }
+    for (i = n - 1; i > 0; i--) {
+        nv tmp = a[0];
+        a[0] = a[i];
+        a[i] = tmp;
+        nv_sift_down_tagged(a, 0, i);
+    }
 }
 
-/* Introsort over raw 64-bit values: no indirect call per comparison, which
- * is what makes the generic qsort path slow for large integer arrays. */
-static void nv_sort_ll(long long *values, int left, int right) {
-    while (right - left > 12) {
-        long long pivot, tmp;
-        int i = left, j = right, middle = left + (right - left) / 2;
-        if (values[middle] < values[left]) {
+static void nv_introsort_tagged(nv *values, int left, int right, int depthLimit) {
+    while (right - left > 16) {
+        nv pivot, tmp;
+        int i = left, j = right, middle = left + ((right - left) >> 1);
+        if (depthLimit == 0) {
+            nv_heapsort_tagged(values + left, right - left + 1);
+            return;
+        }
+        depthLimit--;
+        if (nv_tagged_lt(values[middle], values[left])) {
             tmp = values[middle]; values[middle] = values[left]; values[left] = tmp;
         }
-        if (values[right] < values[left]) {
+        if (nv_tagged_lt(values[right], values[left])) {
             tmp = values[right]; values[right] = values[left]; values[left] = tmp;
         }
-        if (values[right] < values[middle]) {
+        if (nv_tagged_lt(values[right], values[middle])) {
             tmp = values[right]; values[right] = values[middle]; values[middle] = tmp;
         }
         pivot = values[middle];
         while (i <= j) {
-            while (values[i] < pivot) {
+            while (nv_tagged_lt(values[i], pivot)) {
                 i++;
             }
-            while (values[j] > pivot) {
+            while (nv_tagged_lt(pivot, values[j])) {
                 j--;
             }
             if (i <= j) {
@@ -202,21 +226,24 @@ static void nv_sort_ll(long long *values, int left, int right) {
                 i++; j--;
             }
         }
-        /* recurse into the smaller side, loop on the larger one */
         if (j - left < right - i) {
-            nv_sort_ll(values, left, j);
+            if (left < j) {
+                nv_introsort_tagged(values, left, j, depthLimit);
+            }
             left = i;
         } else {
-            nv_sort_ll(values, i, right);
+            if (i < right) {
+                nv_introsort_tagged(values, i, right, depthLimit);
+            }
             right = j;
         }
     }
     {
         int i;
         for (i = left + 1; i <= right; i++) {
-            long long value = values[i];
+            nv value = values[i];
             int j = i - 1;
-            while (j >= left && values[j] > value) {
+            while (j >= left && nv_tagged_lt(value, values[j])) {
                 values[j + 1] = values[j];
                 j--;
             }
@@ -225,22 +252,184 @@ static void nv_sort_ll(long long *values, int left, int right) {
     }
 }
 
-/* A sorted copy (numbers numerically, everything else by text). */
+#ifdef NV_NANBOX
+/* 8-bit LSD Radix Sort directly on order-preserving Offset-NaN-boxed tagged
+ * integers, skipping every byte position where all elements agree (e.g. only
+ * 3 passes for integers in [0, 10^6]). O(n) worst case, zero unbox/rebox. */
+static void nv_radix_sort_tagged(nv *items, int n) {
+    uint64_t *src = (uint64_t *)items;
+    uint64_t *tmp;
+    uint64_t first = src[0], diff = 0;
+    int i, pass, passes = 0;
+    int sorted = 1;
+    for (i = 1; i < n; i++) {
+        diff |= src[i] ^ first;
+        if (src[i] < src[i - 1]) {
+            sorted = 0;
+        }
+    }
+    if (sorted) {
+        return;
+    }
+    tmp = (uint64_t *)malloc(sizeof(uint64_t) * (size_t)n);
+    if (!tmp) {
+        nv_introsort_tagged(items, 0, n - 1, 64);
+        return;
+    }
+    {
+        uint64_t *a = src, *b = tmp;
+        for (pass = 0; pass < 8; pass++) {
+            unsigned shift = (unsigned)(pass * 8);
+            unsigned count[256];
+            unsigned sum = 0;
+            int k;
+            if (((diff >> shift) & 0xffu) == 0) {
+                continue;
+            }
+            memset(count, 0, sizeof(count));
+            for (i = 0; i < n; i++) {
+                count[(a[i] >> shift) & 0xffu]++;
+            }
+            for (k = 0; k < 256; k++) {
+                unsigned c = count[k];
+                count[k] = sum;
+                sum += c;
+            }
+            for (i = 0; i < n; i++) {
+                uint64_t v = a[i];
+                b[count[(v >> shift) & 0xffu]++] = v;
+            }
+            {
+                uint64_t *swap = a;
+                a = b;
+                b = swap;
+            }
+            passes++;
+        }
+        if (passes & 1) {
+            memcpy(src, tmp, sizeof(uint64_t) * (size_t)n);
+        }
+    }
+    free(tmp);
+}
+#endif
+
+static inline int nv_str_lt(nv a, nv b) {
+    int al = a->slen, bl = b->slen;
+    if (al > 0 && bl > 0 && a->s[0] != b->s[0]) {
+        return (unsigned char)a->s[0] < (unsigned char)b->s[0];
+    }
+    return nv_text_compare(a->s, (size_t)al, b->s, (size_t)bl) < 0;
+}
+
+static void nv_sift_down_str(nv *a, int start, int count) {
+    int root = start;
+    while (root * 2 + 1 < count) {
+        int child = root * 2 + 1;
+        if (child + 1 < count && nv_str_lt(a[child], a[child + 1])) {
+            child++;
+        }
+        if (nv_str_lt(a[root], a[child])) {
+            nv tmp = a[root];
+            a[root] = a[child];
+            a[child] = tmp;
+            root = child;
+        } else {
+            return;
+        }
+    }
+}
+
+static void nv_heapsort_str(nv *a, int n) {
+    int i;
+    for (i = (n - 2) / 2; i >= 0; i--) {
+        nv_sift_down_str(a, i, n);
+    }
+    for (i = n - 1; i > 0; i--) {
+        nv tmp = a[0];
+        a[0] = a[i];
+        a[i] = tmp;
+        nv_sift_down_str(a, 0, i);
+    }
+}
+
+static void nv_introsort_str(nv *values, int left, int right, int depthLimit) {
+    while (right - left > 12) {
+        nv pivot, tmp;
+        int i = left, j = right, middle = left + ((right - left) >> 1);
+        if (depthLimit == 0) {
+            nv_heapsort_str(values + left, right - left + 1);
+            return;
+        }
+        depthLimit--;
+        if (nv_str_lt(values[middle], values[left])) {
+            tmp = values[middle]; values[middle] = values[left]; values[left] = tmp;
+        }
+        if (nv_str_lt(values[right], values[left])) {
+            tmp = values[right]; values[right] = values[left]; values[left] = tmp;
+        }
+        if (nv_str_lt(values[right], values[middle])) {
+            tmp = values[right]; values[right] = values[middle]; values[middle] = tmp;
+        }
+        pivot = values[middle];
+        while (i <= j) {
+            while (nv_str_lt(values[i], pivot)) {
+                i++;
+            }
+            while (nv_str_lt(pivot, values[j])) {
+                j--;
+            }
+            if (i <= j) {
+                tmp = values[i]; values[i] = values[j]; values[j] = tmp;
+                i++; j--;
+            }
+        }
+        if (j - left < right - i) {
+            if (left < j) {
+                nv_introsort_str(values, left, j, depthLimit);
+            }
+            left = i;
+        } else {
+            if (i < right) {
+                nv_introsort_str(values, i, right, depthLimit);
+            }
+            right = j;
+        }
+    }
+    {
+        int i;
+        for (i = left + 1; i <= right; i++) {
+            nv value = values[i];
+            int j = i - 1;
+            while (j >= left && nv_str_lt(value, values[j])) {
+                values[j + 1] = values[j];
+                j--;
+            }
+            values[j + 1] = value;
+        }
+    }
+}
+
 static nv nv_arr_sorted(nv a) {
     nv out;
-    int i, tagged = 1, text = 1;
+    int i, len, tagged = 1, text = 1;
     if (nv_type_of(a) != NV_ARR) {
         nv_error("sort() needs an array");
     }
-    out = nv_new(NV_ARR);
-    out->a = nv_arr_with_capacity(a->a->len);
-    memcpy(out->a->items, a->a->items, sizeof(nv) * (size_t)a->a->len);
-    out->a->len = a->a->len;
-    for (i = 0; i < out->a->len; i++) {
+    len = a->a->len;
+    out = nv_arr_val_cap(len);
+    if (len > 0) {
+        memcpy(out->a->items, a->a->items, sizeof(nv) * (size_t)len);
+        out->a->len = len;
+    }
+    if (len <= 1) {
+        return out;
+    }
+    for (i = 0; i < len; i++) {
         nv value = out->a->items[i];
         if (!nv_is_tagged(value)) {
             tagged = 0;
-            if (nv_type_of(value) != NV_STR) {
+            if (!nv_is_ptr(value) || value->type != NV_STR) {
                 text = 0;
             }
         } else {
@@ -250,25 +439,21 @@ static nv nv_arr_sorted(nv a) {
             break;
         }
     }
-    if (out->a->len > 1) {
-        if (tagged) {
-            /* unbox, sort as plain integers, tag again */
-            long long *values = (long long *)malloc(sizeof(long long) * (size_t)out->a->len);
-            if (!values) {
-                nv_error("out of memory");
-            }
-            for (i = 0; i < out->a->len; i++) {
-                values[i] = nv_ival(out->a->items[i]);
-            }
-            nv_sort_ll(values, 0, out->a->len - 1);
-            for (i = 0; i < out->a->len; i++) {
-                out->a->items[i] = nv_int(values[i]);
-            }
-            free(values);
+    if (tagged) {
+#ifdef NV_NANBOX
+        if (len >= 256) {
+            nv_radix_sort_tagged(out->a->items, len);
             return out;
         }
-        qsort(out->a->items, (size_t)out->a->len, sizeof(nv), text ? nv_sort_cmp_text : nv_sort_cmp);
+#endif
+        nv_introsort_tagged(out->a->items, 0, len - 1, 64);
+        return out;
     }
+    if (text) {
+        nv_introsort_str(out->a->items, 0, len - 1, 64);
+        return out;
+    }
+    qsort(out->a->items, (size_t)len, sizeof(nv), nv_sort_cmp);
     return out;
 }
 
@@ -276,18 +461,13 @@ static nv nv_arr_sorted(nv a) {
 /* unique                                                            */
 /* ---------------------------------------------------------------- */
 
-/* nv_equals is not an equivalence over all values (1 == "1" and 1 == 1.0,
- * but "1" and 1.0 need not agree; heap integers and floats compare as
- * doubles while small integers compare exactly), so a hash can only stand
- * in for it where it is one: an array of strings only, or of numbers that a
- * double holds exactly. Anything else keeps the pairwise comparison. */
 enum { NV_UNIQUE_STRINGS, NV_UNIQUE_NUMBERS, NV_UNIQUE_ANY };
 
 #define NV_EXACT_DOUBLE_INT ((long long)1 << 53)
 
 static int nv_unique_number(nv value) {
     if (nv_is_tagged(value)) {
-        long long n = nv_ival(value);
+        long long n = nv_ival_tagged(value);
         return n >= -NV_EXACT_DOUBLE_INT && n <= NV_EXACT_DOUBLE_INT;
     }
     return nv_type_of(value) == NV_FLOAT;
@@ -296,7 +476,7 @@ static int nv_unique_number(nv value) {
 static int nv_unique_kind(NvArr *a) {
     int i, strings = 1, numbers = 1;
     for (i = 0; i < a->len && (strings || numbers); i++) {
-        int isString = !nv_is_tagged(a->items[i]) && nv_type_of(a->items[i]) == NV_STR;
+        int isString = nv_is_ptr(a->items[i]) && a->items[i]->type == NV_STR;
         strings = strings && isString;
         numbers = numbers && nv_unique_number(a->items[i]);
     }
@@ -306,7 +486,6 @@ static int nv_unique_kind(NvArr *a) {
     return numbers ? NV_UNIQUE_NUMBERS : NV_UNIQUE_ANY;
 }
 
-/* Numbers are equal when their doubles are; 0.0 and -0.0 are, NaN never. */
 static double nv_unique_double(nv value) {
     double d = nv_as_double(value);
     return d == 0.0 ? 0.0 : d;
@@ -314,13 +493,8 @@ static double nv_unique_double(nv value) {
 
 static unsigned nv_unique_hash(nv value, int kind) {
     unsigned long long bits;
-    unsigned h = 2166136261u;
-    int i;
     if (kind == NV_UNIQUE_STRINGS) {
-        for (i = 0; i < value->slen; i++) {
-            h = (h ^ (unsigned char)value->s[i]) * 16777619u;
-        }
-        return h;
+        return nv_key_hash_n(value->s, (size_t)value->slen);
     }
     {
         double d = nv_unique_double(value);
@@ -339,33 +513,25 @@ static int nv_unique_same(nv a, nv b, int kind) {
     return nv_unique_double(a) == nv_unique_double(b);
 }
 
-/* NaN equals nothing, itself included, so it is always a first occurrence and
- * never needs a place in the table: they would all share one slot and make
- * every probe walk past all the ones before. */
 static int nv_unique_never_equal(nv value, int kind) {
     return kind != NV_UNIQUE_STRINGS && nv_unique_double(value) != nv_unique_double(value);
 }
 
-/* Each value once, first occurrences in their order: the table holds
- * positions in `out` (plus one) and is a power of two at least twice as big
- * as the input. */
 static nv nv_arr_unique_hashed(NvArr *a, int kind) {
-    nv out = nv_new(NV_ARR);
+    nv out = nv_arr_val_cap(a->len);
     unsigned mask = 1;
     int *table;
     int i;
     while (mask < (unsigned)a->len * 2) {
         mask *= 2;
     }
-    table = (int *)nv_alloc_atomic(sizeof(int) * (size_t)mask);
-    memset(table, 0, sizeof(int) * (size_t)mask);
+    table = (int *)nv_alloc_atomic_zero(sizeof(int) * (size_t)mask);
     mask--;
-    out->a = nv_arr_with_capacity(a->len);
     for (i = 0; i < a->len; i++) {
         nv value = a->items[i];
         unsigned slot;
         if (nv_unique_never_equal(value, kind)) {
-            nv_arr_push(out->a, value);
+            out->a->items[out->a->len++] = value;
             continue;
         }
         slot = nv_unique_hash(value, kind) & mask;
@@ -373,29 +539,25 @@ static nv nv_arr_unique_hashed(NvArr *a, int kind) {
             slot = (slot + 1) & mask;
         }
         if (!table[slot]) {
-            nv_arr_push(out->a, value);
+            out->a->items[out->a->len++] = value;
             table[slot] = out->a->len;
         }
     }
+    nv_gc_free_large(table);
     return out;
 }
 
 static nv nv_arr_unique_pairwise(NvArr *a) {
-    nv out = nv_new(NV_ARR);
+    nv out = nv_arr_val_cap(a->len);
     int i;
-    out->a = nv_arr_new_cap(a->len);
     for (i = 0; i < a->len; i++) {
         if (nv_arr_index_of(out, a->items[i]) < 0) {
-            nv_arr_push(out->a, a->items[i]);
+            out->a->items[out->a->len++] = a->items[i];
         }
     }
     return out;
 }
 
-/* Every value once, in the order of first occurrence, equal as `==` and
- * contains() say (a hash where that is an equivalence, otherwise pairwise).
- * Like the `for` loop it replaces it also takes what `for` walks: the
- * characters of a string, the keys of a map. */
 static nv nv_arr_unique(nv items) {
     NvArr *a = nv_iter_live(items);
     int kind = nv_unique_kind(a);
@@ -404,6 +566,5 @@ static nv nv_arr_unique(nv items) {
     }
     return nv_arr_unique_hashed(a, kind);
 }
-
 
 #endif /* NV_STD_H */

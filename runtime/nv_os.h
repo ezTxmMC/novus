@@ -37,8 +37,11 @@ static nv nv_os_clock(void) {
 
 static nv nv_os_sleep(nv ms) {
     long long m = nv_as_int(ms);
+    if (m <= 0) {
+        return nv_nil;
+    }
 #ifdef _WIN32
-    Sleep((DWORD)m);
+    Sleep((DWORD)(m > 0x7fffffffLL ? 0x7fffffffLL : m));
 #else
     struct timespec ts, left;
     ts.tv_sec = (time_t)(m / 1000);

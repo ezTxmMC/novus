@@ -70,18 +70,37 @@ method genMathNative(string cfn, string node, map<string, string> prog, map<stri
     return mathNativeFunction(cfn) + "(" + args.join(", ") + ")"
 }
 
-// `target.name()` that reads a numeric field: the object's class is checked
-// against the class guessed for `target`, then the slot is read and unboxed.
+// `target.name()` that reads a numeric field: uses direct slot access on `this`
+// or an `exact:` class-guarded receiver, otherwise nv_get_field_float/int.
 method genFieldRead(string node, string kind, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
     var target = nodeChild(node, 1)
     var name = nodeChild(node, 2)
     var cls = classOf(target, prog, ctx, locals)
     var slot = fieldSlot(prog, cls, name)
     if (target == "this") {
-        return unboxCode("nv_fields(self->o)[" + slot + "]", kind)
+        return unboxCode("nv_obj_fields(self)[" + slot + "]", kind)
     }
-    var read = "nv_get_field(" + icSite(prog) + ", " + genExpr(target, prog, ctx, locals) + ", nv_cls_" + cls + ", " + slot + ", " + cstr(name) + ")"
-    return unboxCode(read, kind)
+    if (isList(target) == false && locals.has("exact:" + target)) {
+        return unboxCode("nv_obj_fields(" + locals[target] + ")[" + slot + "]", kind)
+    }
+    if (kind == KIND_FLOAT) {
+        return "nv_get_field_float(" + icSite(prog) + ", " + genExpr(target, prog, ctx, locals) + ", nv_cls_" + cls + ", " + slot + ", " + cstr(name) + ")"
+    }
+    return "nv_get_field_int(" + icSite(prog) + ", " + genExpr(target, prog, ctx, locals) + ", nv_cls_" + cls + ", " + slot + ", " + cstr(name) + ")"
+}
+
+// `target.name()` calling an arity-0 numeric class-method worker directly when
+// `target` matches the guessed class (allowing C inlining and zero boxing).
+method genClassMethodWorkerCall(string node, string kind, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    var target = nodeChild(node, 1)
+    var name = nodeChild(node, 2)
+    var cls = classOf(target, prog, ctx, locals)
+    var rawFn = "m_" + cls + "_" + name + "_0_raw"
+    var recv = genExpr(target, prog, ctx, locals)
+    if (isList(target) == false && locals.has("exact:" + target)) {
+        return rawFn + "(" + recv + ")"
+    }
+    return "(NV_LIKELY(nv_is_obj_of(" + recv + ", nv_cls_" + cls + ")) ? " + rawFn + "(" + recv + ") : " + unboxCode("nv_ic0(" + icSite(prog) + ", " + recv + ", " + cstr(name) + ")", kind) + ")"
 }
 
 // A call or a method call node of kind `kind`, as unboxed code.
@@ -91,7 +110,10 @@ method genTypedCall(string node, string kind, map<string, string> prog, map<stri
         return genWorkerCall(target, node, 2, rawDescriptor(prog, target, nodeCount(node) - 2), prog, ctx, locals)
     }
     if (isModuleTarget(nodeChild(node, 1), prog, ctx, locals) == false) {
-        return genFieldRead(node, kind, prog, ctx, locals)
+        if (fieldReadKind(node, prog, ctx, locals) != KIND_NONE) {
+            return genFieldRead(node, kind, prog, ctx, locals)
+        }
+        return genClassMethodWorkerCall(node, kind, prog, ctx, locals)
     }
     var native = nativeOf(node, prog)
     if (isMathNative(native)) {

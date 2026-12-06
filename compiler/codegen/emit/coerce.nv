@@ -17,12 +17,21 @@ method isPrimitiveType(string t): bool {
 method coerceCode(string expr, string t): string {
     var n = normType(t)
     if (n == "integer") {
+        if (expr.startsWith("nv_int(")) {
+            return expr
+        }
         return "nv_coerce_int(" + expr + ")"
     }
     if (n == "float") {
+        if (expr.startsWith("nv_float(")) {
+            return expr
+        }
         return "nv_coerce_float(" + expr + ")"
     }
     if (n == "string") {
+        if (expr.startsWith("(&nv_lits[") || expr == "(&nv_empty_str_val)") {
+            return expr
+        }
         return "nv_coerce_string(" + expr + ")"
     }
     return expr

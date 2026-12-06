@@ -42,6 +42,6 @@ method pathHash(string s): integer {
 // Where `run` compiles when there is no cache: a temporary file per source
 // path, deleted after the run.
 method temporaryProgram(string source, map<string, string> options): string {
-    var name = "novusc-" + path.stem(source) + "-" + pathHash(path.absolute() + "/" + source)
+    var name = "novusc-" + path.stem(source) + "-" + pathHash(path.absolute() + "/" + source) + "-" + os.pid()
     return path.join(path.temp(), name + executableSuffix(options))
 }

@@ -8,15 +8,23 @@
 
 static nv nv_json_stringify(nv v);
 
-static int nv_http_counter = 0;
+static volatile long nv_http_counter = 0;
 
 static nv nv_http_temp_name(const char *what) {
-    char buf[64];
-    sprintf(buf, "novus-http-%lld-%d-%s", (long long)NV_GETPID(), nv_http_counter++, what);
+    char buf[96];
+    long id;
+#ifdef __GNUC__
+    id = __atomic_add_fetch(&nv_http_counter, 1, __ATOMIC_RELAXED);
+#else
+    id = ++nv_http_counter;
+#endif
+    snprintf(buf, sizeof(buf), "novus-http-%lld-%ld-%s", (long long)NV_GETPID(), id, what);
     return nv_path_join(2, nv_path_temp(), nv_str(buf));
 }
 
-/* Parses "Key: value" lines of a dumped header block into a map. */
+/* Parses "Key: value" lines of a dumped header block into a map.
+ * On redirects curl dumps each response's headers in order, so each
+ * "HTTP/" status line resets the map to keep only the final response. */
 static nv nv_http_parse_headers(nv text) {
     nv lines = nv_str_split(text, nv_str("\n"));
     nv out = nv_map();
@@ -24,8 +32,13 @@ static nv nv_http_parse_headers(nv text) {
     for (i = 0; i < lines->a->len; i++) {
         nv line = nv_str_trim(lines->a->items[i]);
         const char *s = nv_cstr(line);
-        const char *colon = strchr(s, ':');
-        if (!colon || strncmp(s, "HTTP/", 5) == 0) {
+        const char *colon;
+        if (strncmp(s, "HTTP/", 5) == 0) {
+            out = nv_map();
+            continue;
+        }
+        colon = strchr(s, ':');
+        if (!colon) {
             continue;
         }
         {
@@ -83,11 +96,10 @@ static nv nv_http_request(nv method, nv url, nv body, nv headers) {
         nv_sb_add(&cmd, " --data-binary @");
         nv_sb_add(&cmd, nv_shell_quote(nv_cstr(bodyFile)));
     }
-    nv_sb_add(&cmd, " ");
+    nv_sb_add(&cmd, " -- ");
     nv_sb_add(&cmd, nv_shell_quote(nv_display(url)));
     {
-        int len = cmd.len;
-        nv command = nv_str_own(nv_sb_finish(&cmd), len);
+        nv command = nv_sb_finish_val(&cmd);
         statusText = nv_str_trim(nv_os_output(command));
     }
     {

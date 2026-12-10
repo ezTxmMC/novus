@@ -121,6 +121,13 @@ method loadProgram(string mainFile): array<string> {
 
 // Same, with dependency modules (key -> entry file, key + "/" -> directory).
 method loadProgramWith(string mainFile, map<string, string> modules): array<string> {
+    var deps = {}
+    return loadProgramDeps(mainFile, modules, deps)
+}
+
+// Same, also recording every loaded source file ("file:<path>") and scanned
+// package directory ("dir:<path>") in `deps` for the run-cache fast path.
+method loadProgramDeps(string mainFile, map<string, string> modules, map<string, string> deps): array<string> {
     var loaded = {}
     var decls = []
     var root = projectRoot(mainFile)
@@ -130,6 +137,16 @@ method loadProgramWith(string mainFile, map<string, string> modules): array<stri
         // a component run on its own: serve it as the page at /
         var serve = "import web\nmethod main {\n    web.page(\"/\", " + nvhClassName(mainFile) + "())\n    web.serve(web.port(8080))\n}\n"
         addDecls(parseFile(serve, fileLabel(mainFile) + "#serve"), ".", "", "", "command line", loaded, decls, modules)
+    }
+    for (key in loaded) {
+        if (key == "main" || key.startsWith("userpkg:") || key.startsWith("std:")) {
+            continue
+        }
+        if (key.startsWith("pkgdir:")) {
+            deps["dir:" + key.substring(7, key.length())] = "1"
+            continue
+        }
+        deps["file:" + key] = "1"
     }
     return decls
 }

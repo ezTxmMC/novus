@@ -183,9 +183,34 @@ static void nv_trap_restore(const NvTrapState *state) {
 static NvVal nv_nil_val = {NV_NULL, 0, 0, 0, {0}};
 static NvVal nv_true_val = {NV_BOOL, 0, 0, 0, {1}};
 static NvVal nv_false_val = {NV_BOOL, 0, 0, 0, {0}};
-static NvVal nv_empty_str_val = {NV_STR, 0, NV_F_STABLE, 0, {0}};
+static NvVal nv_empty_str_val = {NV_STR, 0, NV_F_STABLE, 0, {.s = ""}};
 static nv nv_nil = &nv_nil_val;
-static nv nv_char_table[256];
+
+/* Static table of all 256 single-byte strings: zero heap allocations and zero
+ * GC root scanning at startup. */
+#define NV_CB1(i) (char)(i), 0
+#define NV_CB4(i) NV_CB1(i), NV_CB1((i) + 1), NV_CB1((i) + 2), NV_CB1((i) + 3)
+#define NV_CB16(i) NV_CB4(i), NV_CB4((i) + 4), NV_CB4((i) + 8), NV_CB4((i) + 12)
+#define NV_CB64(i) NV_CB16(i), NV_CB16((i) + 16), NV_CB16((i) + 32), NV_CB16((i) + 48)
+static const char nv_char_bytes[512] = {
+    NV_CB64(0), NV_CB64(64), NV_CB64(128), NV_CB64(192)
+};
+#undef NV_CB1
+#undef NV_CB4
+#undef NV_CB16
+#undef NV_CB64
+
+#define NV_CV1(i) {NV_STR, 0, NV_F_STABLE, 1, {.s = nv_char_bytes + ((i) * 2)}}
+#define NV_CV4(i) NV_CV1(i), NV_CV1((i) + 1), NV_CV1((i) + 2), NV_CV1((i) + 3)
+#define NV_CV16(i) NV_CV4(i), NV_CV4((i) + 4), NV_CV4((i) + 8), NV_CV4((i) + 12)
+#define NV_CV64(i) NV_CV16(i), NV_CV16((i) + 16), NV_CV16((i) + 32), NV_CV16((i) + 48)
+static NvVal nv_char_vals[256] = {
+    NV_CV64(0), NV_CV64(64), NV_CV64(128), NV_CV64(192)
+};
+#undef NV_CV1
+#undef NV_CV4
+#undef NV_CV16
+#undef NV_CV64
 
 static inline nv nv_new(int type) {
     nv v = (nv)nv_alloc(sizeof(NvVal));
@@ -252,8 +277,8 @@ static inline nv nv_str_alloc_fused(int n, char **out) {
 static inline nv nv_strn(const char *s, int n) {
     nv v;
     char *bytes;
-    if (n == 1 && nv_char_table[(unsigned char)s[0]]) {
-        return nv_char_table[(unsigned char)s[0]];
+    if (n == 1) {
+        return &nv_char_vals[(unsigned char)s[0]];
     }
     if (n <= 0) {
         return &nv_empty_str_val;

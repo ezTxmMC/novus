@@ -222,7 +222,6 @@ static inline nv nv_encode_tagged(long long i) {
 
 static const char *nv_display(nv v);
 static const char *nv_bin(nv v, int *len);
-static void nv_conc_init(void); /* see "Threads, virtual threads, tasks" */
 
 typedef nv (*NvMethodFn)(nv self, nv *args, int n);
 
@@ -235,6 +234,7 @@ typedef struct NvMethod {
 struct NvClass {
     const char *name;
     const char *base;
+    NvClass *baseClass;      /* resolved base class, cached on first lookup */
     int isAbstract;
     int isEnum;
     const char **fieldNames;

@@ -11,9 +11,10 @@ private final BENCHMARK_FOLDER = "snapshot/benchmarks"
 private final RESULTS_FILE = BENCHMARK_FOLDER + "/results.json"
 private final PREFERRED_ORDER = ["novus", "cpp", "rust", "go", "crystal", "java", "node", "python"]
 private final EXTENSIONS = { "novus": "nv", "cpp": "cpp", "rust": "rs", "go": "go", "crystal": "cr", "java": "java", "node": "js", "python": "py" }
-private final JAVA_CLASSES = { "fib": "Fib", "loop": "Loop", "primes": "Primes", "mandelbrot": "Mandelbrot",
-    "array": "Arr", "sort": "Sort", "strings": "Str", "map": "MapB", "objects": "Obj", "wordfreq": "WordFreq",
-    "nbody": "NBody", "spectral": "SpectralNorm" }
+private final JAVA_CLASSES = { "startup": "Startup", "fib": "Fib", "loop": "Loop", "primes": "Primes", "sieve": "Sieve",
+    "mandelbrot": "Mandelbrot", "matmul": "MatMul", "array": "Arr", "sort": "Sort", "strings": "Str",
+    "html": "Html", "json": "JsonB", "csv": "Csv", "sha256": "Sha256", "map": "MapB", "objects": "Obj",
+    "bintree": "BinTree", "wordfreq": "WordFreq", "nbody": "NBody", "spectral": "SpectralNorm" }
 
 private var results = {}
 
@@ -123,6 +124,14 @@ method formatMeasure(float value, string metric): string {
     var unit = " ms"
     if (metric == "mb") {
         unit = " MB"
+    }
+    if (metric == "ms" && value < 1.0) {
+        var hundredths = math.round(value * 100.0)
+        var frac = "" + (hundredths % 100)
+        if (frac.length() < 2) {
+            frac = "0" + frac
+        }
+        return "" + (hundredths / 100) + "." + frac + unit
     }
     if (value < 10.0) {
         var tenths = math.round(value * 10.0)

@@ -94,26 +94,8 @@ method port(integer fallback): integer {
 
 // --- values in templates --------------------------------------------------
 
-// Text for HTML: & < > " ' become entities.
-method escape(object value): string {
-    var s = text(value)
-    if (s.contains("&")) {
-        s = s.replace("&", "&amp;")
-    }
-    if (s.contains("<")) {
-        s = s.replace("<", "&lt;")
-    }
-    if (s.contains(">")) {
-        s = s.replace(">", "&gt;")
-    }
-    if (s.contains("\"")) {
-        s = s.replace("\"", "&quot;")
-    }
-    if (s.contains("'")) {
-        s = s.replace("'", "&#39;")
-    }
-    return s
-}
+// Text for HTML: & < > " ' become entities (single-pass zero-copy C native).
+method escape(object value): string native "nv_html_escape"
 
 // The text form of a value; nothing (an unset field) is "".
 method text(object value): string {

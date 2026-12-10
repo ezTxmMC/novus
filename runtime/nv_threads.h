@@ -192,6 +192,9 @@ static void nv_conc_init(void) {
         return;
     }
     nv_conc_ready = 1;
+    if (nv_cur_thread == &nv_main_thread) {
+        nv_gc_ensure_main_stack_top();
+    }
     NV_MUTEX_INIT(&nv_sched_lock);
     NV_MUTEX_INIT(&nv_rt_lock);
     nv_carriers_wanted = nv_cpu_count();

@@ -14,15 +14,23 @@ BUILD = ROOT / ".build"
 REPEATS = 5
 
 WORKLOADS = [
+    ("startup", "Process startup", "initialize runtime, print one line, exit"),
     ("fib", "Recursive Fibonacci", "fib(30) - function call overhead, nothing else"),
     ("loop", "Integer loop", "10 million iterations of add and modulo"),
     ("primes", "Primes by trial division", "counting primes below 200,000"),
+    ("sieve", "Sieve of Eratosthenes", "boolean sieve counting primes up to 2,000,000"),
     ("mandelbrot", "Mandelbrot", "400x400 grid, 50 iterations - floating point"),
+    ("matmul", "Matrix multiplication", "dense 200x200 floating-point matrix product"),
     ("array", "Dynamic array", "two million appends, then a sum"),
     ("sort", "Sorting", "300,000 integers through the standard sort"),
     ("strings", "String building", "200,000 pieces, then split and join"),
+    ("html", "HTML escaping & SSR", "escape and render 50,000 HTML cards into one document"),
+    ("json", "JSON round-trip", "serialize and parse 20,000 JSON records, sum active scores"),
+    ("csv", "CSV aggregation", "generate, parse and aggregate 100,000 CSV rows by department"),
+    ("sha256", "SHA-256 hashing", "compute 50,000 SHA-256 hex digests"),
     ("map", "Hash map", "300,000 string keys inserted and read back"),
     ("objects", "Object allocation", "one million small objects, then a field read"),
+    ("bintree", "Binary trees", "allocate, walk and discard binary trees up to depth 15"),
     ("wordfreq", "Word frequency", "read a file, count words, rank them"),
     ("nbody", "n-body", "five planets, one million integration steps - floating point on objects"),
     ("spectral", "Spectral norm", "ten power iterations over an implicit 500x500 matrix"),
@@ -41,9 +49,11 @@ LANGUAGES = {
 }
 
 JAVA_CLASS = {
-    "fib": "Fib", "loop": "Loop", "primes": "Primes", "mandelbrot": "Mandelbrot",
-    "array": "Arr", "sort": "Sort", "strings": "Str", "map": "MapB",
-    "objects": "Obj", "wordfreq": "WordFreq", "nbody": "NBody", "spectral": "SpectralNorm",
+    "startup": "Startup", "fib": "Fib", "loop": "Loop", "primes": "Primes", "sieve": "Sieve",
+    "mandelbrot": "Mandelbrot", "matmul": "MatMul", "array": "Arr", "sort": "Sort",
+    "strings": "Str", "html": "Html", "json": "JsonB", "csv": "Csv", "sha256": "Sha256",
+    "map": "MapB", "objects": "Obj", "bintree": "BinTree", "wordfreq": "WordFreq",
+    "nbody": "NBody", "spectral": "SpectralNorm",
 }
 
 # Older Novus compilers measured next to the current one: name -> novusc path.
@@ -218,7 +228,8 @@ def main():
                 expected = output
             agrees = output == expected
             results["runs"].setdefault(name, {})[language] = {
-                "ms": round(elapsed, 1), "mb": round(rss, 1),
+                "ms": round(elapsed, 2) if elapsed < 1.0 else round(elapsed, 1),
+                "mb": round(rss, 1),
                 "output": output, "agrees": agrees,
             }
             flag = "" if agrees else "  <-- DIFFERENT OUTPUT"

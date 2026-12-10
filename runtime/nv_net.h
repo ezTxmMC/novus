@@ -111,38 +111,93 @@ static struct addrinfo *nv_net_resolve(const char *host, int port, int passive) 
     return result;
 }
 
+/* Fast path for numeric IPv4 or empty wildcard host: fills `out` directly
+ * without invoking getaddrinfo() (which reads /etc/nsswitch.conf etc.). */
+static int nv_net_parse_ipv4(const char *host, int port, int passive, struct sockaddr_in *out) {
+    if (port < 0 || port > 65535) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    out->sin_family = AF_INET;
+    out->sin_port = htons((uint16_t)port);
+    if (!host || !host[0]) {
+        if (!passive) {
+            return 0;
+        }
+        out->sin_addr.s_addr = htonl(INADDR_ANY);
+        return 1;
+    }
+    if (strcmp(host, "0.0.0.0") == 0) {
+        out->sin_addr.s_addr = htonl(INADDR_ANY);
+        return 1;
+    }
+    if (strcmp(host, "127.0.0.1") == 0) {
+        out->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        return 1;
+    }
+    return inet_pton(AF_INET, host, &out->sin_addr) == 1;
+}
+
 static nv nv_net_listen(nv host, nv port) {
-    struct addrinfo *info;
+    const char *h = nv_cstr(host);
+    int p = (int)nv_as_int(port);
+    struct sockaddr_in direct;
+    struct addrinfo *info = 0;
+    const struct sockaddr *sa;
+    int salen;
+    int family = AF_INET, socktype = SOCK_STREAM, proto = IPPROTO_TCP;
     nv_sock s;
     int on = 1;
     nv_net_start();
     nv_net_last = NV_NET_OK;
-    info = nv_net_resolve(nv_cstr(host), (int)nv_as_int(port), 1);
-    if (!info) {
-        nv_net_last = NV_NET_ERROR;
-        snprintf(nv_net_message, sizeof(nv_net_message), "listen: cannot resolve host");
-        return nv_int(-1);
+    if (nv_net_parse_ipv4(h, p, 1, &direct)) {
+        sa = (const struct sockaddr *)&direct;
+        salen = (int)sizeof(direct);
+    } else {
+        info = nv_net_resolve(h, p, 1);
+        if (!info) {
+            nv_net_last = NV_NET_ERROR;
+            snprintf(nv_net_message, sizeof(nv_net_message), "listen: cannot resolve host");
+            return nv_int(-1);
+        }
+        family = info->ai_family;
+        socktype = info->ai_socktype;
+        proto = info->ai_protocol;
+        sa = info->ai_addr;
+        salen = (int)info->ai_addrlen;
     }
-    s = socket(info->ai_family, info->ai_socktype, info->ai_protocol);
+#if defined(__linux__) && defined(SOCK_NONBLOCK) && defined(SOCK_CLOEXEC)
+    s = socket(family, socktype | SOCK_NONBLOCK | SOCK_CLOEXEC, proto);
+#else
+    s = socket(family, socktype, proto);
+#endif
     if (s == NV_BADSOCK) {
         nv_net_fail("socket");
-        freeaddrinfo(info);
+        if (info) {
+            freeaddrinfo(info);
+        }
         return nv_int(-1);
     }
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&on, sizeof(on));
-    if (bind(s, info->ai_addr, (int)info->ai_addrlen) != 0) {
+    if (bind(s, sa, salen) != 0) {
         nv_net_fail("bind");
         nv_net_shutclose(s);
-        freeaddrinfo(info);
+        if (info) {
+            freeaddrinfo(info);
+        }
         return nv_int(-1);
     }
-    freeaddrinfo(info);
+    if (info) {
+        freeaddrinfo(info);
+    }
     if (listen(s, 128) != 0) {
         nv_net_fail("listen");
         nv_net_shutclose(s);
         return nv_int(-1);
     }
+#if !(defined(__linux__) && defined(SOCK_NONBLOCK) && defined(SOCK_CLOEXEC))
     nv_net_nonblocking(s);
+#endif
     return nv_int((long long)s);
 }
 
@@ -152,7 +207,11 @@ static nv nv_net_accept(nv server) {
     nv_sock c;
     int on = 1;
     nv_net_last = NV_NET_OK;
+#if defined(__linux__) && defined(SOCK_NONBLOCK) && defined(SOCK_CLOEXEC)
+    c = accept4(s, 0, 0, SOCK_NONBLOCK | SOCK_CLOEXEC);
+#else
     c = accept(s, 0, 0);
+#endif
     if (c == NV_BADSOCK) {
         nv_net_last = nv_net_would_block() ? NV_NET_AGAIN : NV_NET_ERROR;
         if (nv_net_last == NV_NET_ERROR) {
@@ -160,7 +219,9 @@ static nv nv_net_accept(nv server) {
         }
         return nv_int(-1);
     }
+#if !(defined(__linux__) && defined(SOCK_NONBLOCK) && defined(SOCK_CLOEXEC))
     nv_net_nonblocking(c);
+#endif
     nv_net_nosigpipe(c);
     setsockopt(c, IPPROTO_TCP, TCP_NODELAY, (const char *)&on, sizeof(on));
     return nv_int((long long)c);

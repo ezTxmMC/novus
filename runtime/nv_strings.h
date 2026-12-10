@@ -310,4 +310,54 @@ static long long nv_arr_index_of(nv a, nv v) {
     return -1;
 }
 
+/* Single-pass HTML entity escape for .nvh rendering (& < > " ').
+ * Returns the input string directly (zero allocation) when no special
+ * character is present; null becomes "". */
+static nv nv_html_escape(nv value) {
+    const char *s;
+    int len;
+    int extra = 0;
+    int i;
+    nv src = value;
+    if (nv_type_of(value) == NV_NULL) {
+        return &nv_empty_str_val;
+    }
+    if (nv_type_of(value) == NV_STR) {
+        s = value->s;
+        len = value->slen;
+    } else {
+        s = nv_display(value);
+        len = (int)strlen(s);
+        src = 0;
+    }
+    for (i = 0; i < len; i++) {
+        switch (s[i]) {
+            case '&': extra += 4; break;
+            case '<': extra += 3; break;
+            case '>': extra += 3; break;
+            case '"': extra += 5; break;
+            case '\'': extra += 4; break;
+            default: break;
+        }
+    }
+    if (extra == 0) {
+        return src ? src : nv_strn(s, len);
+    }
+    {
+        char *out, *p;
+        nv res = nv_str_alloc_fused(len + extra, &out);
+        p = out;
+        for (i = 0; i < len; i++) {
+            char c = s[i];
+            if (c == '&') { memcpy(p, "&amp;", 5); p += 5; }
+            else if (c == '<') { memcpy(p, "&lt;", 4); p += 4; }
+            else if (c == '>') { memcpy(p, "&gt;", 4); p += 4; }
+            else if (c == '"') { memcpy(p, "&quot;", 6); p += 6; }
+            else if (c == '\'') { memcpy(p, "&#39;", 5); p += 5; }
+            else { *p++ = c; }
+        }
+        return res;
+    }
+}
+
 #endif /* NV_STRINGS_H */

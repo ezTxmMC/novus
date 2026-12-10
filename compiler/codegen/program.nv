@@ -33,7 +33,8 @@ method generateProgram(array<string> decls, string runtime): string {
 // the init units of the globals and enums (with the C text each one reads, see
 // order/initorder.nv) and how many variants of an overloaded method are emitted.
 method newProgramParts(): map<string, object> {
-    return {"protos": [], "bodies": [], "registry": [], "rootsInit": [], "globalUnits": [],
+    return {"protos": [], "bodies": [], "registry": [], "classList": [], "rootsInit": [],
+        "staticColls": [], "staticCollInit": [], "globalUnits": [],
         "enumUnits": [], "sources": {}, "emitted": {}, "cblocks": []}
 }
 
@@ -56,7 +57,7 @@ method genDeclaration(string d, string head, map<string, string> prog, map<strin
 }
 
 method genTypeUnit(string d, string head, map<string, string> prog, map<string, object> parts) {
-    genClassCode(d, prog, parts["protos"], parts["bodies"], parts["registry"], parts["sources"])
+    genClassCode(d, prog, parts["protos"], parts["bodies"], parts["registry"], parts["classList"], parts["sources"])
     if (head != "enum") {
         return
     }
@@ -70,12 +71,23 @@ method genGlobalUnit(string d, map<string, string> prog, map<string, object> par
     var locals = {}
     var cname = cName(name)
     parts["protos"].append("static nv g_" + cname + ";" + nl())
-    // the collector cannot see statics on its own: each global is a root;
-    // until its initialiser has run a global reads as null
-    parts["rootsInit"].append("    nv_gc_root(&g_" + cname + ");" + nl())
-    parts["rootsInit"].append("    g_" + cname + " = nv_nil;" + nl())
+    // the collector cannot see statics on its own: registered in one table
+    // at startup; until its initialiser runs a global reads as null
+    parts["rootsInit"].append("&g_" + cname)
     parts["globalUnits"].append("g:" + cname)
-    parts["sources"]["g:" + cname] = genExpr(nodeChild(d, 2), prog, ctx, locals)
+    var expr = genExpr(nodeChild(d, 2), prog, ctx, locals)
+    if (expr == "nv_arr()") {
+        var slot = "a" + parts["staticColls"].length()
+        parts["staticColls"].append("    NvArrBlock " + slot + ";" + nl())
+        parts["staticCollInit"].append("    nv_static_colls." + slot + ".val.type = NV_ARR; nv_static_colls." + slot + ".val.a = &nv_static_colls." + slot + ".arr;" + nl())
+        expr = "(&nv_static_colls." + slot + ".val)"
+    } else if (expr == "nv_map()") {
+        var slot = "m" + parts["staticColls"].length()
+        parts["staticColls"].append("    NvMapBlock " + slot + ";" + nl())
+        parts["staticCollInit"].append("    nv_static_colls." + slot + ".val.type = NV_MAP; nv_static_colls." + slot + ".val.m = &nv_static_colls." + slot + ".map; nv_static_colls." + slot + ".map.sorted = 1;" + nl())
+        expr = "(&nv_static_colls." + slot + ".val)"
+    }
+    parts["sources"]["g:" + cname] = expr
     if (tempNames(ctx) != "") {
         parts["sources"]["t:" + cname] = tempNames(ctx)
     }
@@ -127,23 +139,86 @@ method genDispatcherUnit(string d, string name, integer arity, integer variants,
 // The translation unit: runtime, declarations, tables, class registry,
 // start-up, bodies and main.
 method assembleProgram(map<string, string> prog, string runtime, map<string, object> parts): string {
+    var bodyParts = []
+    bodyParts.append(joinParts(parts["cblocks"]))
+    bodyParts.append(nl() + "/* declarations */" + nl())
+    bodyParts.append(joinParts(parts["protos"]))
+    bodyParts.append(literalTable(prog))
+    bodyParts.append(icTable(prog))
+    bodyParts.append(spawnBodies(prog))
+    bodyParts.append(nl() + "/* static class descriptors */" + nl())
+    bodyParts.append(joinParts(parts["registry"]))
+    var classList = parts["classList"]
+    if (classList.length() > 0) {
+        bodyParts.append("static NvClass *nv_static_classes[" + classList.length() + "] = { " + classList.join(", ") + " };" + nl())
+    }
+    bodyParts.append("static void nv_register_classes(void) {" + nl())
+    if (classList.length() > 0) {
+        bodyParts.append("    nv_classes_init(nv_static_classes, " + classList.length() + ");" + nl())
+    }
+    bodyParts.append("}" + nl() + nl())
+    if (parts["staticColls"].length() > 0) {
+        bodyParts.append("static struct {" + nl() + joinParts(parts["staticColls"]) + "} nv_static_colls;" + nl())
+    }
+    bodyParts.append(genInitFunction(parts["rootsInit"], parts["staticCollInit"], parts["globalUnits"], parts["enumUnits"], parts["sources"]))
+    for (body in parts["bodies"]) {
+        bodyParts.append(body + nl())
+    }
+    bodyParts.append(genMainEntry(prog))
+    var userCode = joinParts(bodyParts)
     var out = []
     out.append("/* do not edit - snapshot of novusc in c */\n" + nl())
+    out.append(runtimeFeatureDefines(userCode, parts["cblocks"]))
     out.append(runtimeText(runtime))
-    out.append(joinParts(parts["cblocks"]))
-    out.append(nl() + "/* declarations */" + nl())
-    out.append(joinParts(parts["protos"]))
-    out.append(literalTable(prog))
-    out.append(icTable(prog))
-    out.append(spawnBodies(prog))
-    out.append(nl() + "static void nv_register_classes(void) {" + nl() + "    NvClass *c = 0;" + nl() + "    (void)c;" + nl())
-    out.append(joinParts(parts["registry"]))
-    out.append("}" + nl() + nl() + genInitFunction(parts["rootsInit"], parts["globalUnits"], parts["enumUnits"], parts["sources"]))
-    for (body in parts["bodies"]) {
-        out.append(body + nl())
-    }
-    out.append(genMainEntry(prog))
+    out.append(userCode)
     return joinParts(out)
+}
+
+// Emits NV_MODULAR_RT + only the NV_USE_* guards needed by `userCode`, so the
+// C compiler skips unused runtime subsystems (RSA, zlib, JSON, threads, ...).
+// Programs with raw C blocks keep the full runtime visible.
+method runtimeFeatureDefines(string userCode, array<string> cblocks): string {
+    if (cblocks.length() > 0) {
+        return ""
+    }
+    var defs = ["#define NV_MODULAR_RT 1" + nl()]
+    if (userCode.contains("nv_sexp_") || userCode.contains("nv_token_")) {
+        defs.append("#define NV_USE_SEXP 1" + nl())
+    }
+    if (userCode.contains("nv_read_bytes") || userCode.contains("nv_io_eof")) {
+        defs.append("#define NV_USE_STDIN 1" + nl())
+    }
+    if (userCode.contains("nv_http_")) {
+        defs.append("#define NV_USE_HTTP 1" + nl())
+    }
+    if (userCode.contains("nv_unicode_")) {
+        defs.append("#define NV_USE_UNICODE 1" + nl())
+    }
+    if (userCode.contains("nv_json_")) {
+        defs.append("#define NV_USE_JSON 1" + nl())
+    }
+    if (userCode.contains("nv_bits_") || userCode.contains("nv_band(") || userCode.contains("nv_bor(") || userCode.contains("nv_bxor(") || userCode.contains("nv_shl(") || userCode.contains("nv_shr(")) {
+        defs.append("#define NV_USE_BITS 1" + nl())
+    }
+    if (userCode.contains("nv_bytes_")) {
+        defs.append("#define NV_USE_BYTES 1" + nl())
+    }
+    if (userCode.contains("nv_net_")) {
+        defs.append("#define NV_USE_NET 1" + nl())
+    }
+    if (userCode.contains("nv_zlib_")) {
+        defs.append("#define NV_USE_ZLIB 1" + nl())
+    }
+    if (userCode.contains("nv_crypto_")) {
+        defs.append("#define NV_USE_CRYPTO 1" + nl())
+    }
+    if (userCode.contains("nv_crypto_rsa_")) {
+        defs.append("#define NV_USE_RSA 1" + nl())
+    }
+    if (userCode.contains("nv_thread_") || userCode.contains("nv_task_") || userCode.contains("nv_lock_") || userCode.contains("nv_sync_") || userCode.contains("nv_chan_") || userCode.contains("nv_counter_") || userCode.contains("nv_group_") || userCode.contains("nv_spawn") || userCode.contains("nv_await")) {
+        defs.append("#define NV_USE_THREADS 1" + nl())
+    }
+    return joinParts(defs)
 }
 
 // The runtime to embed, or the include of it when there is none.

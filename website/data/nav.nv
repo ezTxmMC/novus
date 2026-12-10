@@ -74,7 +74,7 @@ method navSections(): array<NavSection> {
         document("Language server", "/docs/projects/language-server", "novus-lsp: features, diagnostics, settings", "projects", "language-server")]))
     sections.append(NavSection("Reference", [
         reference("Examples", "/examples", "Programs from hello world to a VM"),
-        reference("Benchmarks", "/benchmarks", "Twelve workloads across the languages"),
+        reference("Benchmarks", "/benchmarks", "Twenty workloads across the languages"),
         document("Architecture", "/docs/architecture", "How the compiler is put together", "internals", "architecture"),
         document("Bootstrapping", "/docs/bootstrapping", "The self-hosting ladder and the fixpoint", "internals", "bootstrapping")]))
     return sections

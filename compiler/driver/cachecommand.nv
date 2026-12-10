@@ -37,6 +37,15 @@ method clearCache(string directory): integer {
     for (id in entries) {
         removeEntry(directory, entries[id].name())
     }
+    if (os.isDir(directory)) {
+        for (name in os.listDir(directory)) {
+            if (name.endsWith(RUN_META_SUFFIX) && isKey(withoutSuffix(name, [RUN_META_SUFFIX]))) {
+                os.remove(path.join(directory, name))
+            } else if (name.endsWith(CC_META_SUFFIX) && isKey(withoutSuffix(name, [CC_META_SUFFIX]))) {
+                os.remove(path.join(directory, name))
+            }
+        }
+    }
     println "removed ${entries.length()} programs from ${directory}"
     return 0
 }

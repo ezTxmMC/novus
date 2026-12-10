@@ -8,7 +8,7 @@ import parser
 // NOTE: this file is part of the bootstrap chain: it must stay compilable
 // by the previous compiler snapshot (bootstrap/novusc.c).
 
-method genClassCode(string node, map<string, string> prog, array<string> protos, array<string> bodies, array<string> registry, map<string, string> sources): integer {
+method genClassCode(string node, map<string, string> prog, array<string> protos, array<string> bodies, array<string> registry, array<string> classList, map<string, string> sources): integer {
     var cls = nodeChild(node, 1)
     var base = classBase(node)
     if (isClassLike(prog, base) == false) {
@@ -18,13 +18,13 @@ method genClassCode(string node, map<string, string> prog, array<string> protos,
         // an inherited method runs whatever the base class reaches
         addSource(sources, "c:" + cls, cstr(base))
     }
-    protos.append("static NvClass *nv_cls_" + cls + ";" + nl())
-    registry.append("    c = nv_class_define(" + cstr(cls) + ", " + cstr(base) + ", " + flagOf(classIsAbstract(node)) + ", " + flagOf(nodeHead(node) == "enum") + ");" + nl())
-    registry.append("    nv_cls_" + cls + " = c;" + nl())
-    registerFields(node, registry)
+    protos.append("static NvClass nv_cls_data_" + cls + ";" + nl())
+    protos.append("static NvClass *nv_cls_" + cls + " = &nv_cls_data_" + cls + ";" + nl())
+    classList.append("&nv_cls_data_" + cls)
     genClassFactory(node, cls, prog, protos, bodies, sources)
-    genClassConstructor(cls, classCtor(node), prog, protos, bodies, registry, sources)
-    genClassMethods(cls, classMethods(node), prog, protos, bodies, registry, sources)
+    var ctorInfo = genClassConstructor(cls, classCtor(node), prog, protos, bodies, sources)
+    var methodEntries = genClassMethods(cls, classMethods(node), prog, protos, bodies, sources)
+    emitStaticClass(node, cls, base, ctorInfo, methodEntries, registry)
     return 0
 }
 
@@ -80,29 +80,72 @@ method flagOf(bool value): string {
     return "0"
 }
 
-method registerFields(string node, array<string> registry) {
+// Emits compile-time static NvClass descriptor and field/method tables so
+// startup does zero heap/root allocations per class.
+method emitStaticClass(string node, string cls, string base, array<string> ctorInfo, array<string> methodEntries, array<string> registry) {
     var fields = classFields(node)
-    var i = 1
-    var count = nodeCount(fields)
-    while (i < count) {
-        var f = nodeChild(fields, i)
-        registry.append("    nv_class_field(c, " + cstr(nodeChild(f, 2)) + ", " + cstr(normType(nodeChild(f, 1))) + ");" + nl())
-        i = i + 1
+    var nfields = nodeCount(fields) - 1
+    var fnRef = "0"
+    var ftRef = "0"
+    if (nfields > 0) {
+        var fnames = []
+        var ftypes = []
+        var i = 1
+        while (i <= nfields) {
+            var f = nodeChild(fields, i)
+            fnames.append(cstr(nodeChild(f, 2)))
+            ftypes.append(cstr(normType(nodeChild(f, 1))))
+            i = i + 1
+        }
+        registry.append("static const char *nv_fn_" + cls + "[" + nfields + "] = { " + fnames.join(", ") + " };" + nl())
+        registry.append("static const char *nv_ft_" + cls + "[" + nfields + "] = { " + ftypes.join(", ") + " };" + nl())
+        fnRef = "nv_fn_" + cls
+        ftRef = "nv_ft_" + cls
     }
+    var nmethods = methodEntries.length()
+    var mtRef = "0"
+    if (nmethods > 0) {
+        registry.append("static NvMethod nv_mt_" + cls + "[" + nmethods + "] = { " + methodEntries.join(", ") + " };" + nl())
+        mtRef = "nv_mt_" + cls
+    }
+    var baseStr = "0"
+    var basePtr = "0"
+    if (base != "") {
+        baseStr = cstr(base)
+        basePtr = "&nv_cls_data_" + base
+    }
+    var def = "static NvClass nv_cls_data_" + cls + " = { "
+    def = def + ".name = " + cstr(cls)
+    def = def + ", .base = " + baseStr
+    def = def + ", .baseClass = " + basePtr
+    def = def + ", .isAbstract = " + flagOf(classIsAbstract(node))
+    def = def + ", .isEnum = " + flagOf(nodeHead(node) == "enum")
+    def = def + ", .fieldNames = " + fnRef
+    def = def + ", .fieldTypes = " + ftRef
+    def = def + ", .nfields = " + nfields
+    def = def + ", .fieldCap = " + nfields
+    def = def + ", .methods = " + mtRef
+    def = def + ", .nmethods = " + nmethods
+    def = def + ", .methodCap = " + nmethods
+    def = def + ", .ctor = " + ctorInfo[0]
+    def = def + ", .ctorArity = " + ctorInfo[1]
+    def = def + ", .totalFields = -1 };" + nl()
+    registry.append(def)
 }
 
-method genClassConstructor(string cls, string ctor, map<string, string> prog, array<string> protos, array<string> bodies, array<string> registry, map<string, string> sources) {
+method genClassConstructor(string cls, string ctor, map<string, string> prog, array<string> protos, array<string> bodies, map<string, string> sources): array<string> {
     if (nodeHead(ctor) != "ctor") {
-        return
+        return ["0", "0"]
     }
     protos.append("static nv c_" + cls + "(nv self, nv *args, int n);" + nl())
     var ctorBody = genCtor(cls, ctor, prog)
     bodies.append(ctorBody)
     addSource(sources, "c:" + cls, ctorBody)
-    registry.append("    nv_class_ctor(c, " + (nodeCount(nodeChild(ctor, 1)) - 1) + ", c_" + cls + ");" + nl())
+    return ["c_" + cls, "" + (nodeCount(nodeChild(ctor, 1)) - 1)]
 }
 
-method genClassMethods(string cls, string methods, map<string, string> prog, array<string> protos, array<string> bodies, array<string> registry, map<string, string> sources) {
+method genClassMethods(string cls, string methods, map<string, string> prog, array<string> protos, array<string> bodies, map<string, string> sources): array<string> {
+    var entries = []
     var k = 1
     var count = nodeCount(methods)
     while (k < count) {
@@ -121,10 +164,11 @@ method genClassMethods(string cls, string methods, map<string, string> prog, arr
             var methodBody = genClassMethod(cls, m, cname, prog)
             bodies.append(methodBody)
             addSource(sources, "c:" + cls, methodBody)
-            registry.append("    nv_class_method(c, " + cstr(methodName(m)) + ", " + arityOf(m) + ", " + cname + ");" + nl())
+            entries.append("{" + cstr(methodName(m)) + ", " + arityOf(m) + ", " + cname + "}")
         }
         k = k + 1
     }
+    return entries
 }
 
 method genEnumInit(string node, map<string, string> prog): string {

@@ -20,12 +20,14 @@ static void nv_eprintln(nv v) {
 }
 
 static nv nv_args_global = 0;
+static int nv_saved_argc = 0;
+static char **nv_saved_argv = 0;
 
 /* The first thing a program does: the collector is set up before the first
- * allocation, and the runtime's own tables are made known to it. */
-static void nv_init_args(int argc, char **argv) {
+ * allocation. Concurrency and argv boxing are deferred until first use so
+ * program startup stays minimal. */
+static NV_NOINLINE void nv_init_args(int argc, char **argv) {
     volatile char marker = 0;
-    int i;
 #ifdef _WIN32
     /* LF line endings on every platform (no CRLF translation) */
     _setmode(_fileno(stdout), _O_BINARY);
@@ -37,23 +39,22 @@ static void nv_init_args(int argc, char **argv) {
     /* the frame of main() lies above this one; 4 KB covers it if the system
      * cannot report the stack's real top */
     nv_gc_init((char *)&marker + 4096);
-    nv_gc_add_root(nv_char_table, sizeof(nv_char_table));
-    nv_gc_add_root(&nv_args_global, sizeof(nv_args_global));
-    for (i = 0; i < 256; i++) {
-        char *bytes;
-        nv v = nv_str_alloc_fused(1, &bytes);
-        bytes[0] = (char)i;
-        nv_char_table[i] = v;
-    }
-    nv_empty_str_val.s = "";
-    nv_conc_init();
-    nv_args_global = nv_arr();
-    for (i = 1; i < argc; i++) {
-        nv_arr_push(nv_args_global->a, nv_str(argv[i]));
-    }
+    nv_saved_argc = argc;
+    nv_saved_argv = argv;
+    nv_args_global = 0;
 }
 
-static nv nv_args(void) { return nv_args_global ? nv_args_global : nv_arr(); }
+static nv nv_args(void) {
+    if (!nv_args_global) {
+        int i;
+        nv_gc_add_root(&nv_args_global, sizeof(nv_args_global));
+        nv_args_global = nv_arr();
+        for (i = 1; i < nv_saved_argc; i++) {
+            nv_arr_push(nv_args_global->a, nv_str(nv_saved_argv[i]));
+        }
+    }
+    return nv_args_global;
+}
 
 static nv nv_read_file(nv path) {
     FILE *f = fopen(nv_display(path), "rb");
@@ -178,6 +179,59 @@ static nv nv_exec(nv cmd) {
     fflush(stderr);
     rc = system(nv_shell_line(nv_display(cmd)));
     return nv_int(nv_exit_status(rc));
+}
+
+/* Executes `exe` directly with `args` (no /bin/sh wrapper). On POSIX, when
+ * `replace` is true, replaces the current process via execv() so there is
+ * neither an extra fork nor a lingering parent process. Returns -2 when not
+ * supported on this platform so the caller can fall back to nv_exec(). */
+static nv nv_exec_program(nv exe, nv args, nv replace) {
+#ifdef _WIN32
+    (void)exe;
+    (void)args;
+    (void)replace;
+    return nv_int(-2);
+#else
+    const char *path = nv_cstr(exe);
+    int n = (nv_type_of(args) == NV_ARR) ? args->a->len : 0;
+    char **argv = (char **)malloc(sizeof(char *) * (size_t)(n + 2));
+    int i;
+    if (!argv) {
+        return nv_int(-1);
+    }
+    argv[0] = (char *)path;
+    for (i = 0; i < n; i++) {
+        argv[i + 1] = (char *)nv_cstr(args->a->items[i]);
+    }
+    argv[n + 1] = 0;
+    fflush(stdout);
+    fflush(stderr);
+    if (nv_truthy(replace)) {
+        execv(path, argv);
+        free(argv);
+        return nv_int(-1);
+    }
+    {
+        pid_t pid = fork();
+        if (pid == 0) {
+            execv(path, argv);
+            _exit(127);
+        }
+        free(argv);
+        if (pid < 0) {
+            return nv_int(-1);
+        }
+        {
+            int status = 0;
+            while (waitpid(pid, &status, 0) < 0) {
+                if (errno != EINTR) {
+                    return nv_int(-1);
+                }
+            }
+            return nv_int(nv_exit_status(status));
+        }
+    }
+#endif
 }
 
 static nv nv_env(nv name) {

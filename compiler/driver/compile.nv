@@ -45,10 +45,25 @@ method cCompiler(map<string, string> options): string {
     // gcc optimizes the generated code markedly better than clang - the
     // tagged integer paths end up in registers there. Measured on the loop
     // benchmark: 8 ms with gcc, 25 ms with clang, same C.
-    if (os.hasCommand("gcc")) {
+    if (hasUnixCommand("gcc")) {
         return "gcc"
     }
     return "cc"
+}
+
+// Direct $PATH scan on POSIX: avoids spawning `/bin/sh -c "command -v ..."` on
+// every `novusc run`.
+method hasUnixCommand(string name): bool {
+    var pathEnv = env("PATH")
+    if (pathEnv == "") {
+        return os.hasCommand(name)
+    }
+    for (dir in pathEnv.split(":")) {
+        if (dir != "" && os.isFile(path.join(dir, name))) {
+            return true
+        }
+    }
+    return false
 }
 
 // -ffp-contract=off: a C compiler may fuse `a * b + c` into one fused
@@ -79,6 +94,20 @@ method runOptimization(): string {
     return level
 }
 
+method isMacos(map<string, string> options): bool {
+    if (options.has("--target")) {
+        return options["--target"].contains("macos") || options["--target"].contains("darwin")
+    }
+    return platform() == "macos"
+}
+
+method isLinux(map<string, string> options): bool {
+    if (options.has("--target")) {
+        return options["--target"].contains("linux")
+    }
+    return platform() == "linux"
+}
+
 // Options carry the level of the command as "--opt" (an internal option).
 method cFlags(map<string, string> options): string {
     var level = BUILD_OPTIMIZATION
@@ -86,6 +115,9 @@ method cFlags(map<string, string> options): string {
         level = options["--opt"]
     }
     var flags = "-O" + level + " " + FLOAT_FLAGS
+    if (isLinux(options) || isMacos(options)) {
+        flags = flags + " -ffunction-sections -fdata-sections"
+    }
     if (env("NOVUS_CFLAGS") != "") {
         flags = flags + " " + env("NOVUS_CFLAGS")
     }
@@ -100,6 +132,16 @@ method cLibraries(map<string, string> options): string {
         // there the runtime's sockets are winsock, and its threads and fibers
         // come from the system itself - nothing to link for them
         return " -lm -lws2_32"
+    }
+    if (isLinux(options)) {
+        var ld = " -Wl,--gc-sections -Wl,--as-needed"
+        if (options.has("--opt") == false) {
+            ld = ld + " -Wl,-s"
+        }
+        return ld + " -lm -lpthread"
+    }
+    if (isMacos(options)) {
+        return " -Wl,-dead_strip -lm -lpthread"
     }
     return " -lm -lpthread"
 }
@@ -188,23 +230,44 @@ method buildThroughCache(string code, string output, map<string, string> options
     }
 }
 
+method execProgram(string exe, array<string> args, bool replace): integer native "nv_exec_program"
+
 method runCommand(string source, array<string> arguments): integer {
     var options = {}
     options["--opt"] = runOptimization()
-    var code = generate(source, "embed")
-    var exe = cachedExecutable(code, options)
-    var temporary = exe == "" || isStagingFile(exe)
-    if (exe == "") {
-        exe = temporaryProgram(source, options)
-        compileProgram(code, exe, options)
+    if (fileExists(source) == false) {
+        eprintln "novusc: cannot open '${source}'"
+        exit(1)
     }
-    var command = quoted(exe)
+    var exe = fastCachedExecutable(source, options)
+    var temporary = false
+    if (exe == "") {
+        var deps = {}
+        var code = generateWithDeps(source, "embed", false, deps)
+        exe = cachedExecutable(code, options)
+        temporary = exe == "" || isStagingFile(exe)
+        if (exe != "" && temporary == false) {
+            writeFastMeta(source, exe, deps, options)
+        }
+        if (exe == "") {
+            exe = temporaryProgram(source, options)
+            compileProgram(code, exe, options)
+        }
+    }
+    var runArgs = []
     var i = optionStart(arguments)
     while (i < arguments.length()) {
-        command = command + " " + quoted(arguments[i])
+        runArgs.append(arguments[i])
         i = i + 1
     }
-    var rc = exec(command)
+    var rc = execProgram(exe, runArgs, temporary == false)
+    if (rc == -2) {
+        var command = quoted(exe)
+        for (arg in runArgs) {
+            command = command + " " + quoted(arg)
+        }
+        rc = exec(command)
+    }
     if (temporary) {
         removeFile(exe)
     }

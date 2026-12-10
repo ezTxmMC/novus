@@ -16,14 +16,22 @@ typedef struct NvMember {
     signed char kind;  /* nv_type_kind of ftype */
     NvMethodFn fn;
 } NvMember;
-static NV_TLS NvMember nv_mcache[NV_MCACHE];
+static NV_TLS NvMember *nv_mcache = 0;
 
 static NvMember *nv_resolve_member(NvClass *c, const char *name, int arity) {
-    size_t h = (((size_t)(uintptr_t)c >> 4) ^ ((size_t)(uintptr_t)name >> 2)
-                ^ (size_t)(arity * 31)) & (size_t)(NV_MCACHE - 1);
-    NvMember *e = &nv_mcache[h];
+    size_t h;
+    NvMember *e;
     NvMethod *m;
     int at;
+    if (NV_UNLIKELY(!nv_mcache)) {
+        nv_mcache = (NvMember *)calloc(NV_MCACHE, sizeof(NvMember));
+        if (!nv_mcache) {
+            nv_error("out of memory");
+        }
+    }
+    h = (((size_t)(uintptr_t)c >> 4) ^ ((size_t)(uintptr_t)name >> 2)
+         ^ (size_t)(arity * 31)) & (size_t)(NV_MCACHE - 1);
+    e = &nv_mcache[h];
     if (e->cls == c && e->name == name && e->arity == arity) {
         return e;
     }
@@ -349,15 +357,23 @@ typedef struct NvIc {
 } NvIc;
 
 static NV_NOINLINE int nv_ic_fill(NvIc *ic, nv t, const char *name, int n) {
-    NvMember *e = nv_resolve_member(t->cls, name, n);
+    NvMember *e;
+    /* nv_ics lives in shared .bss (zero TLS overhead at process/thread start):
+     * once a second thread exists, avoid mutating shared IC slots and let the
+     * caller fall back to thread-local nv_mcache via nv_invoke*. */
+    if (NV_UNLIKELY(nv_gc_signals_ready)) {
+        return 0;
+    }
+    e = nv_resolve_member(t->cls, name, n);
     if (!e) {
         return 0;
     }
-    ic->cls = t->cls;
     ic->slot = e->slot;
     ic->kind = e->kind;
     ic->ftype = e->ftype;
     ic->fn = e->fn;
+    NV_COMPILER_BARRIER();
+    ic->cls = t->cls;
     return 1;
 }
 

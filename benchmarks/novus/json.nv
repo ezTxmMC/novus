@@ -1,0 +1,23 @@
+package main
+
+import json
+
+// Build 20,000 records, serialize to JSON, parse back, and sum active scores.
+
+method main {
+    var items = []
+    var i = 0
+    while (i < 20000) {
+        items.append({"id": i, "name": "user_" + (i % 100), "score": (i * 17) % 1000, "active": i % 2 == 0})
+        i = i + 1
+    }
+    var text = json.stringify(items)
+    var parsed = json.parse(text)
+    var sum = 0
+    for (item in parsed) {
+        if (item["active"]) {
+            sum = sum + item["score"]
+        }
+    }
+    println "" + parsed.length() + " " + sum
+}

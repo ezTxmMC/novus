@@ -1,0 +1,50 @@
+package main
+
+// Binary trees: allocate, walk and discard trees up to depth 15.
+
+define class Node {
+    private final bool leaf: get
+    private final object left: get
+    private final object right: get
+}
+
+method makeTree(integer depth): Node {
+    if (depth == 0) {
+        return Node(true, 0, 0)
+    }
+    return Node(false, makeTree(depth - 1), makeTree(depth - 1))
+}
+
+method checkTree(Node node): integer {
+    if (node.leaf()) {
+        return 1
+    }
+    return 1 + checkTree(node.left()) + checkTree(node.right())
+}
+
+method main {
+    var maxDepth = 15
+    var stretch = checkTree(makeTree(maxDepth + 1))
+    var longLived = makeTree(maxDepth)
+    var total = stretch
+    var depth = 4
+    while (depth <= maxDepth) {
+        var iterations = 1
+        var shift = maxDepth - depth + 4
+        var s = 0
+        while (s < shift) {
+            iterations = iterations * 2
+            s = s + 1
+        }
+        var check = 0
+        var i = 0
+        while (i < iterations) {
+            check = check + checkTree(makeTree(depth))
+            i = i + 1
+        }
+        total = total + check
+        depth = depth + 2
+    }
+    total = total + checkTree(longLived)
+    println total
+}

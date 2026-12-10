@@ -1,6 +1,7 @@
 package driver
 
 import crypto
+import manifest
 import os
 import path
 import strings
@@ -25,6 +26,8 @@ final KEY_LENGTH = 32
 final C_SUFFIX = ".c"
 final STAGING_PREFIX = "tmp-"
 final USE_SUFFIX = ".use"
+final RUN_META_SUFFIX = ".run"
+final CC_META_SUFFIX = ".cc"
 final EXE_SUFFIX = ".exe"
 final STALE_STAGING_MILLIS = 3600000
 final USED_DIGITS = 16
@@ -68,9 +71,57 @@ method executableSuffix(map<string, string> options): string {
     return ""
 }
 
+// Resolves a simple command name on $PATH ("" if not found or composite).
+method resolveCompilerPath(string compiler): string {
+    if (compiler == "" || compiler.contains(" ")) {
+        return ""
+    }
+    if (compiler.contains("/") || compiler.contains("\\")) {
+        if (os.isFile(compiler)) {
+            return path.absolute(compiler)
+        }
+        return ""
+    }
+    var pathEnv = env("PATH")
+    if (pathEnv == "") {
+        return ""
+    }
+    var sep = ":"
+    if (platform() == "windows") {
+        sep = ";"
+    }
+    for (dir in pathEnv.split(sep)) {
+        if (dir != "") {
+            var candidate = path.join(dir, compiler)
+            if (os.isFile(candidate)) {
+                return candidate
+            }
+        }
+    }
+    return ""
+}
+
 // First lines of `cc --version`: a new compiler release must not reuse what
-// the old one produced.
+// the old one produced. Cached in the cache directory keyed by the compiler
+// binary's (path, mtime, size) so cache-miss rebuilds skip spawning `cc --version`.
 method compilerIdentity(string compiler): string {
+    var directory = cacheDirectory()
+    var bin = resolveCompilerPath(compiler)
+    if (directory != "" && bin != "" && os.isDir(directory)) {
+        var mtime = os.modifiedMillis(bin)
+        var size = os.fileSize(bin)
+        if (mtime >= 0 && size >= 0) {
+            var key = crypto.hex(crypto.sha256("cc\n" + bin + "\n" + mtime + "\n" + size)).substring(0, KEY_LENGTH)
+            var file = path.join(directory, key + CC_META_SUFFIX)
+            if (os.isFile(file)) {
+                return os.readFile(file)
+            }
+            var result = os.run(compiler + " --version 2>&1")
+            var text = "" + result["output"]
+            tryWriteFile(file, text)
+            return text
+        }
+    }
     var result = os.run(compiler + " --version 2>&1")
     return "" + result["output"]
 }
@@ -139,6 +190,118 @@ method compileIntoCache(string code, string directory, string key, integer limit
 // Best effort: a cache folder that is read only still serves its programs.
 method markUsed(string executable) {
     tryWriteFile(executable + USE_SUFFIX, "")
+}
+
+// Key for the fast-path run-cache manifest: covers the novusc version, target
+// platform, absolute source path, resolved project.nv, C compiler and flags.
+method fastKey(string source, string manifest, map<string, string> options): string {
+    var absSource = path.absolute(source)
+    var absManifest = ""
+    if (manifest != "") {
+        absManifest = path.absolute(manifest)
+    }
+    var identity = [VERSION, platform(), absSource, absManifest, cCompiler(options), cFlags(options), cLibraries(options)]
+    var digest = crypto.sha256(identity.join("\n"))
+    return crypto.hex(digest).substring(0, KEY_LENGTH)
+}
+
+// Fast path for `novusc run`: if every source file, manifest and package
+// folder recorded on the previous run still has the exact same mtime and size
+// and the cached executable still exists, return it directly without lexing,
+// parsing, code generation, `cc --version` or hashing the C output.
+method fastCachedExecutable(string source, map<string, string> options): string {
+    var directory = cacheDirectory()
+    if (directory == "") {
+        return ""
+    }
+    // checked before any hit, matching cachedExecutable()
+    cacheLimitBytes()
+    if (os.isDir(directory) == false) {
+        return ""
+    }
+    var manifest = findManifest(path.dirname(source))
+    var metaPath = path.join(directory, fastKey(source, manifest, options) + RUN_META_SUFFIX)
+    if (os.isFile(metaPath) == false) {
+        return ""
+    }
+    var content = os.readFile(metaPath)
+    if (content == "") {
+        return ""
+    }
+    var lines = content.split("\n")
+    if (lines.length() < 2) {
+        return ""
+    }
+    var exeName = lines[0]
+    if (isEntryName(exeName) == false) {
+        return ""
+    }
+    var executable = path.join(directory, exeName)
+    if (os.isFile(executable) == false) {
+        return ""
+    }
+    var i = 1
+    while (i < lines.length()) {
+        var line = lines[i]
+        if (line == "") {
+            i = i + 1
+            continue
+        }
+        var parts = line.split("\t")
+        if (parts.length() == 4 && parts[0] == "F") {
+            var p = parts[3]
+            if ("" + os.modifiedMillis(p) != parts[1] || "" + os.fileSize(p) != parts[2]) {
+                return ""
+            }
+        } else if (parts.length() == 3 && parts[0] == "D") {
+            var d = parts[2]
+            if ("" + os.modifiedMillis(d) != parts[1]) {
+                return ""
+            }
+        } else {
+            return ""
+        }
+        i = i + 1
+    }
+    markUsed(executable)
+    return executable
+}
+
+// Records the dependency fingerprint for `fastCachedExecutable` (best effort).
+method writeFastMeta(string source, string executable, map<string, string> deps, map<string, string> options) {
+    var directory = cacheDirectory()
+    if (directory == "" || os.isDir(directory) == false) {
+        return
+    }
+    var manifest = findManifest(path.dirname(source))
+    var metaPath = path.join(directory, fastKey(source, manifest, options) + RUN_META_SUFFIX)
+    var lines = [path.basename(executable)]
+    for (key in deps) {
+        if (key.startsWith("file:")) {
+            var p = key.substring(5, key.length())
+            var abs = path.absolute(p)
+            var mtime = os.modifiedMillis(abs)
+            var size = os.fileSize(abs)
+            if (mtime < 0 || size < 0) {
+                return
+            }
+            lines.append("F\t" + mtime + "\t" + size + "\t" + abs)
+        } else if (key.startsWith("dir:")) {
+            var d = key.substring(4, key.length())
+            var abs = path.absolute(d)
+            var mtime = os.modifiedMillis(abs)
+            if (mtime < 0) {
+                return
+            }
+            lines.append("D\t" + mtime + "\t" + abs)
+        }
+    }
+    var staging = path.join(directory, STAGING_PREFIX + os.pid() + "-" + fastKey(source, manifest, options) + RUN_META_SUFFIX)
+    if (tryWriteFile(staging, lines.join("\n") + "\n")) {
+        if (os.rename(staging, metaPath) == false) {
+            os.remove(staging)
+        }
+    }
 }
 
 method lastUse(string executable): integer {

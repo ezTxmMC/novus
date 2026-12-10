@@ -35,9 +35,6 @@ method genMainEntry(map<string, string> prog): string {
     }
     var out = "int main(int argc, char **argv) {" + nl()
     out = out + "    nv result = nv_nil;" + nl()
-    if (prog.has("litn")) {
-        out = out + "    nv_init_literals(nv_lits, nv_lit_text, " + prog["litn"] + ");" + nl()
-    }
     out = out + "    nv_init_args(argc, argv);" + nl()
     out = out + "    nv_register_classes();" + nl()
     out = out + "    nv_init_globals();" + nl()
@@ -58,10 +55,25 @@ method mainCallCode(bool hasMain0, bool hasMain1): string {
     return "    result = f_main_0();" + nl()
 }
 
-// nv_init_globals: every global becomes a collector root, then the globals
-// and the enum constants are initialised, each after what it uses.
-method genInitFunction(array<string> rootsInit, array<string> globalUnits, array<string> enumUnits, map<string, string> sources): string {
-    var out = "static void nv_init_globals(void) {" + nl() + joinParts(rootsInit)
+// nv_init_globals: registers all globals with the collector in one call,
+// then initialises the globals and enum constants in dependency order.
+method genInitFunction(array<string> rootsInit, array<string> staticCollInit, array<string> globalUnits, array<string> enumUnits, map<string, string> sources): string {
+    var out = ""
+    if (rootsInit.length() > 0) {
+        out = "static nv *const nv_global_roots[" + rootsInit.length() + "] = { " + rootsInit.join(", ") + " };" + nl()
+    }
+    out = out + "static void nv_init_globals(void) {" + nl()
+    if (rootsInit.length() > 0) {
+        out = out + "    int i;" + nl()
+        out = out + "    for (i = 0; i < " + rootsInit.length() + "; i++) {" + nl()
+        out = out + "        *nv_global_roots[i] = nv_nil;" + nl()
+        out = out + "    }" + nl()
+        out = out + "    nv_gc_set_globals(nv_global_roots, " + rootsInit.length() + ");" + nl()
+    }
+    if (staticCollInit.length() > 0) {
+        out = out + joinParts(staticCollInit)
+        out = out + "    nv_gc_add_root(&nv_static_colls, sizeof(nv_static_colls));" + nl()
+    }
     var units = globalUnits
     for (enumUnit in enumUnits) {
         units.append(enumUnit)

@@ -1,0 +1,33 @@
+package main
+
+// Sieve of Eratosthenes: count all primes up to 2,000,000.
+
+method main {
+    var limit = 2000000
+    var flags = []
+    var i = 0
+    while (i <= limit) {
+        flags.append(1)
+        i = i + 1
+    }
+    var p = 2
+    while (p * p <= limit) {
+        if (flags[p] == 1) {
+            var m = p * p
+            while (m <= limit) {
+                flags[m] = 0
+                m = m + p
+            }
+        }
+        p = p + 1
+    }
+    var count = 0
+    var k = 2
+    while (k <= limit) {
+        if (flags[k] == 1) {
+            count = count + 1
+        }
+        k = k + 1
+    }
+    println count
+}

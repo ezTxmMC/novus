@@ -1,0 +1,19 @@
+package main
+
+import crypto
+
+// Hash 50,000 messages with SHA-256 and count digests starting with '0'.
+
+method main {
+    var zeros = 0
+    var last = ""
+    var i = 0
+    while (i < 50000) {
+        last = crypto.hex(crypto.sha256("novus-bench-message-" + i))
+        if (last.startsWith("0")) {
+            zeros = zeros + 1
+        }
+        i = i + 1
+    }
+    println "" + zeros + " " + last.substring(0, 16)
+}

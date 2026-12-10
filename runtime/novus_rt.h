@@ -9,24 +9,60 @@
 #include "nv_ops.h"        /* operators, fast paths, indexing, members */
 #include "nv_classes.h"    /* classes, objects, enums */
 #include "nv_strings.h"    /* string helpers */
+#if !defined(NV_MODULAR_RT) || defined(NV_USE_SEXP)
 #include "nv_sexp.h"       /* s-expression navigation for the compiler */
+#else
+static void nv_sexp_release(void) {}
+#endif
 #include "nv_invoke.h"     /* method calls on any value, iteration */
 #include "nv_typed.h"      /* unboxed numbers of typed code: declared fields, mixed operands */
 #include "nv_io.h"         /* console I/O, files, builtins, program start */
 #include "nv_path.h"       /* path module */
 #include "nv_os.h"         /* os module (nv_shell.h, nv_os_stat.h, nv_os_fs.h, nv_os_proc.h) */
 #include "nv_std.h"        /* std natives: math, time, random, fmt, hash, io */
+#if !defined(NV_MODULAR_RT) || defined(NV_USE_STDIN)
 #include "nv_stdin.h"      /* io.readBytes, io.eof */
+#endif
+#if !defined(NV_MODULAR_RT) || defined(NV_USE_HTTP)
 #include "nv_http.h"       /* http module */
+#endif
+#if !defined(NV_MODULAR_RT) || defined(NV_USE_UTF8) || defined(NV_USE_UNICODE) || defined(NV_USE_JSON)
 #include "nv_utf8.h"       /* UTF-8 decoding and encoding */
+#endif
+#if !defined(NV_MODULAR_RT) || defined(NV_USE_UNICODE)
 #include "nv_unicode.h"    /* UTF-8 code points and UTF-16 positions */
+#endif
+#if !defined(NV_MODULAR_RT) || defined(NV_USE_JSON)
 #include "nv_json.h"       /* json module (nv_json_*.h) */
+#endif
+#if !defined(NV_MODULAR_RT) || defined(NV_USE_BITS)
 #include "nv_bits.h"       /* bitwise operations */
+#endif
+#if !defined(NV_MODULAR_RT) || defined(NV_USE_BYTES)
 #include "nv_bytes.h"      /* binary buffers */
+#endif
+#if !defined(NV_MODULAR_RT) || defined(NV_USE_NET)
 #include "nv_net.h"        /* TCP sockets */
+#endif
+#if !defined(NV_MODULAR_RT) || defined(NV_USE_ZLIB)
 #include "nv_zlib.h"       /* zlib / deflate */
+#endif
+#if !defined(NV_MODULAR_RT) || defined(NV_USE_CRYPTO) || defined(NV_USE_RSA)
 #include "nv_crypto.h"     /* SHA-1, MD5, AES, random bytes */
+#endif
+#if !defined(NV_MODULAR_RT) || defined(NV_USE_RSA)
 #include "nv_rsa.h"        /* RSA */
+#endif
+#if !defined(NV_MODULAR_RT) || defined(NV_USE_THREADS)
 #include "nv_threads.h"    /* threads, virtual threads, tasks, locks, channels */
+#else
+static int nv_gc_vt_bounds(void *vtp, char **lo, char **hi) {
+    (void)vtp;
+    (void)lo;
+    (void)hi;
+    return 0;
+}
+static void nv_gc_scan_fibers(void) {}
+#endif
 
 #endif /* NOVUS_RT_H */

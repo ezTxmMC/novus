@@ -1,0 +1,27 @@
+package main
+
+// Generate 100,000 CSV rows, split, parse and aggregate sums per department.
+
+method main {
+    var rows = []
+    var i = 0
+    while (i < 100000) {
+        rows.append("dept_" + (i % 20) + "," + ((i * 37) % 500) + "," + (i % 5))
+        i = i + 1
+    }
+    var doc = rows.join("\n")
+    var totals = {}
+    var grand = 0
+    for (line in doc.split("\n")) {
+        var cols = line.split(",")
+        var dept = cols[0]
+        var val = parseInt(cols[1]) * (parseInt(cols[2]) + 1)
+        if (totals.has(dept)) {
+            totals[dept] = totals[dept] + val
+        } else {
+            totals[dept] = val
+        }
+        grand = grand + val
+    }
+    println "" + totals.length() + " " + totals["dept_0"] + " " + grand
+}

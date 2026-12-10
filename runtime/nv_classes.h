@@ -13,6 +13,13 @@ static NvClass **nv_classes = 0;
 static int nv_nclasses = 0;
 static int nv_class_cap = 0;
 
+/* Registers a compile-time static class table in O(1) with zero allocations. */
+static void nv_classes_init(NvClass **list, int n) {
+    nv_classes = list;
+    nv_nclasses = n;
+    nv_class_cap = n;
+}
+
 static NvClass *nv_find_class(const char *name) {
     int i;
     for (i = 0; i < nv_nclasses; i++) {
@@ -35,8 +42,8 @@ static NvClass *nv_class_define(const char *name, const char *base, int isAbstra
     c->fieldTypes = (const char **)nv_root_alloc(sizeof(char *) * 8);
     c->methodCap = 8;
     c->methods = (NvMethod *)nv_root_alloc(sizeof(NvMethod) * 8);
-    c->constants = nv_map_new();
-    c->constantOrder = nv_arr_new();
+    c->constants = isEnum ? nv_map_new() : 0;
+    c->constantOrder = isEnum ? nv_arr_new() : 0;
     if (nv_nclasses == nv_class_cap) {
         int cap = nv_class_cap ? nv_class_cap * 2 : 16;
         nv_classes = (NvClass **)nv_root_realloc(nv_classes, sizeof(NvClass *) * (size_t)nv_class_cap,
@@ -76,7 +83,15 @@ static void nv_class_ctor(NvClass *c, int arity, NvMethodFn fn) {
     c->ctorArity = arity;
 }
 
-static NvClass *nv_class_base(NvClass *c) { return c->base ? nv_find_class(c->base) : 0; }
+static NvClass *nv_class_base(NvClass *c) {
+    if (!c->base) {
+        return 0;
+    }
+    if (!c->baseClass) {
+        c->baseClass = nv_find_class(c->base);
+    }
+    return c->baseClass;
+}
 
 /* field type if `name` is a field somewhere in the class chain */
 static const char *nv_class_field_type(NvClass *c, const char *name) {
@@ -447,13 +462,19 @@ static nv nv_new_object_fields(const char *className, int n, ...) {
 static void nv_enum_add(const char *enumName, const char *constName, nv obj) {
     NvClass *c = nv_find_class(enumName);
     *(const char **)(nv_obj_fields(obj) + nv_class_field_count(obj->cls)) = constName;
+    if (!c->constants) {
+        nv_gc_add_root(&c->constants, sizeof(c->constants));
+        nv_gc_add_root(&c->constantOrder, sizeof(c->constantOrder));
+        c->constants = nv_map_new();
+        c->constantOrder = nv_arr_new();
+    }
     nv_map_set(c->constants, constName, obj);
     nv_arr_push(c->constantOrder, obj);
 }
 
 static nv nv_enum_get(const char *enumName, const char *constName) {
     NvClass *c = nv_find_class(enumName);
-    nv v = c ? nv_map_get(c->constants, constName) : 0;
+    nv v = (c && c->constants) ? nv_map_get(c->constants, constName) : 0;
     if (!v) {
         nv_error("no constant '%s' in enum %s", constName, enumName);
     }
@@ -464,7 +485,7 @@ static nv nv_enum_values(const char *enumName) {
     NvClass *c = nv_find_class(enumName);
     nv v = nv_arr();
     int i;
-    if (c) {
+    if (c && c->constantOrder) {
         for (i = 0; i < c->constantOrder->len; i++) {
             nv_arr_push(v->a, c->constantOrder->items[i]);
         }

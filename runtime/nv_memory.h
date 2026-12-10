@@ -74,10 +74,52 @@ static const unsigned nv_gc_class_size[NV_GC_NCLASSES] = {
     12288, 16384
 };
 
-/* size in 8-byte steps -> class; built once by nv_gc_init */
-static unsigned char nv_gc_class_of[NV_GC_LARGE / 8 + 1];
+/* size in 8-byte steps -> class; compile-time const table in .rodata */
+#define NV_GC_R2(v) v, v
+#define NV_GC_R4(v) NV_GC_R2(v), NV_GC_R2(v)
+#define NV_GC_R8(v) NV_GC_R4(v), NV_GC_R4(v)
+#define NV_GC_R16(v) NV_GC_R8(v), NV_GC_R8(v)
+#define NV_GC_R32(v) NV_GC_R16(v), NV_GC_R16(v)
+#define NV_GC_R64(v) NV_GC_R32(v), NV_GC_R32(v)
+#define NV_GC_R128(v) NV_GC_R64(v), NV_GC_R64(v)
+#define NV_GC_R256(v) NV_GC_R128(v), NV_GC_R128(v)
+#define NV_GC_R512(v) NV_GC_R256(v), NV_GC_R256(v)
+static const unsigned char nv_gc_class_of[NV_GC_LARGE / 8 + 1] = {
+    0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8,
+    NV_GC_R2(9), NV_GC_R2(10), NV_GC_R2(11), NV_GC_R2(12), NV_GC_R2(13),
+    NV_GC_R4(14), NV_GC_R4(15), NV_GC_R4(16),
+    NV_GC_R8(17), NV_GC_R8(18), NV_GC_R8(19), NV_GC_R8(20),
+    NV_GC_R16(21), NV_GC_R16(22), NV_GC_R16(23), NV_GC_R16(24),
+    NV_GC_R32(25), NV_GC_R32(26), NV_GC_R32(27), NV_GC_R32(28),
+    NV_GC_R64(29), NV_GC_R64(30), NV_GC_R64(31), NV_GC_R64(32),
+    NV_GC_R128(33), NV_GC_R128(34),
+    NV_GC_R256(35),
+    NV_GC_R512(36), NV_GC_R512(37)
+};
+#undef NV_GC_R2
+#undef NV_GC_R4
+#undef NV_GC_R8
+#undef NV_GC_R16
+#undef NV_GC_R32
+#undef NV_GC_R64
+#undef NV_GC_R128
+#undef NV_GC_R256
+#undef NV_GC_R512
 /* precomputed 32-bit reciprocal multipliers for exact `off / cellSize` (0 <= off < 65536) */
-static uint32_t nv_gc_class_inv[NV_GC_NCLASSES];
+#define NV_GC_INV(s) ((uint32_t)((((uint64_t)1 << 32) + (s) - 1) / (s)))
+static const uint32_t nv_gc_class_inv[NV_GC_NCLASSES] = {
+    NV_GC_INV(16),    NV_GC_INV(24),    NV_GC_INV(32),    NV_GC_INV(40),
+    NV_GC_INV(48),    NV_GC_INV(56),    NV_GC_INV(64),    NV_GC_INV(72),
+    NV_GC_INV(80),    NV_GC_INV(96),    NV_GC_INV(112),   NV_GC_INV(128),
+    NV_GC_INV(144),   NV_GC_INV(160),   NV_GC_INV(192),   NV_GC_INV(224),
+    NV_GC_INV(256),   NV_GC_INV(320),   NV_GC_INV(384),   NV_GC_INV(448),
+    NV_GC_INV(512),   NV_GC_INV(640),   NV_GC_INV(768),   NV_GC_INV(896),
+    NV_GC_INV(1024),  NV_GC_INV(1280),  NV_GC_INV(1536),  NV_GC_INV(1792),
+    NV_GC_INV(2048),  NV_GC_INV(2560),  NV_GC_INV(3072),  NV_GC_INV(3584),
+    NV_GC_INV(4096),  NV_GC_INV(5120),  NV_GC_INV(6144),  NV_GC_INV(8192),
+    NV_GC_INV(12288), NV_GC_INV(16384)
+};
+#undef NV_GC_INV
 
 typedef struct NvRegion {
     struct NvRegion *next;      /* all active regions */
@@ -180,6 +222,7 @@ static NvMutexRaw nv_gc_lock;        /* regions, class lists, pacing */
 static NvMutexRaw nv_gc_thread_lock; /* the thread list; held for a whole collection */
 static NvMutexRaw nv_gc_root_lock;   /* root blocks and ranges */
 static int nv_gc_ready = 0;
+static int nv_gc_config_ready = 0;
 static int nv_gc_enabled = 1;
 static int nv_gc_collecting = 0;
 static int nv_gc_stats_wanted = 0;
@@ -189,8 +232,13 @@ static NvRegion *nv_gc_partial[NV_GC_NKINDS][NV_GC_NCLASSES];     /* O(1) region
 static NvRegion *nv_gc_spare = 0;                                 /* hot empty 64 KB regions kept for reuse */
 static size_t nv_gc_spare_bytes = 0;
 static NvThread *nv_gc_threads = 0;
+static NvThread nv_main_thread;
+static char *nv_main_stack_fallback = 0;
+static int nv_gc_signals_ready = 0;
 
-static NvRegion ***nv_gc_l1 = 0;
+/* 512 KB static BSS directory (< 2 MB THP): zero mmap syscall and zero
+ * physical pages faulted at startup. */
+static NvRegion **nv_gc_l1[(size_t)1 << NV_GC_L1_BITS];
 static uintptr_t nv_gc_lo = ~(uintptr_t)0; /* bounds of everything ever mapped */
 static uintptr_t nv_gc_hi = 0;
 
@@ -230,6 +278,8 @@ static NvRootBlock *nv_gc_root_blocks = 0;
 static NvRootRange *nv_gc_root_ranges = 0;
 static int nv_gc_root_len = 0;
 static int nv_gc_root_cap = 0;
+static nv *const *nv_gc_global_slots = 0;
+static int nv_gc_global_count = 0;
 
 /* Implemented with the scheduler (nv_threads.h): virtual thread stack hooks. */
 static int nv_gc_vt_bounds(void *vt, char **lo, char **hi);
@@ -639,6 +689,11 @@ static void nv_gc_add_root(void *at, size_t bytes) {
 
 static void nv_gc_root(nv *slot) { nv_gc_add_root(slot, sizeof(nv)); }
 
+static void nv_gc_set_globals(nv *const *slots, int count) {
+    nv_gc_global_slots = slots;
+    nv_gc_global_count = count;
+}
+
 /* --- threads ------------------------------------------------------- */
 
 static char *nv_gc_stack_top(void) {
@@ -663,6 +718,8 @@ static char *nv_gc_stack_top(void) {
 #endif
 }
 
+static void nv_gc_signals_init(void);
+
 static NvThread *nv_gc_thread_attach(char *top) {
     NvThread *t = nv_cur_thread;
     if (t) {
@@ -672,10 +729,7 @@ static NvThread *nv_gc_thread_attach(char *top) {
     if (!t) {
         nv_gc_fatal("out of memory");
     }
-    t->stackTop = nv_gc_stack_top();
-    if (!t->stackTop) {
-        t->stackTop = top;
-    }
+    t->stackTop = top ? top : nv_gc_stack_top();
     if (!t->stackTop) {
         nv_gc_fatal("cannot find the stack of a thread");
     }
@@ -687,6 +741,10 @@ static NvThread *nv_gc_thread_attach(char *top) {
 #endif
     nv_cur_thread = t;
     NV_MUTEX_LOCK(&nv_gc_thread_lock);
+    if (!nv_gc_signals_ready) {
+        nv_gc_signals_ready = 1;
+        nv_gc_signals_init();
+    }
     t->next = nv_gc_threads;
     nv_gc_threads = t;
     NV_MUTEX_UNLOCK(&nv_gc_thread_lock);
@@ -735,7 +793,9 @@ static void nv_gc_thread_detach(void) {
 #ifdef _WIN32
     CloseHandle(t->handle);
 #endif
-    free(t);
+    if (t != &nv_main_thread) {
+        free(t);
+    }
 }
 
 /* --- stopping the world -------------------------------------------- */
@@ -1062,19 +1122,34 @@ static void nv_gc_drain(void) {
     }
 }
 
+static void nv_gc_ensure_main_stack_top(void) {
+    if (!nv_main_thread.stackTop) {
+        char *top = nv_gc_stack_top();
+        nv_main_thread.stackTop = top ? top : nv_main_stack_fallback;
+        if (!nv_main_thread.stackTop) {
+            nv_gc_fatal("cannot find the stack of a thread");
+        }
+    }
+}
+
 static void nv_gc_scan_thread_stack(NvThread *t, char *sp) {
     char *lo, *hi;
+    char *top;
     if (t->vt && nv_gc_vt_bounds(t->vt, &lo, &hi) && sp >= lo && sp < hi) {
         nv_gc_scan_range(sp, hi);
         return;
     }
-    if (sp < t->stackTop) {
-        nv_gc_scan_range(sp, t->stackTop);
+    top = t->stackTop ? t->stackTop : (t == &nv_main_thread ? nv_main_stack_fallback : 0);
+    if (top && sp < top) {
+        nv_gc_scan_range(sp, top);
     }
 }
 
 static NV_NOINLINE void nv_gc_scan_self_from_here(NvThread *self) {
     volatile char marker = 0;
+    if (self == &nv_main_thread && !self->stackTop) {
+        nv_gc_ensure_main_stack_top();
+    }
     nv_gc_scan_thread_stack(self, (char *)&marker);
 }
 
@@ -1109,6 +1184,14 @@ static void nv_gc_mark_roots(NvThread *self) {
     for (i = 0; i < nv_gc_root_len; i++) {
         nv_gc_scan_range((const char *)nv_gc_root_ranges[i].at,
                          (const char *)nv_gc_root_ranges[i].at + nv_gc_root_ranges[i].bytes);
+    }
+    if (nv_gc_global_count > 0) {
+        NvRegion ***l1 = nv_gc_l1;
+        uintptr_t hlo = nv_gc_lo;
+        uintptr_t hspan = nv_gc_hi - hlo;
+        for (i = 0; i < nv_gc_global_count; i++) {
+            nv_gc_mark_word_fast(l1, hlo, hspan, (uintptr_t)(*nv_gc_global_slots[i]));
+        }
     }
 }
 
@@ -1310,31 +1393,12 @@ static void nv_gc_print_stats(void) {
 
 /* --- initialisation ------------------------------------------------ */
 
-static void nv_gc_init(char *top) {
+static void nv_gc_ensure_config_locked(void) {
     const char *env;
-    size_t i;
-    int cls;
-    if (nv_gc_ready) {
+    if (NV_LIKELY(nv_gc_config_ready)) {
         return;
     }
-    nv_gc_ready = 1;
-    NV_MUTEX_INIT(&nv_gc_lock);
-    NV_MUTEX_INIT(&nv_gc_thread_lock);
-    NV_MUTEX_INIT(&nv_gc_root_lock);
-    for (cls = 0; cls < NV_GC_NCLASSES; cls++) {
-        uint64_t s = nv_gc_class_size[cls];
-        nv_gc_class_inv[cls] = (uint32_t)((((uint64_t)1 << 32) + s - 1) / s);
-    }
-    for (i = 0, cls = 0; i <= NV_GC_LARGE / 8; i++) {
-        while (i * 8 > nv_gc_class_size[cls]) {
-            cls++;
-        }
-        nv_gc_class_of[i] = (unsigned char)cls;
-    }
-    nv_gc_l1 = (NvRegion ***)nv_gc_os_map_pages(((size_t)1 << NV_GC_L1_BITS) * sizeof(void *));
-    if (!nv_gc_l1) {
-        nv_gc_fatal("out of memory");
-    }
+    nv_gc_config_ready = 1;
     env = getenv("NOVUS_GC");
     if (env && (strcmp(env, "off") == 0 || strcmp(env, "0") == 0)) {
         nv_gc_enabled = 0;
@@ -1352,8 +1416,30 @@ static void nv_gc_init(char *top) {
         nv_gc_stats_wanted = atoi(env) > 1 ? atoi(env) : 1;
     }
     nv_gc_threshold = nv_gc_min_bytes;
-    nv_gc_signals_init();
-    nv_gc_thread_attach(top);
+}
+
+static void nv_gc_init(char *top) {
+    if (nv_gc_ready) {
+        return;
+    }
+    nv_gc_ready = 1;
+    NV_MUTEX_INIT(&nv_gc_lock);
+    NV_MUTEX_INIT(&nv_gc_thread_lock);
+    NV_MUTEX_INIT(&nv_gc_root_lock);
+    nv_gc_threshold = nv_gc_min_bytes;
+    /* Attach the main thread using static BSS storage and defer OS stack-top
+     * lookup (/proc/self/maps on Linux), getenv() parsing, and signal setup
+     * until first heap allocation, GC, or second thread. */
+    nv_main_stack_fallback = top;
+    nv_main_thread.stackTop = 0;
+#ifdef _WIN32
+    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &nv_main_thread.handle, 0, FALSE,
+                    DUPLICATE_SAME_ACCESS);
+#else
+    nv_main_thread.id = pthread_self();
+#endif
+    nv_cur_thread = &nv_main_thread;
+    nv_gc_threads = &nv_main_thread;
 }
 
 /* --- allocation ---------------------------------------------------- */
@@ -1397,6 +1483,7 @@ static NV_NOINLINE void *nv_gc_alloc_large(size_t n, int kind) {
     NvRegion *r;
     void *cells;
     NV_MUTEX_LOCK(&nv_gc_lock);
+    nv_gc_ensure_config_locked();
     nv_atomic_add_size(&nv_gc_since, n);
     nv_gc_maybe_collect_locked();
     r = nv_gc_large_map_locked(n, kind);
@@ -1547,6 +1634,7 @@ static NV_NOINLINE void *nv_alloc_slow(size_t n, int kind, int needZero) {
             break;
         }
         NV_MUTEX_LOCK(&nv_gc_lock);
+        nv_gc_ensure_config_locked();
         if (tl->region) {
             nv_gc_commit_tlab(tl);
             tl->region->owned = 0;

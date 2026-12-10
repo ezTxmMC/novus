@@ -6,22 +6,6 @@
 /* Binary buffers                                                      */
 /* ------------------------------------------------------------------ */
 
-/* Novus strings carry an explicit length (slen) and charAt/substring work on
- * bytes, so a string is also the natural byte buffer: it survives NUL bytes
- * and every value in 0..255. Only the NUL terminated views (nv_cstr,
- * nv_display) would truncate, so everything below goes through nv_bin(). */
-static const char *nv_bin(nv v, int *len) {
-    if (nv_type_of(v) == NV_STR) {
-        *len = v->slen;
-        return v->s;
-    }
-    {
-        const char *s = nv_display(v);
-        *len = (int)strlen(s);
-        return s;
-    }
-}
-
 /* Reads past the end of a buffer set this flag instead of aborting: a server
  * has to survive a truncated or hostile packet. bytes.failed() reads it. */
 static NV_TLS int nv_bytes_err = 0;

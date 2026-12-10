@@ -20,12 +20,23 @@ method generate(string source, string mode): string {
 // With `offline`, a dependency that is not in the cache is an error instead
 // of a git clone.
 method generate(string source, string mode, bool offline): string {
+    var deps = {}
+    return generateWithDeps(source, mode, offline, deps)
+}
+
+// Same, also recording every loaded source file, manifest and package folder
+// in `deps` for the run-cache fast path.
+method generateWithDeps(string source, string mode, bool offline, map<string, string> deps): string {
     if (fileExists(source) == false) {
         eprintln "novusc: cannot open '${source}'"
         exit(1)
     }
-    var modules = modulesFor(findManifest(path.dirname(source)), offline)
-    var decls = loadProgramWith(source, modules)
+    var manifest = findManifest(path.dirname(source))
+    if (manifest != "") {
+        deps["file:" + path.absolute(manifest)] = "1"
+    }
+    var modules = modulesFor(manifest, offline)
+    var decls = loadProgramDeps(source, modules, deps)
     if (mode == "include") {
         return generateProgram(decls, "")
     }

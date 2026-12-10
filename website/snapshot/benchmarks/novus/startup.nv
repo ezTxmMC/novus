@@ -1,0 +1,7 @@
+package main
+
+// Pure process startup: initialize runtime, print one line, exit.
+
+method main {
+    println "hello novus"
+}

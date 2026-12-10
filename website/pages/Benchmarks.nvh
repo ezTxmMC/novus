@@ -26,7 +26,7 @@ method workloadField(map workload, string field): string {
     return workload[field]
 }
 ?>
-<Layout title="Benchmarks" description="Twelve workloads implemented once in each language and run on the same machine." section="benchmarks">
+<Layout title="Benchmarks" description="Twenty workloads implemented once in each language and run on the same machine." section="benchmarks">
     <div class="mx-auto max-w-[90rem] px-4 py-12 sm:px-6 lg:px-8">
         <h1 class="text-4xl font-semibold tracking-tight text-ink-50">Benchmarks</h1>
         <p class="mt-3 max-w-3xl text-ink-400">{data.benchWorkloads().length()} workloads, implemented once in each language, run on the same machine. Every implementation prints the same output - the runner refuses to compare results that disagree. Times are the best of five runs and include process start; memory is the peak RSS of the child process.</p>
@@ -116,7 +116,7 @@ method workloadField(map workload, string field): string {
             <div class="mt-4 max-w-3xl space-y-4 text-sm text-ink-300">
                 <p>These are microbenchmarks. They say something about the code a compiler generates for tight loops, allocation and standard library calls - and nothing about how a language feels in a large program, how good its tooling is, or how it behaves under a real workload.</p>
                 <p>Times include process start, which is what a user waits for. That is the honest number for a command line tool and an unfair one for the JVM and Node, whose JITs need a long running process to pay off.</p>
-                <p><strong class="text-ink-50">Where Novus does well:</strong> integer and float arithmetic, sorting, hash maps, small object allocation and memory footprint. On 64-bit platforms all floats and 51-bit integers live directly in the 64-bit value word (offset NaN-boxing), objects are flat single-block allocations with direct positional factories and guarded loop slot access, arrays sort tagged integers in-place with LSD radix sort, and the 64 KB region allocator uses lock-free bump-pointer TLABs.</p>
+                <p><strong class="text-ink-50">Where Novus does well:</strong> process startup, integer and float arithmetic, sorting, hash maps, small object and tree allocation, HTML escaping/SSR, JSON round-trip, and memory footprint. Compiled programs use static compile-time literal and class tables, zero-allocation startup, modular runtime tree-shaking, offset NaN-boxing on 64-bit platforms, flat single-block objects with direct factories, LSD radix sort for tagged integers, and 64 KB bump-pointer TLAB regions.</p>
                 <p><strong class="text-ink-50">Where it still trails C++ and Rust:</strong> tight floating-point loops over mutable object graphs like <code class="font-mono text-xs text-ink-200">n-body</code>, where dynamically typed object fields still unbox and rebox each slot access compared to flat unboxed C structs, and raw dynamic array push loops where C++ <code class="font-mono text-xs text-ink-200">vector</code> / Rust <code class="font-mono text-xs text-ink-200">Vec</code> operate on contiguous unboxed primitives.</p>
                 <p>Everything here lives in <a href="https://github.com/ezTxmMC/novus/tree/master/benchmarks" rel="noreferrer">benchmarks/</a> - sources, the runner and the raw results.</p>
             </div>

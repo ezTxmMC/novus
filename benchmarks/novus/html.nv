@@ -1,0 +1,20 @@
+package main
+
+import web
+
+// Server-side HTML rendering: escape 50,000 titles and assemble cards.
+
+method main {
+    var parts = []
+    var i = 0
+    while (i < 50000) {
+        var title = "Item #" + i + " plain text"
+        if (i % 4 == 0) {
+            title = "Item #" + i + " <tag & \"quote\" 'single'>"
+        }
+        parts.append("<article data-id=\"" + i + "\"><h2>" + web.escape(title) + "</h2></article>")
+        i = i + 1
+    }
+    var doc = parts.join("")
+    println doc.length()
+}

@@ -27,7 +27,8 @@ method litRef(map<string, string> prog, string cText): string {
     return "(&nv_lits[" + index + "])"
 }
 
-// The literal table itself, in first-use order.
+// The literal table itself, in first-use order. Every literal is statically
+// initialized at compile time so startup runs zero strlen/init loops.
 method literalTable(map<string, string> prog): string {
     if (prog.has("litn") == false) {
         return ""
@@ -35,11 +36,15 @@ method literalTable(map<string, string> prog): string {
     var count = parseInt(prog["litn"])
     var parts = []
     parts.append(nl() + "/* string literals */" + nl())
-    parts.append("static NvVal nv_lits[" + count + "];" + nl())
-    parts.append("static const char *const nv_lit_text[" + count + "] = {" + nl())
     var i = 0
     while (i < count) {
-        parts.append("    " + prog["litat:" + i] + "," + nl())
+        parts.append("static const char nv_ls" + i + "[] = " + prog["litat:" + i] + ";" + nl())
+        i = i + 1
+    }
+    parts.append("static NvVal nv_lits[" + count + "] = {" + nl())
+    i = 0
+    while (i < count) {
+        parts.append("    {NV_STR, 0, NV_F_STABLE, (int)(sizeof(nv_ls" + i + ") - 1), {.s = nv_ls" + i + "}}," + nl())
         i = i + 1
     }
     parts.append("};" + nl())
@@ -77,9 +82,11 @@ method icSite(map<string, string> prog): string {
 }
 
 // The table of the inline caches, "" for a program without call sites.
+// Kept in shared .bss (zero TLS cost at process/thread start; nv_ic_fill
+// disables mutations once a second thread attaches).
 method icTable(map<string, string> prog): string {
     if (prog.has("icn") == false) {
         return ""
     }
-    return nl() + "/* inline caches of the call sites */" + nl() + "static NV_TLS NvIc nv_ics[" + prog["icn"] + "];" + nl()
+    return nl() + "/* inline caches of the call sites */" + nl() + "static NvIc nv_ics[" + prog["icn"] + "];" + nl()
 }

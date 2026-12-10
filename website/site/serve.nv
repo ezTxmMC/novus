@@ -14,15 +14,20 @@ private final DEV_STYLES_OUTPUT = "public/site.css"
 // The browser fetches this file for the search; the export writes it into dist/ as well.
 private final DEV_SEARCH_INDEX = "public/search-index.json"
 
-method serveSite() {
+method writeDevSearchIndex() {
     os.writeFile(DEV_SEARCH_INDEX, searchIndex())
-    var watcher = startStyles()
+}
+
+method serveSite() {
+    thread writeDevSearchIndex()
+    var watcherTask = thread startStyles()
     for (route in allRoutes()) {
         web.page(route.path, route.page)
     }
     web.page("/examples/:chapter/:name", ExampleDetail())
     web.files("/", "public")
     web.serve(web.port(DEFAULT_PORT))
+    var watcher = await watcherTask
     watcher.stop()
 }
 

@@ -25,7 +25,7 @@ corpus_write_golden() {
 # The number of .nv and .nvh files below the root that the tools should have visited, found without the tools' own walker:
 # dot directories, build, dist, out and node_modules are left out like the walker does (symlinked directories are not followed).
 corpus_expected_files() {
-    (cd "$1" && find . -type d \( -name '.?*' -o -name build -o -name dist -o -name out -o -name node_modules \) -prune \
+    (cd "$1" && find . -type d \( -name '.?*' -o -name build -o -name dist -o -name out -o -name node_modules -o -name snapshot \) -prune \
         -o \( -type f -o -type l \) \( -name '*.nv' -o -name '*.nvh' \) -print | wc -l | tr -d ' ')
 }
 

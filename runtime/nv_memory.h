@@ -334,7 +334,7 @@ static void *nv_gc_os_map(size_t size, void **mapBase, size_t *mapSize) {
         return 0;
     }
     *mapBase = p;
-    *mapSize = total;
+    *mapSize = size;
 #else
     int flags = MAP_PRIVATE | MAP_ANONYMOUS;
 #ifdef MAP_NORESERVE

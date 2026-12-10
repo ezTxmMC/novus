@@ -5,7 +5,7 @@ import base/platform
 import base/text
 import syntax/outline
 
-// Optional style diagnostics (source "pureline", rule ids of PURELINE_SPECIFICATION_1.2, never reworded).
+// Optional style diagnostics (source "pureline", rule ids of PURELINE_SPECIFICATION_1.8, never reworded).
 private final PURELINE_RULE_IDS = ["PL-CF-002", "PL-FN-001", "PL-STRUCT-001", "PL-STRUCT-002", "PL-NAME-001"]
 private final PURELINE_KIND_SOURCE = "nv"
 

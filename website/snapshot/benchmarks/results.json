@@ -2,7 +2,7 @@
   "languages": {
     "novus": {
       "label": "Novus",
-      "version": "novusc 0.1.0-pre.alpha.9"
+      "version": "novusc 1.0.0-pre.alpha.10"
     },
     "cpp": {
       "label": "C++",

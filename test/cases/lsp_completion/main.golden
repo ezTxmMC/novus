@@ -36,11 +36,11 @@ context: manifest prefix=[re] replace=[re] detail=[directive]
 items: 4 incomplete=false
 == directive on an empty line
 context: manifest prefix=[] replace=[] detail=[directive]
+  51_height height (Keyword) keyword
   51_main main (Keyword) keyword
+  51_mode mode (Keyword) keyword
   51_novus novus (Keyword) keyword
-  51_output output (Keyword) keyword
-  51_version version (Keyword) keyword
-items: 12 incomplete=false
+items: 16 incomplete=false
 == directive after a value is nothing
 context: suppressed
 items: 0 incomplete=false

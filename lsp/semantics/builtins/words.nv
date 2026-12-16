@@ -19,7 +19,7 @@ private final BUILTINS_SCOPE_KEYWORDS = {
     "definekind": ["class", "abstract", "enum", "interface", "annotation"],
     "basedclause": ["based"],
     "fieldaccessor": ["get", "set"],
-    "manifest": ["project", "version", "main", "lib", "output", "novus", "require", "replace"]
+    "manifest": ["project", "version", "main", "lib", "output", "novus", "mode", "title", "width", "height", "require", "replace"]
 }
 
 private final BUILTINS_WORD_DOCS = {

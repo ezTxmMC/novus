@@ -1,0 +1,16 @@
+package main
+
+import hash
+
+// Hash 500,000 generated session keys with 64-bit FNV-1a.
+
+method main {
+    var acc = 0
+    var i = 0
+    while (i < 500000) {
+        var h = hash.fnv1a("user:session:key:" + i)
+        acc = (acc + (h & 4294967295)) % 1000000007
+        i = i + 1
+    }
+    println acc
+}

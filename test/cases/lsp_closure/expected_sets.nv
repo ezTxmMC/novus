@@ -32,9 +32,9 @@ method expectedStdModules(): map<string, array<string>> {
     sets["test/cases/packages/main.nv"] = []
     sets["test/cases/imports/main.nv"] = ["json"]
     sets["test/cases/project/main.nv"] = []
-    sets["examples/web/main.nv"] = ["bytes", "crypto", "io", "json", "math", "net", "os", "path", "strings", "time", "web"]
+    sets["examples/web/main.nv"] = ["bridge", "bytes", "crypto", "io", "json", "math", "net", "os", "path", "strings", "time", "web"]
     sets["examples/mccloud/main.nv"] = ["json", "os", "path"]
     sets["examples/shapes/main.nv"] = []
-    sets["test/cases/web/main.nv"] = ["bytes", "crypto", "io", "json", "math", "net", "os", "path", "strings", "web"]
+    sets["test/cases/web/main.nv"] = ["bridge", "bytes", "crypto", "io", "json", "math", "net", "os", "path", "strings", "web"]
     return sets
 }

@@ -73,11 +73,12 @@ context: importTarget prefix=[] replace=[]
   21_lib lib (Folder) package folder
   21_other other (Folder) package folder
   41_arrays arrays (Module) std module
-items: 36 incomplete=false
+items: 38 incomplete=false
 == importTarget with a prefix
 context: importTarget prefix=[ge] replace=[ge]
   21_geo geo (Folder) package folder
-items: 1 incomplete=false
+  43_bridge bridge (Module) std module
+items: 2 incomplete=false
 == importTarget std module
 context: importTarget prefix=[str] replace=[str]
   41_strings strings (Module) std module
@@ -166,7 +167,7 @@ context: expression prefix=[] replace=[]
   21_color Color (Enum) define enum Color
   21_describe describe (Function) method describe(Shape shape): string => describe($1)
   21_geo geo (Module) package
-items: 69 incomplete=false
+items: 71 incomplete=false
 == the brace of a body is no object literal
 context: statement prefix=[] replace=[]
   21_a A (Class) define class A => A($1)
@@ -468,7 +469,8 @@ items: 2 incomplete=false
 == statement inside a block
 context: statement prefix=[bre] replace=[bre]
   51_break break (Keyword) keyword
-items: 1 incomplete=false
+  73_bridge bridge (Module) import bridge +edit@14[import bridge\n\n]
+items: 2 incomplete=false
 == statement offers classes and builtins
 context: statement prefix=[Sha] replace=[Sha]
   21_shape Shape (Class) define class Shape => Shape($1)

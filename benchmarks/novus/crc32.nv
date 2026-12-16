@@ -1,0 +1,16 @@
+package main
+
+import hash
+
+// Compute 100,000 IEEE CRC-32 checksums over 128-byte payloads and XOR-fold the digests.
+
+method main {
+    var base = "novus-benchmark-payload-0123456789abcdef-novus-benchmark-payload-0123456789abcdef-novus-benchmark-payload-0123456789abcdef"
+    var acc = 0
+    var i = 0
+    while (i < 100000) {
+        acc = (acc + hash.crc32(base + "-" + i)) % 1000000007
+        i = i + 1
+    }
+    println acc
+}

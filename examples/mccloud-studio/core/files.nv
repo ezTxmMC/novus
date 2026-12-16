@@ -1,0 +1,196 @@
+package core
+
+import math
+import os
+import path
+
+// Real filesystem operations for Minecraft templates, running instances,
+// server.properties, eula.txt, velocity.toml, and plugin JARs.
+
+method copyTree(string src, string dst): bool {
+    if (os.isDir(src) == false) {
+        return false
+    }
+    os.mkdir(dst)
+    for (entry in os.listDir(src)) {
+        var from = path.join(src, entry)
+        var to = path.join(dst, entry)
+        if (os.isDir(from)) {
+            copyTree(from, to)
+        } else if (os.isFile(from)) {
+            os.copy(from, to)
+        }
+    }
+    return true
+}
+
+method setPropertyFile(string filePath, string key, string value) {
+    var lines = []
+    if (os.isFile(filePath)) {
+        var raw = os.readFile(filePath)
+        if (raw != "") {
+            lines = raw.split("\n")
+        }
+    }
+    var out = []
+    var prefix = key + "="
+    var replaced = false
+    for (line in lines) {
+        if (line.startsWith(prefix)) {
+            out.append(prefix + value)
+            replaced = true
+        } else if (line != "") {
+            out.append(line)
+        }
+    }
+    if (replaced == false) {
+        out.append(prefix + value)
+    }
+    os.writeFile(filePath, out.join("\n") + "\n")
+}
+
+// Writes a real Paper / Purpur / Spigot configuration into `runDir`.
+method configureGameServer(string runDir, string serviceName, string groupName, integer port, integer maxPlayers, bool acceptEula, bool behindProxy) {
+    os.mkdir(runDir)
+    os.mkdir(path.join(runDir, "plugins"))
+    var eulaVal = "false"
+    if (acceptEula) {
+        eulaVal = "true"
+    }
+    setPropertyFile(path.join(runDir, "eula.txt"), "eula", eulaVal)
+    var props = path.join(runDir, "server.properties")
+    setPropertyFile(props, "server-port", "" + port)
+    setPropertyFile(props, "max-players", "" + maxPlayers)
+    setPropertyFile(props, "motd", "NovusCloud | " + serviceName + " (" + groupName + ")")
+    if (behindProxy) {
+        setPropertyFile(props, "online-mode", "false")
+    } else {
+        setPropertyFile(props, "online-mode", "true")
+    }
+}
+
+// Writes a real Velocity 3.x velocity.toml + forwarding.secret into `runDir`.
+method configureVelocityProxy(string runDir, integer port, integer maxPlayers, array<map<string, object>> backends, string secret) {
+    os.mkdir(runDir)
+    os.mkdir(path.join(runDir, "plugins"))
+    os.writeFile(path.join(runDir, "forwarding.secret"), secret)
+
+    var serverLines = []
+    var tryNames = []
+    for (b in backends) {
+        var sname = "" + b["name"]
+        var sport = b["port"]
+        serverLines.append(sname + " = \"127.0.0.1:" + sport + "\"")
+        if (("" + b["group"]).toLower().contains("lobby")) {
+            tryNames.append("\"" + sname + "\"")
+        }
+    }
+    if (serverLines.length() == 0) {
+        serverLines.append("lobby = \"127.0.0.1:30000\"")
+        tryNames.append("\"lobby\"")
+    } else if (tryNames.length() == 0) {
+        tryNames.append("\"" + backends[0]["name"] + "\"")
+    }
+
+    var toml = [
+        "config-version = \"2.7\"",
+        "bind = \"0.0.0.0:" + port + "\"",
+        "motd = \"<gradient:#10b981:#38bdf8>NovusCloud Network</gradient>\"",
+        "show-max-players = " + maxPlayers,
+        "online-mode = true",
+        "force-key-authentication = true",
+        "prevent-client-proxy-connections = false",
+        "player-info-forwarding-mode = \"legacy\"",
+        "forwarding-secret-file = \"forwarding.secret\"",
+        "announce-forge = false",
+        "kick-existing-players = false",
+        "ping-passthrough = \"DISABLED\"",
+        "",
+        "[servers]",
+        serverLines.join("\n"),
+        "try = [" + tryNames.join(", ") + "]",
+        "",
+        "[forced-hosts]",
+        "",
+        "[advanced]",
+        "compression-threshold = 256",
+        "compression-level = -1",
+        "login-ratelimit = 3000",
+        "connection-timeout = 5000",
+        "read-timeout = 30000",
+        "haproxy-protocol = false",
+        "tcp-fast-open = false",
+        "bungee-plugin-message-channel = true",
+        "show-ping-requests = false",
+        "failover-on-unexpected-server-disconnect = true",
+        "announce-proxy-commands = true",
+        "log-command-executions = false",
+        "log-player-connections = true",
+        "",
+        "[query]",
+        "enabled = false",
+        "port = 25577",
+        "map = \"NovusCloud\"",
+        "show-plugins = false"
+    ]
+    os.writeFile(path.join(runDir, "velocity.toml"), toml.join("\n") + "\n")
+}
+
+method templateHasJar(string templateDir): bool {
+    return os.isFile(path.join(templateDir, "server.jar"))
+}
+
+method templateJarSizeMb(string templateDir): float {
+    var jar = path.join(templateDir, "server.jar")
+    if (os.isFile(jar) == false) {
+        return 0.0
+    }
+    var sz = os.fileSize(jar)
+    if (sz <= 0) {
+        return 0.0
+    }
+    return math.round((sz / 1048576.0) * 10.0) / 10.0
+}
+
+method listPluginJars(string templateDir): array<map<string, object>> {
+    var out = []
+    var pdir = path.join(templateDir, "plugins")
+    if (os.isDir(pdir) == false) {
+        return out
+    }
+    for (entry in os.listDir(pdir)) {
+        if (entry.toLower().endsWith(".jar")) {
+            var full = path.join(pdir, entry)
+            if (os.isFile(full)) {
+                var kb = math.floor(os.fileSize(full) / 1024)
+                out.append({"name": entry, "sizeKb": kb, "path": full})
+            }
+        }
+    }
+    return out
+}
+
+method importPluginJar(string templateDir, string srcPath): string {
+    var clean = srcPath.trim()
+    if (clean == "" || os.isFile(clean) == false) {
+        return "Plugin JAR not found: " + clean
+    }
+    if (clean.toLower().endsWith(".jar") == false) {
+        return "File must be a .jar plugin"
+    }
+    var pdir = path.join(templateDir, "plugins")
+    os.mkdir(pdir)
+    var dst = path.join(pdir, path.basename(clean))
+    if (os.copy(clean, dst) == false) {
+        return "Failed to copy plugin into " + pdir
+    }
+    return ""
+}
+
+method removePluginJar(string templateDir, string fileName): bool {
+    var full = path.join(templateDir, "plugins", path.basename(fileName))
+    if (os.isFile(full)) {
+        return os.remove(full)
+    }
+    return false
+}

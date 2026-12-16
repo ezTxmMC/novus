@@ -1,0 +1,209 @@
+package core
+
+// Domain models for NovusCloud Studio (Real Minecraft Cloud System).
+
+method pick(bool cond, string yes, string no): string {
+    if (cond) {
+        return yes
+    }
+    return no
+}
+
+define class CloudGroup {
+    private final string name: get
+    private string kind: get, set              // "PROXY" | "SERVER"
+    private string software: get, set          // "paper" | "velocity" | "purpur" | "folia" | "custom"
+    private string mcVersion: get, set         // e.g. "1.21.4" | "latest"
+    private integer memoryMb: get, set
+    private integer minOnline: get, set
+    private integer maxOnline: get, set
+    private integer maxPlayers: get, set
+    private integer basePort: get, set
+    private integer scaleUpPercent: get, set
+    private bool isStatic: get, set
+    private bool maintenance: get, set
+    private string jvmFlags: get, set
+
+    construct(string name, string kind, string software, string mcVersion, integer memoryMb, integer minOnline, integer maxOnline, integer maxPlayers, integer basePort, bool isStatic) {
+        this.name = name
+        this.kind = kind
+        this.software = software
+        this.mcVersion = mcVersion
+        this.memoryMb = memoryMb
+        this.minOnline = minOnline
+        this.maxOnline = maxOnline
+        this.maxPlayers = maxPlayers
+        this.basePort = basePort
+        this.scaleUpPercent = 80
+        this.isStatic = isStatic
+        this.maintenance = false
+        this.jvmFlags = "-XX:+UseG1GC -XX:+ParallelRefProcEnabled"
+    }
+
+    method toMap(): map<string, object> {
+        return {
+            "name": name,
+            "kind": kind,
+            "software": software,
+            "mcVersion": mcVersion,
+            "memoryMb": memoryMb,
+            "minOnline": minOnline,
+            "maxOnline": maxOnline,
+            "maxPlayers": maxPlayers,
+            "basePort": basePort,
+            "scaleUpPercent": scaleUpPercent,
+            "isStatic": isStatic,
+            "maintenance": maintenance,
+            "jvmFlags": jvmFlags
+        }
+    }
+}
+
+define class CloudService {
+    private final string name: get
+    private final string group: get
+    private final string kind: get             // "PROXY" | "SERVER"
+    private final string software: get
+    private final integer port: get
+    private final integer maxRamMb: get
+    private final integer maxPlayers: get
+    private final bool isStatic: get
+    private final string runDir: get
+    private integer procHandle: get, set
+    private integer pid: get, set
+    private string state: get, set             // "STARTING" | "ONLINE" | "STOPPING" | "STOPPED" | "CRASHED"
+    private integer exitCode: get, set
+    private integer rssMb: get, set
+    private integer playersOnline: get, set
+    private integer pingMs: get, set
+    private string detectedVersion: get, set
+    private string motd: get, set
+    private integer startedAt: get, set
+    private integer idleTicks: get, set
+    private string logRemainder: get, set
+    private array<string> logs: get, set
+    private array<map<string, object>> playerSample: get, set
+
+    construct(string name, string group, string kind, string software, integer port, integer maxRamMb, integer maxPlayers, bool isStatic, string runDir, integer procHandle, integer pid, integer now) {
+        this.name = name
+        this.group = group
+        this.kind = kind
+        this.software = software
+        this.port = port
+        this.maxRamMb = maxRamMb
+        this.maxPlayers = maxPlayers
+        this.isStatic = isStatic
+        this.runDir = runDir
+        this.procHandle = procHandle
+        this.pid = pid
+        this.state = "STARTING"
+        this.exitCode = 0
+        this.rssMb = 0
+        this.playersOnline = 0
+        this.pingMs = 0
+        this.detectedVersion = software
+        this.motd = ""
+        this.startedAt = now
+        this.idleTicks = 0
+        this.logRemainder = ""
+        this.logs = []
+        this.playerSample = []
+    }
+
+    method appendLogLine(string line) {
+        var clean = stripAnsi(line)
+        if (clean == "") {
+            return
+        }
+        logs.append(clean)
+        if (logs.length() > 300) {
+            var kept = []
+            var i = logs.length() - 250
+            while (i < logs.length()) {
+                kept.append(logs[i])
+                i = i + 1
+            }
+            logs = kept
+        }
+    }
+
+    method ingestOutput(string chunk) {
+        if (chunk == "") {
+            return
+        }
+        var combined = logRemainder + chunk
+        var lines = combined.split("\n")
+        var i = 0
+        while (i < lines.length() - 1) {
+            var ln = lines[i]
+            if (ln.endsWith("\r")) {
+                ln = ln.substring(0, ln.length() - 1)
+            }
+            appendLogLine(ln)
+            i = i + 1
+        }
+        logRemainder = lines[lines.length() - 1]
+        if (logRemainder.length() > 2048) {
+            appendLogLine(logRemainder)
+            logRemainder = ""
+        }
+    }
+}
+
+define class CloudPlayer {
+    private final string uuid: get
+    private final string name: get
+    private final string serverName: get
+    private final integer serverPort: get
+
+    construct(string uuid, string name, string serverName, integer serverPort) {
+        this.uuid = uuid
+        this.name = name
+        this.serverName = serverName
+        this.serverPort = serverPort
+    }
+}
+
+define class CloudEvent {
+    private final string time: get
+    private final string severity: get         // "INFO" | "SUCCESS" | "WARN" | "ERROR"
+    private final string source: get
+    private final string message: get
+
+    construct(string time, string severity, string source, string message) {
+        this.time = time
+        this.severity = severity
+        this.source = source
+        this.message = message
+    }
+}
+
+// Removes terminal ANSI color escape sequences (\x1b[...m) for clean GUI display.
+method stripAnsi(string s): string {
+    var esc = chr(27)
+    if (s.contains(esc) == false) {
+        return s
+    }
+    var out = []
+    var i = 0
+    var n = s.length()
+    var inEsc = false
+    while (i < n) {
+        var c = s.charAt(i)
+        if (inEsc) {
+            if ((c >= "A" && c <= "Z") || (c >= "a" && c <= "z")) {
+                inEsc = false
+            }
+            i = i + 1
+            continue
+        }
+        if (c == esc) {
+            inEsc = true
+            i = i + 1
+            continue
+        }
+        out.append(c)
+        i = i + 1
+    }
+    return out.join("")
+}

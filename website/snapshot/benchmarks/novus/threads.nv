@@ -1,0 +1,24 @@
+package main
+
+// 4 parallel OS threads summing 25,000,000 arithmetic iterations each (100M total).
+
+method worker(integer start, integer count): integer {
+    var acc = 0
+    var i = start
+    var stop = start + count
+    while (i < stop) {
+        acc = acc + ((i * 31 + 7) % 997)
+        i = i + 1
+    }
+    return acc
+}
+
+method main {
+    var chunk = 25000000
+    var t0 = thread worker(0, chunk)
+    var t1 = thread worker(chunk, chunk)
+    var t2 = thread worker(chunk * 2, chunk)
+    var t3 = thread worker(chunk * 3, chunk)
+    var total = await t0 + await t1 + await t2 + await t3
+    println total
+}

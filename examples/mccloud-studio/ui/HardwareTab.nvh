@@ -1,0 +1,174 @@
+<?nv
+import core
+import hardware
+import math
+
+ref string javaInput = ""
+ref string hwFeedback = "Live native host telemetry powered by std/hardware"
+
+method mount() {
+    javaInput = cluster().javaBin()
+}
+
+method applyJava() {
+    if (cluster().setJavaBinary(javaInput)) {
+        hwFeedback = "Java OK: " + cluster().javaVersion()
+    } else {
+        hwFeedback = "Java not found at: " + javaInput
+    }
+}
+
+method toggleProxyMode() {
+    cluster().proxyMode(cluster().proxyMode() == false)
+    cluster().saveConfig()
+    hwFeedback = pick(cluster().proxyMode(), "Proxy Mode ON (backend game servers run online-mode=false behind Velocity)", "Standalone Mode ON (game servers run online-mode=true)")
+}
+
+method sampleCpu() {
+    var pct = cluster().host().sampleCpuNow()
+    hwFeedback = "Sampled live CPU usage: " + (math.round(pct * 10.0) / 10.0) + "%"
+}
+
+method refreshFull() {
+    cluster().host().refresh(true)
+    hwFeedback = "Hardware rescan complete (" + cluster().host().disks().length() + " disks, " + cluster().host().nics().length() + " NICs)"
+}
+
+method triggerBeep() {
+    callNative("cloud.beepAlert")
+    hwFeedback = "Played native 880 Hz audio tone via hardware.beep()"
+}
+
+method triggerNotify() {
+    callNative("cloud.sendNotification", ["NovusCloud Studio", "Active Minecraft JVMs: " + cluster().activeServices().length()])
+    hwFeedback = "Sent native OS notification via hardware.notify()"
+}
+
+method copyJson() {
+    var res = callNative("cloud.copyStatusToClipboard")
+    if (res["ok"] && res["result"]) {
+        hwFeedback = "Copied live cluster JSON snapshot to system clipboard"
+    } else {
+        hwFeedback = "Clipboard unavailable in this environment"
+    }
+}
+
+method gb(integer bytes): float {
+    return math.round((bytes / 1073741824.0) * 10.0) / 10.0
+}
+
+method mb(integer bytes): float {
+    return math.round((bytes / 1048576.0) * 10.0) / 10.0
+}
+?>
+<div class="tab-view">
+    <section class="panel">
+        <div class="panel-head">
+            <div>
+                <h3>Cloud Runtime Settings &amp; Native Hardware Actions</h3>
+                <span class="muted small">{hwFeedback}</span>
+            </div>
+            <div class="act-row">
+                <button class="btn sm primary" @click="sampleCpu">Sample Real CPU %</button>
+                <button class="btn sm ghost" @click="refreshFull">Rescan Hardware</button>
+                <button class="btn sm ghost" @click="triggerBeep">Hardware Beep</button>
+                <button class="btn sm ghost" @click="triggerNotify">OS Notification</button>
+                <button class="btn sm ghost" @click="copyJson">Copy JSON Clipboard</button>
+            </div>
+        </div>
+        <div class="two-col">
+            <div class="cmd-bar">
+                <span class="muted small">Java Binary:</span>
+                <input class="input cmd-input" bind="javaInput" placeholder="java or /usr/lib/jvm/.../bin/java" @keydown.enter="applyJava">
+                <button class="btn sm primary" @click="applyJava">Apply</button>
+            </div>
+            <div class="act-row">
+                <span class="muted small">Velocity Proxy Forwarding:</span>
+                <button class="btn sm {pick(cluster().proxyMode(), "primary", "ghost")}" @click="toggleProxyMode">{pick(cluster().proxyMode(), "Proxy Mode (online-mode=false)", "Standalone (online-mode=true)")}</button>
+            </div>
+        </div>
+    </section>
+
+    <section class="kpi-grid">
+        <article class="kpi-card">
+            <div class="kpi-label">Host CPU ({cluster().host().arch()})</div>
+            <div class="kpi-value emerald">{cluster().host().cpuCores()} <span class="kpi-sub">threads ({cluster().host().physicalCores()} phys)</span></div>
+            <div class="bar"><div class="bar-fill emerald-bg" style="width: {math.floor(cluster().host().cpuUsagePct())}%"></div></div>
+            <div class="kpi-foot">{cluster().host().cpuModel()}</div>
+        </article>
+        <article class="kpi-card">
+            <div class="kpi-label">Physical RAM</div>
+            <div class="kpi-value cyan">{math.round((cluster().host().ramUsedMb() / 1024.0) * 10.0) / 10.0} / {math.round((cluster().host().ramTotalMb() / 1024.0) * 10.0) / 10.0} <span class="kpi-sub">GiB</span></div>
+            <div class="bar"><div class="bar-fill cyan-bg" style="width: {math.floor(cluster().host().ramUsedPct())}%"></div></div>
+            <div class="kpi-foot">Avail: {cluster().host().ramAvailMb()} MB &middot; Page: {cluster().host().pageSize()} B</div>
+        </article>
+        <article class="kpi-card">
+            <div class="kpi-label">Thermal &amp; GPUs</div>
+            <div class="kpi-value">{math.round(cluster().host().maxTempC() * 10.0) / 10.0} <span class="kpi-sub">&deg;C peak</span></div>
+            <div class="kpi-foot">{cluster().host().gpus().length()} GPU(s) &middot; {cluster().host().temps().length()} sensor(s)</div>
+        </article>
+        <article class="kpi-card">
+            <div class="kpi-label">Bus &amp; Peripherals</div>
+            <div class="kpi-value">{cluster().host().usbCount()} <span class="kpi-sub">USB</span> / {cluster().host().pciCount()} <span class="kpi-sub">PCI</span></div>
+            <div class="kpi-foot">Displays: {cluster().host().displays().length()} &middot; Uptime: {math.floor(cluster().host().uptimeSec() / 60)} min</div>
+        </article>
+    </section>
+
+    <div class="two-col">
+        <section class="panel">
+            <div class="panel-head">
+                <h3>Mounted Storage Volumes</h3>
+                <span class="muted small">{cluster().host().disks().length()} filesystems</span>
+            </div>
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Mount</th>
+                        <th>FS</th>
+                        <th>Used / Total</th>
+                        <th>Fill</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {#for d in cluster().host().disks()}
+                        <tr>
+                            <td class="mono small">{d["mount"]}</td>
+                            <td class="muted small">{d["fsType"]}</td>
+                            <td class="mono small">{gb(d["used"])} / {gb(d["total"])} GiB</td>
+                            <td>
+                                <div class="bar"><div class="bar-fill cyan-bg" style="width: {math.floor(d["usedPercent"])}%"></div></div>
+                            </td>
+                        </tr>
+                    {/for}
+                </tbody>
+            </table>
+        </section>
+
+        <section class="panel">
+            <div class="panel-head">
+                <h3>Network Interfaces</h3>
+                <span class="muted small">{cluster().host().nics().length()} adapters</span>
+            </div>
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Interface</th>
+                        <th>IPv4</th>
+                        <th>Status</th>
+                        <th>RX / TX</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {#for nic in cluster().host().nics()}
+                        <tr>
+                            <td><strong>{nic["name"]}</strong><div class="mono muted small">{nic["mac"]}</div></td>
+                            <td class="mono small">{nic["ipv4"]}</td>
+                            <td><span class="badge {pick(nic["up"], "ok", "muted")}">{pick(nic["up"], "UP", "DOWN")}</span></td>
+                            <td class="mono small">{mb(nic["rxBytes"])} / {mb(nic["txBytes"])} MB</td>
+                        </tr>
+                    {/for}
+                </tbody>
+            </table>
+        </section>
+    </div>
+</div>

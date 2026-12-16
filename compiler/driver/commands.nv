@@ -82,7 +82,8 @@ method nvhCommand(array<string> arguments): integer {
 }
 
 method emitCommand(string source, map<string, string> options): integer {
-    var code = generate(source, runtimeMode(options), options.has("--offline"))
+    var deps = {}
+    var code = generateWithOptions(source, runtimeMode(options), options, deps)
     if (options.has("-o") == false) {
         print code
         return 0

@@ -1,0 +1,75 @@
+package core
+
+import bridge
+import hardware
+import json
+
+// Native nv <-> nvh bridge API exposed as "cloud.*" for both .nvh components
+// and WebView/Browser JavaScript (window.novus.invoke("cloud.<method>", ...)).
+
+define class CloudBridgeService {
+    method ping(): map<string, object> {
+        var c = cluster()
+        return {
+            "pong": true,
+            "host": c.host().hostname(),
+            "arch": c.host().arch(),
+            "java": c.javaVersion(),
+            "onlineServices": c.onlineServices().length(),
+            "activeServices": c.activeServices().length(),
+            "players": c.totalOnlinePlayers()
+        }
+    }
+
+    method summary(): map<string, object> {
+        return cluster().snapshotMap()
+    }
+
+    method exportJson(): string {
+        return json.pretty(cluster().snapshotMap())
+    }
+
+    method saveSnapshot(): string {
+        return cluster().saveSnapshot()
+    }
+
+    method copyStatusToClipboard(): bool {
+        var ok = hardware.clipboardSet(json.pretty(cluster().snapshotMap()))
+        if (ok) {
+            cluster().logEvent("SUCCESS", "Clipboard", "Copied live cluster JSON to clipboard")
+        }
+        return ok
+    }
+
+    method sampleCpu(): float {
+        return cluster().host().sampleCpuNow()
+    }
+
+    method beepAlert(): bool {
+        return hardware.beep(880, 140)
+    }
+
+    method sendNotification(string title, string body): bool {
+        return hardware.notify(title, body)
+    }
+
+    method startService(string groupName): map<string, object> {
+        return cluster().startService(groupName, "bridge-invoke")
+    }
+
+    method stopService(string name): bool {
+        return cluster().stopService(name)
+    }
+
+    method runConsole(string serviceName, string command): bool {
+        return cluster().sendCommand(serviceName, command)
+    }
+
+    method downloadJar(string groupName): string {
+        return cluster().startJarDownload(groupName)
+    }
+}
+
+method registerBridge() {
+    bridge.expose("cloud", CloudBridgeService())
+}

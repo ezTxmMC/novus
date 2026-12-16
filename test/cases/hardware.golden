@@ -1,0 +1,38 @@
+arch valid: true
+os.arch matches: true
+endian valid: true
+pageSize positive: true
+hostname non-empty: true
+uptime non-negative: true
+cpu cores positive: true
+cpu has model: true
+cpuUsage in range: true
+memory total positive: true
+memory pct in range: true
+info keys: true
+disks array: true
+gpus array: true
+battery map: true
+temps array: true
+displays array: true
+netInterfaces array: true
+pciDevices array: true
+usbDevices array: true
+serialPorts array: true
+gpioChips array: true
+i2cBuses array: true
+spiDevices array: true
+audioDevices array: true
+inputDevices array: true
+hidDevices array: true
+mmap opened: true
+mmap write bytes: 8
+mmap read bytes: NOVUS-HW
+mmap u8 ok: true
+mmap u16 ok: true
+mmap u32 ok: true
+mmap u64 ok: true
+mmap oob safe: true
+mmap close: true
+bad devOpen: true
+lastError set: true

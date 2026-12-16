@@ -27,6 +27,56 @@ method generate(string source, string mode, bool offline): string {
 // Same, also recording every loaded source file, manifest and package folder
 // in `deps` for the run-cache fast path.
 method generateWithDeps(string source, string mode, bool offline, map<string, string> deps): string {
+    var options = {}
+    if (offline) {
+        options["--offline"] = "true"
+    }
+    return generateWithOptions(source, mode, options, deps)
+}
+
+// Resolves standalone .nvh app options from project.nv and CLI flags.
+method appOptionsFor(string manifestFile, map<string, string> options): map<string, string> {
+    var appOpts = {}
+    if (manifestFile != "") {
+        var m = parseManifest(manifestFile)
+        if (m.mode() != "") {
+            appOpts["mode"] = m.mode()
+        }
+        if (m.title() != "") {
+            appOpts["title"] = m.title()
+        }
+        if (m.width() != "") {
+            appOpts["width"] = m.width()
+        }
+        if (m.height() != "") {
+            appOpts["height"] = m.height()
+        }
+    }
+    if (options.has("--window") || options.has("--app")) {
+        appOpts["mode"] = "window"
+    }
+    if (options.has("--serve")) {
+        appOpts["mode"] = "web"
+    }
+    if (options.has("--title")) {
+        appOpts["title"] = options["--title"]
+    }
+    if (options.has("--width")) {
+        appOpts["width"] = options["--width"]
+    }
+    if (options.has("--height")) {
+        appOpts["height"] = options["--height"]
+    }
+    if (options.has("--devtools")) {
+        appOpts["devtools"] = "true"
+    }
+    if (options.has("--fallback")) {
+        appOpts["fallback"] = "true"
+    }
+    return appOpts
+}
+
+method generateWithOptions(string source, string mode, map<string, string> options, map<string, string> deps): string {
     if (fileExists(source) == false) {
         eprintln "novusc: cannot open '${source}'"
         exit(1)
@@ -35,8 +85,8 @@ method generateWithDeps(string source, string mode, bool offline, map<string, st
     if (manifest != "") {
         deps["file:" + path.absolute(manifest)] = "1"
     }
-    var modules = modulesFor(manifest, offline)
-    var decls = loadProgramDeps(source, modules, deps)
+    var modules = modulesFor(manifest, options.has("--offline"))
+    var decls = loadProgramApp(source, modules, deps, appOptionsFor(manifest, options))
     if (mode == "include") {
         return generateProgram(decls, "")
     }

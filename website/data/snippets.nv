@@ -1,25 +1,53 @@
 package data
 
-// The code of the landing page.
+// The code snippets of the landing page.
 
 method helloSource(): string {
     return "package main
 
+import hardware
 import strings
 
-// Novus reads like a scripting language and compiles like C.
+// Novus reads like a scripting language and compiles to native C.
 method main {
-    var languages = [\"novus\", \"c\", \"rust\"]
-    for (language in languages) {
-        println \"Hello from $" + "{strings.capitalize(language)}!\"
+    var cpu = hardware.cpu()
+    var targets = [\"linux\", \"windows\", \"macos\"]
+    for (t in targets) {
+        println \"Building for $" + "{strings.capitalize(t)} on $" + "{cpu[\"cores\"]} cores\"
     }
 }"
 }
 
 method helloOutput(): string {
-    return "Hello from Novus!
-Hello from C!
-Hello from Rust!"
+    return "Building for Linux on 16 cores
+Building for Windows on 16 cores
+Building for Macos on 16 cores"
+}
+
+method nativeAppSource(): string {
+    return "package main
+
+import bridge
+import hardware
+import web
+import @ui/Monitor
+
+define class SystemApi {
+    method stats(): map<string, object> {
+        return {
+            \"cpu\": hardware.cpuUsage(120),
+            \"ram\": hardware.memory()[\"usedPercent\"]
+        }
+    }
+}
+
+method main {
+    bridge.expose(\"sys\", SystemApi())
+    web.open(Monitor(), \"System Studio\", 1180, 760)
+}
+
+// $ novusc build main.nv -o studio
+// Zero Electron. Native WebKitGTK / WebView2 / WKWebView."
 }
 
 method installSource(): string {
@@ -28,7 +56,8 @@ cd novus
 scripts/bootstrap.sh          # or: make
 
 build/novusc run examples/01-basics/001-hello-world.nv
-build/novusc build app.nv -o app --target x86_64-windows-gnu"
+build/novusc build App.nvh --window -o my-app
+build/novusc build main.nv --target x86_64-windows-gnu -o app.exe"
 }
 
 method fixpointSource(): string {

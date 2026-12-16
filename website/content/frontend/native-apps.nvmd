@@ -1,0 +1,130 @@
+---
+title: "Native desktop & mobile apps"
+description: "Compile .nvh components into standalone native GUI executables on Linux, Windows, macOS, Android and iOS"
+slug: "native-apps"
+---
+<?nv
+import @components/DocLayout
+import @components/Callout
+?>
+<DocLayout slug={slug} title={title} description={description}>
+
+Every `.nvh` component compiles not only into a server-rendered web page, but
+also directly into a **standalone native GUI executable**. Instead of bundling a
+200 MB browser runtime like Electron, Novus links dynamically against the OS's
+native webview engine and runs your Novus logic, threads, and hardware calls
+inside the same single binary.
+
+```bash
+# Run any .nvh file directly as a native desktop window
+novusc run App.nvh --window --title "My Studio" --width 1280 --height 820
+
+# Compile a standalone native desktop binary
+novusc build App.nvh --window -o my-studio --title "My Studio"
+```
+
+## Native backends per platform
+
+Novus selects the platform webview automatically at compile and runtime (on
+both `x86_64` and `arm64`):
+
+| Platform | Native WebView Backend | Notes |
+| --- | --- | --- |
+| Linux | **WebKitGTK** (`libwebkit2gtk-4.1` / `4.0`, `libgtk-3`) | Loaded dynamically via `dlopen` - no compile-time GTK headers required |
+| Windows | **WebView2** (`WebView2Loader.dll` / `Win32`) | Loaded dynamically via `LoadLibrary` - zero extra link flags |
+| macOS | **WKWebView** (`AppKit` + `WebKit`) | Native Objective-C runtime bridge via `objc_msgSend` |
+| iOS | **WKWebView** (`UIKit` + `WebKit`) | Cross-compile with `--target aarch64-ios` |
+| Android | **Android WebView** (`JNI`) | Cross-compile with `--target aarch64-linux-android` |
+
+<Callout type="tip">
+When a host machine has no graphical display (for example a headless server or
+CI container), pass `--fallback` or set `fallback: true` to fall back
+gracefully to the built-in local HTTP server and open the system browser.
+</Callout>
+
+## Project manifest mode
+
+In `project.nv`, declare a native GUI project once so plain `novusc run` and
+`novusc build` launch the window automatically:
+
+```nv
+project "github.com/you/studio"
+version "1.0.0"
+main "main.nv"
+output "studio"
+mode "window"
+title "Novus Studio"
+width "1280"
+height "820"
+```
+
+Setting `main "App.nvh"` with `mode "window"` builds a standalone native
+executable directly from the `.nvh` component with no boilerplate `main.nv`
+required.
+
+## Multi-file apps with `web.window()` and `web.open()`
+
+For larger applications with custom backend services, background OS threads,
+and [native bridge](/docs/web/native-bridge) APIs, call `web.window()` or
+`web.open()` from `main.nv`:
+
+```nv
+package main
+
+import bridge
+import hardware
+import web
+import @ui/Dashboard
+
+define class SystemApi {
+    method snapshot(): map<string, object> {
+        return hardware.info()
+    }
+}
+
+method main {
+    bridge.expose("sys", SystemApi())
+    web.page("/", Dashboard())
+    web.tick(1000)
+    web.window("System Monitor", 1200, 780, {
+        "devtools": false,
+        "fallback": true
+    })
+}
+```
+
+### Window control API
+
+| Function | Purpose |
+| --- | --- |
+| `web.open(root, title, w, h)` | Opens a single root `.nvh` component directly in a native window |
+| `web.open(root, opts)` | Opens a root component with options (`title`, `width`, `height`, `devtools`, `fallback`) |
+| `web.window(title, w, h)` | Opens the registered `web.page(...)` routes in a native window |
+| `web.window(title, w, h, opts)` | Same, with explicit options map |
+| `web.setTitle(title)` | Updates the native OS window title live |
+| `web.setSize(w, h)` | Resizes the native window live |
+| `web.closeWindow()` | Closes the native window and exits the event loop |
+| `web.windowBackend()` | Returns the active backend name (`webkitgtk`, `webview2`, `wkwebview`, `android-jni`, `none`) |
+| `web.windowOpen()` | Returns `true` while the native window is active |
+| `web.windowError()` | Returns the last native webview error message (or `""`) |
+
+## Cross-compiling native apps
+
+Because the webview bindings resolve native OS libraries dynamically without
+requiring target SDK headers during C compilation, you can cross-compile native
+GUI binaries from a single machine using `zig cc`:
+
+```bash
+novusc build main.nv --target x86_64-linux-gnu   -o dist/app-linux-x64
+novusc build main.nv --target aarch64-linux-gnu  -o dist/app-linux-arm64
+novusc build main.nv --target x86_64-windows-gnu -o dist/app-win-x64.exe
+novusc build main.nv --target aarch64-macos      -o dist/app-macos-arm64
+```
+
+## See also
+
+- [Native bridge (`nv <-> nvh`)](/docs/web/native-bridge) - bidirectional RPC, events and reactive shared state
+- [Native hardware access](/docs/language/hardware) - CPU, GPU, thermal, Serial, GPIO, I2C, SPI, clipboard and HID
+- [.nvh components](/docs/web/components) - template syntax, bindings and live components
+
+</DocLayout>

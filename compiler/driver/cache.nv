@@ -192,6 +192,16 @@ method markUsed(string executable) {
     tryWriteFile(executable + USE_SUFFIX, "")
 }
 
+method appModeFingerprint(map<string, string> options): string {
+    var parts = []
+    for (k in ["--window", "--app", "--serve", "--devtools", "--fallback", "--title", "--width", "--height"]) {
+        if (options.has(k)) {
+            parts.append(k + "=" + options[k])
+        }
+    }
+    return parts.join(";")
+}
+
 // Key for the fast-path run-cache manifest: covers the novusc version, target
 // platform, absolute source path, resolved project.nv, C compiler and flags.
 method fastKey(string source, string manifest, map<string, string> options): string {
@@ -200,7 +210,7 @@ method fastKey(string source, string manifest, map<string, string> options): str
     if (manifest != "") {
         absManifest = path.absolute(manifest)
     }
-    var identity = [VERSION, platform(), absSource, absManifest, cCompiler(options), cFlags(options), cLibraries(options)]
+    var identity = [VERSION, platform(), absSource, absManifest, cCompiler(options), cFlags(options), cLibraries(options), appModeFingerprint(options)]
     var digest = crypto.sha256(identity.join("\n"))
     return crypto.hex(digest).substring(0, KEY_LENGTH)
 }

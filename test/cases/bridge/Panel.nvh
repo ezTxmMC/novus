@@ -1,0 +1,21 @@
+<?nv
+ref string lastEvent = "none"
+ref integer sum = 0
+
+method compute(integer a, integer b) {
+    var res = callNative("calc.add", [a, b])
+    if (res["ok"]) {
+        sum = res["result"]
+    }
+}
+
+method onBridge(string event, object data) {
+    lastEvent = event + ":" + data
+}
+?>
+<section class="panel">
+    <p id="sum">Sum={sum}</p>
+    <p id="ev">Event={lastEvent}</p>
+    <p id="theme">Theme={bridgeState("theme")}</p>
+    <button @click="compute(19, 23)">Compute</button>
+</section>

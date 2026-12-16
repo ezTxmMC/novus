@@ -1,0 +1,62 @@
+package main
+
+import bridge
+import hardware
+import os
+import web
+import @Dashboard
+
+// Native desktop app showcasing:
+//   - .nvh running as a standalone native WebView executable (Linux, Windows,
+//     macOS, Android, iOS on x86_64 & arm64)
+//   - Unified nv <-> nvh bridge (commands, events, reactive shared state)
+//   - Direct native hardware access (CPU, memory, disks, GPUs, sensors, USB)
+//
+// Run as native desktop window:
+//   novusc run examples/native-app/main.nv
+// Or build standalone executable:
+//   novusc build examples/native-app/main.nv -o hw-monitor
+// Or run standalone Dashboard.nvh directly as a native executable:
+//   novusc build examples/native-app/Dashboard.nvh --window -o dashboard
+
+define class HardwareService {
+    method snapshot(): map<string, object> {
+        return {
+            "info": hardware.info(),
+            "disks": hardware.disks(),
+            "gpus": hardware.gpus(),
+            "temperatures": hardware.temperatures(),
+            "usb": hardware.usbDevices()
+        }
+    }
+
+    method beep(): bool {
+        return hardware.beep(660, 120)
+    }
+
+    method notify(string title, string body): bool {
+        return hardware.notify(title, body)
+    }
+}
+
+method main(array<string> args) {
+    bridge.expose("hw", HardwareService())
+    bridge.set("host", hardware.hostname())
+    bridge.set("platform", os.platform() + "/" + hardware.arch())
+
+    web.page("/", Dashboard())
+    web.tick(1000)
+
+    var serveOnly = false
+    for (a in args) {
+        if (a == "--serve") {
+            serveOnly = true
+        }
+    }
+    if (serveOnly) {
+        web.serve(web.port(8080))
+        return 0
+    }
+    web.window("Novus Hardware Monitor", 1024, 720, {"fallback": true})
+    return 0
+}

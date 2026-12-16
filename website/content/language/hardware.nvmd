@@ -1,0 +1,135 @@
+---
+title: "Native hardware access"
+description: "Direct system telemetry, Serial/GPIO/I2C/SPI peripherals, raw device ioctl/mmap, and desktop hardware"
+slug: "hardware"
+---
+<?nv
+import @components/DocLayout
+import @components/Callout
+?>
+<DocLayout slug={slug} title={title} description={description}>
+
+The `hardware` standard module exposes direct, native OS hardware APIs directly
+from Novus with no external dependencies. Its runtime implementation
+(`runtime/nv_hardware.h`) runs across Linux, Windows, macOS, Android and iOS on
+both `x86_64` and `arm64`.
+
+```nv
+package main
+
+import hardware
+
+method main {
+    var cpu = hardware.cpu()
+    var mem = hardware.memory()
+    println "${cpu["model"]} (${cpu["cores"]} cores, ${hardware.arch()})"
+    println "RAM used: ${mem["usedPercent"]}%"
+    println "CPU load: ${hardware.cpuUsage(200)}%"
+}
+```
+
+## System telemetry
+
+Inspect CPU, memory, storage, GPUs, batteries, thermal sensors, monitors, and
+network interfaces:
+
+| Function | Returns |
+| --- | --- |
+| `hardware.arch()` | `"x86_64"`, `"arm64"`, `"x86"`, `"arm"`, `"riscv64"` |
+| `hardware.endian()` | `"little"` or `"big"` |
+| `hardware.pageSize()` | OS virtual memory page size in bytes |
+| `hardware.hostname()` / `hardware.uptime()` | Host name and uptime in seconds |
+| `hardware.cpu()` | `{model, vendor, arch, cores, physicalCores, freqMHz, load1, load5, load15}` |
+| `hardware.cpuUsage(sampleMs)` | Live CPU utilization percentage (`0.0..100.0`) sampled over `sampleMs` |
+| `hardware.memory()` | `{total, free, available, used, swapTotal, swapFree, swapUsed, usedPercent}` |
+| `hardware.disks()` | Mounted filesystems with `{device, mount, fsType, total, free, available, used, usedPercent}` |
+| `hardware.gpus()` | Detected GPUs with `{name, vendor, vendorId, deviceId, driver, vramBytes}` |
+| `hardware.battery()` | `{present, charging, status, percent, voltageMv, currentMa, powerMw, cycleCount}` |
+| `hardware.temperatures()` | Thermal zones `[{name, label, celsius}]` |
+| `hardware.displays()` | Connected displays `[{name, width, height, refreshHz, primary, connected}]` |
+| `hardware.netInterfaces()` | NICs `[{name, mac, ipv4, ipv6, up, loopback, mtu, rxBytes, txBytes}]` |
+| `hardware.info()` | Combined snapshot of platform, arch, CPU, memory and battery |
+
+## Peripherals & embedded I/O
+
+Enumerate buses and communicate directly with hardware controllers:
+
+### Serial / UART
+
+```nv
+var ports = hardware.serialPorts()
+var fd = hardware.serialOpen("/dev/ttyUSB0", 115200)
+if (fd >= 0) {
+    hardware.serialConfig(fd, 115200, 8, "N", 1)
+    hardware.serialWrite(fd, "AT\r\n")
+    var reply = hardware.serialRead(fd, 128, 500)
+    hardware.serialClose(fd)
+}
+```
+
+### GPIO, I2C, SPI, PCI & USB
+
+| Subsystem | Functions |
+| --- | --- |
+| **PCI & USB** | `hardware.pciDevices()`, `hardware.usbDevices()` |
+| **Serial / UART** | `serialPorts()`, `serialOpen(port, baud)`, `serialConfig(...)`, `serialRead(...)`, `serialWrite(...)`, `serialClose(h)` |
+| **GPIO** | `gpioChips()`, `gpioOpen(chip, line, mode)`, `gpioRead(h)`, `gpioWrite(h, val)`, `gpioClose(h)` |
+| **I2C** | `i2cBuses()`, `i2cOpen(bus, addr)`, `i2cRead(h, n)`, `i2cWrite(h, data)`, `i2cWriteRead(h, tx, n)`, `i2cClose(h)` |
+| **SPI** | `spiDevices()`, `spiOpen(dev, mode, speedHz, bits)`, `spiTransfer(h, tx)`, `spiClose(h)` |
+
+## Low-level OS primitives (`dev`, `ioctl`, `mmap`/MMIO)
+
+For custom drivers, hardware registers, shared memory, or block/character
+devices:
+
+```nv
+// Create an anonymous read/write memory mapping and write a 32-bit register value
+var mem = hardware.mmapOpen("", 0, 4096, true)
+hardware.mmapWriteU32(mem, 0, 305419896)
+println hardware.mmapReadU32(mem, 0)
+hardware.mmapClose(mem)
+```
+
+- **Raw devices**: `devOpen(path, flags)` (`"r"`, `"w"`, `"rw"`, `"rw_nonblock"`, `"rw_sync"`), `devRead`, `devWrite`, `devSeek`, `devClose`.
+- **`ioctl` / `DeviceIoControl`**: `ioctlInt(h, req, arg)` and `ioctlBytes(h, req, data)`.
+- **Memory-mapped I/O**: `mmapOpen`, `mmapRead`, `mmapWrite`, volatile register accessors `mmapReadU8/U16/U32/U64` and `mmapWriteU8/U16/U32/U64`, `mmapSync`, `mmapClose`.
+
+## Desktop & user hardware
+
+Integrate directly with desktop OS features and HID controllers:
+
+```nv
+hardware.clipboardSet("Copied from Novus")
+println hardware.clipboardGet()
+hardware.notify("Build complete", "Compiled in 180 ms")
+hardware.beep(880, 120)
+```
+
+| Function | Purpose |
+| --- | --- |
+| `hardware.clipboardGet()` / `clipboardSet(text)` | System clipboard read and write |
+| `hardware.notify(title, body)` | Native OS desktop notification |
+| `hardware.audioDevices()` / `hardware.beep(freqHz, ms)` | Audio device enumeration and tone synthesis |
+| `hardware.inputDevices()` | Connected input devices |
+| `hardware.hidDevices()` / `hidOpen` / `hidRead` / `hidWrite` / `hidClose` | Raw USB/Bluetooth HID device access |
+
+## Error handling
+
+Every `hardware` call clears or updates the thread-local error slot. When a
+handle returns `-1` or a boolean call returns `false`, inspect
+`hardware.lastError()`:
+
+```nv
+var h = hardware.i2cOpen("/dev/i2c-1", 72)
+if (h < 0) {
+    println "I2C failed: ${hardware.lastError()}"
+}
+```
+
+<Callout type="note">
+Linux peripheral interfaces such as GPIO, I2C, SPI, and raw `/dev/*` devices
+respect normal OS permissions (e.g. `dialout`, `i2c`, `gpio`, or `plugdev`
+group membership).
+</Callout>
+
+</DocLayout>

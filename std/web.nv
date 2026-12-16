@@ -1,5 +1,6 @@
 package web
 
+import bridge
 import bytes
 import crypto
 import io
@@ -203,6 +204,10 @@ define class NvhGuard {
             target.tick()
             return true
         }
+        if (action == "bridge") {
+            target.onBridge(key, value)
+            return true
+        }
         return false
     }
 }
@@ -308,6 +313,33 @@ define class NvhComponent {
 
     // Runs every web.tick() interval while the page is open.
     method tick() {
+    }
+
+    // Runs when an event arrives through the nv <-> nvh bridge.
+    method onBridge(string event, object data) {
+    }
+
+    // Calls a native Novus command or exposed service ("ns.method") via bridge.
+    method callNative(string name, array args): map<string, object> {
+        return bridge.call(name, args)
+    }
+
+    method callNative(string name): map<string, object> {
+        return bridge.call(name, [])
+    }
+
+    // Emits an event to native Novus listeners and connected views.
+    method emitNative(string event, object data) {
+        bridge.emit(event, data)
+    }
+
+    // Reads or updates shared reactive state across nv <-> nvh.
+    method bridgeState(string key): object {
+        return bridge.get(key)
+    }
+
+    method setBridgeState(string key, object value) {
+        bridge.set(key, value)
     }
 
     // The id of the component in its page (the data-nv attribute).
@@ -587,6 +619,12 @@ define class NvhView {
         }
     }
 
+    method nvBridgeEvent(string event, object data) {
+        for (cid in comps) {
+            guarded(comps[cid], "bridge", event, data)
+        }
+    }
+
     // A browser event: {"c": id, "h": handler, "a": [args]} or a binding
     // {"c": id, "b": ref, "val": value}.
     // Hands an event to its component - a bound input or a handler call - and returns what went wrong, if anything.
@@ -705,8 +743,16 @@ method input(NvhView view, string cid, string name, object value): string {
 }
 
 // A whole HTML document for the view (head, styles, body); `live` adds the
-// script that connects it to the server.
+// script that connects it to the server (or native WebView when `nativeMode` is true).
 method document(NvhView view, bool live): string {
+    return documentWith(view, live, false)
+}
+
+method nativeDocument(NvhView view): string {
+    return documentWith(view, true, true)
+}
+
+method documentWith(NvhView view, bool live, bool nativeMode): string {
     var out = ["<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"]
     htmlInto(view.nvHead(), out)
     for (css in view.nvStyles()) {
@@ -715,10 +761,254 @@ method document(NvhView view, bool live): string {
     out.append("</head>\n<body>\n")
     out.append(html(view.nvRoot()))
     if (live) {
-        out.append("\n<script>window.nvView=\"" + view.nvId() + "\";" + client() + "</script>")
+        var modeFlag = ""
+        if (nativeMode) {
+            modeFlag = "window.nvNative=true;"
+        }
+        var initState = "window.nvInitState=" + json.stringify(bridge.state()) + ";"
+        out.append("\n<script>window.nvView=\"" + view.nvId() + "\";" + modeFlag + initState + client() + "</script>")
     }
     out.append("\n</body>\n</html>\n")
     return out.join("")
+}
+
+// --- native desktop / mobile window (WebKitGTK / WebView2 / WKWebView / JNI) ---
+
+method hasWindow(): bool native "nv_webview_available"
+method windowBackend(): string native "nv_webview_backend"
+method windowError(): string native "nv_webview_error"
+method windowOpen(): bool native "nv_webview_is_open"
+method wvCreate(string title, integer w, integer h, bool resizable, bool devtools): bool native "nv_webview_create"
+method wvSetHtml(string html): bool native "nv_webview_set_html"
+method wvNavigate(string url): bool native "nv_webview_navigate"
+method wvEval(string js): bool native "nv_webview_eval"
+method wvSetTitle(string title): bool native "nv_webview_set_title"
+method wvSetSize(integer w, integer h): bool native "nv_webview_set_size"
+method wvSetFullscreen(bool on): bool native "nv_webview_set_fullscreen"
+method wvMinimize(): bool native "nv_webview_minimize"
+method wvMaximize(): bool native "nv_webview_maximize"
+method wvClose(): bool native "nv_webview_close"
+method wvRun(object handler, integer tickMs): bool native "nv_webview_run"
+
+method setTitle(string title): bool {
+    return wvSetTitle(title)
+}
+
+method setSize(integer w, integer h): bool {
+    return wvSetSize(w, h)
+}
+
+method setFullscreen(bool on): bool {
+    return wvSetFullscreen(on)
+}
+
+method minimize(): bool {
+    return wvMinimize()
+}
+
+method maximize(): bool {
+    return wvMaximize()
+}
+
+method closeWindow(): bool {
+    return wvClose()
+}
+
+method eval(string js) {
+    if (windowOpen()) {
+        wvEval(js)
+        return
+    }
+    bridge.eval(js)
+}
+
+// Drives an active native WebView window: routes .nvh UI events, in-app page
+// navigation, and bidirectional bridge calls directly over native IPC.
+define class NvhNativeHost {
+    private NvhView activeView: get, set
+    private integer lastTick: get, set
+
+    method start(NvhView v) {
+        activeView = v
+        lastTick = nowMs()
+    }
+
+    method navigateTo(string target) {
+        var where = target
+        var query = ""
+        var q = target.indexOf("?")
+        if (q >= 0) {
+            where = target.substring(0, q)
+            query = target.substring(q + 1, target.length())
+        }
+        where = urlDecodePath(where)
+        var params = parseQuery(query)
+        var parts = segments(where)
+        for (route in routes) {
+            var captured = {}
+            if (matches(route[0], parts, captured)) {
+                for (key in captured) {
+                    params[key] = captured[key]
+                }
+                var next = NvhView()
+                next.nvStart(newViewId(), route[1].nvNew())
+                var root = next.nvRoot()
+                for (key in params) {
+                    guarded(root, "prop", key, params[key])
+                }
+                next.nvRefresh()
+                activeView = next
+                wvSetHtml(nativeDocument(activeView))
+                return
+            }
+        }
+    }
+
+    method pushUpdate(map<string, object> update) {
+        if (update.has("go")) {
+            var dest = text(update["go"])
+            if (dest.startsWith("/")) {
+                navigateTo(dest)
+                return
+            }
+        }
+        if (update["p"].length() > 0 || update["s"].length() > 0 || update.has("go") || update.has("error")) {
+            wvEval("window.__nvApply&&window.__nvApply(" + json.stringify(update) + ");")
+        }
+    }
+
+    method drainBridge() {
+        var changed = false
+        for (m in bridge.drain()) {
+            var kind = "" + m["t"]
+            if (kind == "eval") {
+                wvEval("" + m["js"])
+                continue
+            }
+            if (kind == "event") {
+                activeView.nvBridgeEvent("" + m["e"], m["d"])
+                changed = true
+            } else if (kind == "state" || kind == "statePatch") {
+                changed = true
+            }
+            wvEval("window.__nvBridgeRecv&&window.__nvBridgeRecv(" + json.stringify(m) + ");")
+        }
+        if (changed) {
+            pushUpdate(activeView.nvRefresh())
+        }
+    }
+
+    method onMessage(string raw) {
+        var msg = json.parseOr(raw, {})
+        if (typeOf(msg) != "map") {
+            return
+        }
+        if (msg.has("kind") && msg["kind"] == "nav") {
+            navigateTo(text(msg["url"]))
+            return
+        }
+        if (msg.has("kind") && msg["kind"] == "bridge") {
+            var reply = bridge.handleMessage(msg)
+            if (msg.has("t") && msg["t"] == "emit") {
+                activeView.nvBridgeEvent(text(msg["e"]), msg["d"])
+                pushUpdate(activeView.nvRefresh())
+            } else if (msg.has("t") && msg["t"] == "setState") {
+                pushUpdate(activeView.nvRefresh())
+            }
+            wvEval("window.__nvBridgeRecv&&window.__nvBridgeRecv(" + json.stringify(reply) + ");")
+            drainBridge()
+            return
+        }
+        var update = activeView.nvEvent(msg)
+        pushUpdate(update)
+        drainBridge()
+    }
+
+    method onTick() {
+        drainBridge()
+        if (tickEvery > 0 && nowMs() - lastTick >= tickEvery) {
+            lastTick = nowMs()
+            activeView.nvTickAll()
+            pushUpdate(activeView.nvRefresh())
+        }
+    }
+}
+
+// Opens a single component in a native desktop/mobile WebView window.
+method open(NvhComponent root, string title, integer width, integer height): bool {
+    return open(root, {"title": title, "width": width, "height": height})
+}
+
+method open(NvhComponent root, map<string, object> opts): bool {
+    routes = [[[], root]]
+    var title = root.nvName()
+    if (opts.has("title")) {
+        title = text(opts["title"])
+    }
+    var width = 1024
+    if (opts.has("width")) {
+        width = toInt(opts["width"])
+    }
+    var height = 720
+    if (opts.has("height")) {
+        height = toInt(opts["height"])
+    }
+    return window(title, width, height, opts)
+}
+
+// Launches the registered pages in a native desktop/mobile window (no HTTP server).
+method window(string title, integer width, integer height): bool {
+    return window(title, width, height, {})
+}
+
+method window(string title, integer width, integer height, map<string, object> opts): bool {
+    var resizable = true
+    if (opts.has("resizable")) {
+        resizable = toBool(opts["resizable"])
+    }
+    var devtools = false
+    if (opts.has("devtools")) {
+        devtools = toBool(opts["devtools"])
+    }
+    var fallback = false
+    if (opts.has("fallback")) {
+        fallback = toBool(opts["fallback"])
+    }
+    if (routes.length() == 0) {
+        eprintln "web: no pages registered for window() (call web.page(\"/\", ...) first)"
+        return false
+    }
+    if (wvCreate(title, width, height, resizable, devtools) == false) {
+        if (fallback) {
+            var p = port(8080)
+            if (opts.has("port")) {
+                p = toInt(opts["port"])
+            }
+            eprintln "web: native window unavailable (${windowError()}), falling back to http://localhost:${p}"
+            serve(p)
+            return true
+        }
+        eprintln "web: cannot open native window: ${windowError()}"
+        return false
+    }
+    var firstRoute = routes[0][1]
+    for (r in routes) {
+        if (r[0].length() == 0) {
+            firstRoute = r[1]
+            break
+        }
+    }
+    var v = NvhView()
+    v.nvStart(newViewId(), firstRoute.nvNew())
+    v.nvRefresh()
+    var host = NvhNativeHost()
+    host.start(v)
+    wvSetHtml(nativeDocument(v))
+    var loopTick = tickEvery
+    if (loopTick <= 0) {
+        loopTick = 50
+    }
+    return wvRun(host, loopTick)
 }
 
 // --- the server ----------------------------------------------------------------
@@ -755,6 +1045,7 @@ method serve(integer port) {
             serveSocket(server, s, conns)
         }
         flush(conns)
+        drainServerBridge(conns)
         if (tickEvery > 0 && nowMs() - lastTick >= tickEvery) {
             lastTick = nowMs()
             tickViews(conns)
@@ -777,7 +1068,7 @@ method pollTimeout(map<string, object> conns, integer lastTick): integer {
     if (tickEvery > 0) {
         wait = math.max(0, tickEvery - (nowMs() - lastTick))
     }
-    if (hasPendingOutput(conns) && wait > PENDING_POLL_MS) {
+    if ((hasPendingOutput(conns) || bridge.hasPending()) && wait > PENDING_POLL_MS) {
         return PENDING_POLL_MS
     }
     return wait
@@ -811,6 +1102,34 @@ method tickViews(map<string, object> conns) {
         }
     }
     pushAll("", conns)
+    flush(conns)
+}
+
+method drainServerBridge(map<string, object> conns) {
+    if (bridge.hasPending() == false) {
+        return
+    }
+    var changed = false
+    for (m in bridge.drain()) {
+        var kind = "" + m["t"]
+        if (kind == "event") {
+            for (vid in views) {
+                views[vid].nvBridgeEvent("" + m["e"], m["d"])
+            }
+            changed = true
+        } else if (kind == "state" || kind == "statePatch") {
+            changed = true
+        }
+        var frame = "data: " + json.stringify({"bridge": m}) + "\n\n"
+        for (key in conns) {
+            if (conns[key].live()) {
+                conns[key].output(conns[key].output() + frame)
+            }
+        }
+    }
+    if (changed) {
+        pushAll("", conns)
+    }
     flush(conns)
 }
 
@@ -931,6 +1250,14 @@ method dispatch(NvhConn conn, string verb, string target, string body, map<strin
         respond(conn, verb, HTTP_OK, "application/json", eventReply(body, conns))
         return 0
     }
+    if (where == "/_nvh/bridge") {
+        if (verb != "POST") {
+            respond(conn, verb, HTTP_NOT_ALLOWED, "text/plain", "method not allowed")
+            return 0
+        }
+        respond(conn, verb, HTTP_OK, "application/json", bridgeReply(body, conns))
+        return 0
+    }
     if (where == "/_nvh/live") {
         startLive(conn, params, conns)
         return 0
@@ -1024,7 +1351,26 @@ method eventReply(string body, map<string, object> conns): string {
     var vid = text(message["v"])
     var update = views[vid].nvEvent(message)
     pushAll(vid, conns)
+    drainServerBridge(conns)
     return json.stringify(update)
+}
+
+method bridgeReply(string body, map<string, object> conns): string {
+    var message = json.parseOr(body, {})
+    if (typeOf(message) != "map") {
+        return "{\"t\":\"error\",\"error\":\"invalid bridge payload\"}"
+    }
+    var reply = bridge.handleMessage(message)
+    if (message.has("t") && message["t"] == "emit") {
+        for (vid in views) {
+            views[vid].nvBridgeEvent(text(message["e"]), message["d"])
+        }
+        pushAll("", conns)
+    } else if (message.has("t") && message["t"] == "setState") {
+        pushAll("", conns)
+    }
+    drainServerBridge(conns)
+    return json.stringify(reply)
 }
 
 // GET /_nvh/live?v=<view>: the view's server-sent event stream.
@@ -1271,10 +1617,61 @@ method urlDecodeWith(string s, bool plusAsSpace): string {
 // page reloads itself.
 method client(): string {
     return "(function(){
-var V=window.nvView,queue=[],busy=false,pend={};
+var V=window.nvView,N=!!window.nvNative,queue=[],busy=false,pend={};
+var bseq=0,bwait={},blisten={},bstate=window.nvInitState||{},bslisten={};
 var keys={enter:'Enter',escape:'Escape',esc:'Escape',tab:'Tab',space:' ',up:'ArrowUp',down:'ArrowDown',left:'ArrowLeft',right:'ArrowRight',delete:'Delete',backspace:'Backspace'};
+function postNative(obj){
+var s=JSON.stringify(obj);
+if(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.novus){window.webkit.messageHandlers.novus.postMessage(s);return true;}
+if(window.chrome&&window.chrome.webview&&window.chrome.webview.postMessage){window.chrome.webview.postMessage(s);return true;}
+if(window.NovusAndroid&&window.NovusAndroid.postMessage){window.NovusAndroid.postMessage(s);return true;}
+return false;
+}
+function handleBridgeMsg(m){
+if(!m||!m.t)return;
+if(m.t==='reply'&&bwait[m.id]){var p=bwait[m.id];delete bwait[m.id];if(m.ok)p.resolve(m.result);else p.reject(new Error(m.error||'bridge error'));return;}
+if(m.t==='event'){(blisten[m.e]||[]).slice().forEach(function(fn){try{fn(m.d,m.e);}catch(e){console.error(e);}});return;}
+if(m.t==='state'){bstate[m.k]=m.v;(bslisten[m.k]||[]).slice().forEach(function(fn){try{fn(m.v,m.k);}catch(e){console.error(e);}});(bslisten['*']||[]).slice().forEach(function(fn){try{fn(m.v,m.k);}catch(e){console.error(e);}});return;}
+if(m.t==='statePatch'&&m.patch){Object.keys(m.patch).forEach(function(k){handleBridgeMsg({t:'state',k:k,v:m.patch[k]});});return;}
+if(m.t==='eval'&&m.js){try{(0,eval)(m.js);}catch(e){console.error('novus eval:',e);}return;}
+}
+window.__nvBridgeRecv=handleBridgeMsg;
+function sendBridge(msg){
+msg.kind='bridge';
+if(N){postNative(msg);return Promise.resolve(null);}
+return fetch('/_nvh/bridge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(msg)}).then(function(r){return r.json();}).then(function(d){handleBridgeMsg(d);return d;});
+}
+window.novus={
+isNative:N,
+state:bstate,
+invoke:function(name){
+var args=Array.prototype.slice.call(arguments,1);
+var id='r'+(++bseq);
+return new Promise(function(resolve,reject){
+bwait[id]={resolve:resolve,reject:reject};
+var msg={kind:'bridge',t:'invoke',id:id,name:name,args:args};
+if(N){if(!postNative(msg)){delete bwait[id];reject(new Error('native bridge unavailable'));}}
+else{fetch('/_nvh/bridge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(msg)}).then(function(r){return r.json();}).then(handleBridgeMsg,function(e){if(bwait[id]){delete bwait[id];reject(e);}});}
+});
+},
+emit:function(event,data){return sendBridge({t:'emit',e:event,d:data===undefined?'':data});},
+on:function(event,fn){if(!blisten[event])blisten[event]=[];blisten[event].push(fn);return function(){window.novus.off(event,fn);};},
+off:function(event,fn){if(!blisten[event])return;blisten[event]=blisten[event].filter(function(f){return f!==fn;});},
+getState:function(k){return k===undefined?Object.assign({},bstate):bstate[k];},
+setState:function(k,v){bstate[k]=v;return sendBridge({t:'setState',k:k,v:v});},
+onState:function(k,fn){if(!bslisten[k])bslisten[k]=[];bslisten[k].push(fn);return function(){bslisten[k]=bslisten[k].filter(function(f){return f!==fn;});};},
+listCommands:function(){
+var id='r'+(++bseq);
+return new Promise(function(resolve,reject){
+bwait[id]={resolve:resolve,reject:reject};
+var msg={kind:'bridge',t:'list',id:id};
+if(N){if(!postNative(msg)){delete bwait[id];reject(new Error('native bridge unavailable'));}}
+else{fetch('/_nvh/bridge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(msg)}).then(function(r){return r.json();}).then(handleBridgeMsg,function(e){if(bwait[id]){delete bwait[id];reject(e);}});}
+});
+}
+};
 function bkey(el){var b=JSON.parse(el.getAttribute('data-nv-bind'));return b[0]+' '+b[1];}
-function send(m){m.v=V;if(m.b){var k=m.c+' '+m.b;pend[k]=(pend[k]||0)+1;}queue.push(m);pump();}
+function send(m){m.v=V;if(m.b){var k=m.c+' '+m.b;pend[k]=(pend[k]||0)+1;}if(N){postNative(m);if(m.b)pend[m.c+' '+m.b]--;return;}queue.push(m);pump();}
 function pump(){
 if(busy||!queue.length)return;
 busy=true;
@@ -1284,6 +1681,8 @@ fetch('/_nvh/event',{method:'POST',headers:{'Content-Type':'application/json'},b
 .then(function(){if(m.b)pend[m.c+' '+m.b]--;busy=false;pump();});
 }
 function apply(d){
+if(!d)return;
+if(d.bridge){handleBridgeMsg(d.bridge);return;}
 if(d.reload){location.reload();return;}
 var bar=document.getElementById('nv-error');
 if(d.error){console.error('novus: '+d.error);if(!bar){bar=document.createElement('div');bar.id='nv-error';bar.setAttribute('style','position:fixed;left:1rem;right:1rem;bottom:1rem;padding:.75rem 1rem;background:#b3261e;color:#fff;font:14px/1.4 ui-monospace,monospace;border-radius:.5rem;z-index:2147483647;white-space:pre-wrap');document.body.appendChild(bar);}bar.textContent='Server error: '+d.error;}
@@ -1296,8 +1695,9 @@ var t=document.createElement('template');t.innerHTML=p[1];
 var n=t.content.firstElementChild;if(n)morph(el,n);
 });
 sync(document);
-if(d.go)location.href=d.go;
+if(d.go){if(N&&d.go.charAt(0)==='/')postNative({kind:'nav',url:d.go});else location.href=d.go;}
 }
+window.__nvApply=apply;
 function morph(a,b){
 if(a.nodeType!==b.nodeType||a.nodeName!==b.nodeName){a.parentNode.replaceChild(document.importNode(b,true),a);return;}
 if(a.nodeType!==1){if(a.nodeValue!==b.nodeValue)a.nodeValue=b.nodeValue;return;}
@@ -1325,6 +1725,7 @@ return el.value===undefined?null:el.value;
 document.addEventListener(type,function(e){
 var el=e.target;
 if(!el||!el.closest)return;
+if(N&&type==='click'){var a=el.closest('a[href]');if(a&&!a.hasAttribute('data-nv-click')){var hr=a.getAttribute('href')||'';if(hr.charAt(0)==='/'){e.preventDefault();postNative({kind:'nav',url:hr});return;}}}
 if((type==='input'||type==='change')&&el.hasAttribute('data-nv-bind')){
 var box=el.type==='checkbox',whole=box||el.type==='radio'||el.tagName==='SELECT';
 if(type===(whole?'change':'input')){var b=JSON.parse(el.getAttribute('data-nv-bind'));send({c:b[0],b:b[1],val:box?el.checked:el.value});}
@@ -1342,7 +1743,7 @@ send({c:spec[0],h:spec[1],a:(spec[2]||[]).map(function(a){return a&&a['$nv']==='
 });
 });
 sync(document);
-if(window.EventSource){
+if(!N&&window.EventSource){
 var es=new EventSource('/_nvh/live?v='+encodeURIComponent(V));
 es.onmessage=function(m){apply(JSON.parse(m.data));};
 es.onerror=function(){if(es.readyState===2)setTimeout(function(){location.reload();},500);};

@@ -69,7 +69,8 @@ method shellQuoteFor(string platform, string argument): string native "nv_os_she
 method env(string name): string native "nv_env"
 method setEnv(string name, string value): bool native "nv_os_set_env"
 method exit(integer code) native "nv_exit"                      // flushes stdout and stderr, ends the process even if a thread is blocked reading stdin
-method platform(): string native "nv_platform"                  // linux | macos | windows | unix
+method platform(): string native "nv_platform"                  // linux | macos | windows | android | ios | unix
+method arch(): string native "nv_arch"                          // x86_64 | arm64 | x86 | arm | riscv64 | unknown
 method args(): array<string> native "nv_args"
 method pid(): integer native "nv_os_pid"
 method time(): integer native "nv_os_time"                      // unix seconds

@@ -1,0 +1,32 @@
+package main
+
+import web
+
+// Render a 25,000-row escaped HTML dashboard page with status badges and totals.
+
+method main {
+    var parts = []
+    parts.append("<!doctype html><html><head><title>Dashboard</title></head><body><table><tbody>")
+    var active = 0
+    var i = 0
+    while (i < 25000) {
+        var isOn = (i % 3 != 0)
+        var badge = "idle"
+        var cls = "row idle"
+        if (isOn) {
+            active = active + 1
+            badge = "online"
+            cls = "row active"
+        }
+        var name = "Node #" + i + " worker"
+        if (i % 5 == 0) {
+            name = "Node #" + i + " <prod & \"eu\">"
+        }
+        var score = (i * 17 + 23) % 1000
+        parts.append("<tr class=\"" + cls + "\" data-id=\"" + i + "\"><td>" + web.escape(name) + "</td><td><span class=\"badge\">" + badge + "</span></td><td>" + score + "</td></tr>")
+        i = i + 1
+    }
+    parts.append("</tbody><tfoot><tr><td colspan=\"3\">Active: " + active + "</td></tr></tfoot></table></body></html>")
+    var doc = parts.join("")
+    println "" + doc.length() + " " + active
+}

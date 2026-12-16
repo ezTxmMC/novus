@@ -1,0 +1,8 @@
+emit rc: 0
+has NV_USE_WEBVIEW: true
+has NV_USE_BRIDGE: true
+has nv_webview_create: true
+has title literal: true
+build rc: 0
+binary exists: true
+binary non-empty: true

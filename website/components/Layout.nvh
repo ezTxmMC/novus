@@ -1,6 +1,6 @@
 <?nv
 prop string title = "Novus"
-prop string description = "Novus is a small, self-hosting programming language that compiles to portable C."
+prop string description = "Novus is a self-hosting programming language compiling to portable C, native desktop & mobile .nvh apps, OS threads, and direct hardware access."
 prop string section = ""
 prop string canonical = ""
 ?>

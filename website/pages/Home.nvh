@@ -3,16 +3,40 @@ import data
 
 method features(): array {
     return [
-        ["Self-hosting", "The compiler is written in Novus and compiles itself byte-identically. A checked-in C snapshot bootstraps everything.", "/docs/bootstrapping"],
-        ["Compiles to portable C", "Every program becomes one self-contained C file with an embedded runtime - hand it to any C compiler on any platform.", "/docs/architecture"],
-        ["No dependencies", "A C compiler is all you need. No LLVM, no runtime to install, no package manager to set up first.", "/docs/installation"],
-        ["Familiar syntax", "Classes, interfaces, enums, overloading, string interpolation and cascades (a..b()..c) - type inference where it helps.", "/docs/language/basics"],
-        ["Batteries included", "Files, processes, JSON, HTTP, math, time and more are built in: import a module by name, nothing to install.", "/docs/language/modules"],
-        ["Web in Novus", "HTML with Novus (.nvh), Markdown with Novus (.nvmd) and Tailwind: this very site is built with them.", "/docs/web/components"]
+        ["Self-hosting fixpoint", "The compiler is written in Novus and compiles itself byte-identically from a checked-in C snapshot. Only dependency: cc.", "/docs/bootstrapping"],
+        ["Native speed & OS threads", "Compiles to portable single-file C with NaN-boxing, bump-pointer TLABs, and real OS & virtual threads across 6 benchmark categories.", "/benchmarks"],
+        ["Native desktop & mobile apps", "Compile .nvh UI directly into standalone native binaries using WebKitGTK, WebView2, WKWebView, or Android JNI - zero Electron bloat.", "/docs/web/native-apps"],
+        ["Bidirectional nv <-> nvh bridge", "Expose Novus services, stream thread-safe events from OS threads, and sync reactive state over direct WebView IPC or HTTP/SSE.", "/docs/web/native-bridge"],
+        ["Direct native hardware access", "Built-in std/hardware: CPU/GPU/RAM/thermal telemetry, Serial/UART, GPIO, I2C, SPI, mmap/MMIO, clipboard, audio, and HID.", "/docs/language/hardware"],
+        ["Batteries included & inline C", "Classes, interfaces, enums, cascades (..), raw c { ... } blocks, 32 built-in std modules, .nvmd Markdown, and Tailwind 4.3.", "/docs/language/modules"]
     ]
 }
+
+method catId(map cat): string {
+    return cat["id"]
+}
+
+method catTitle(map cat): string {
+    return cat["title"]
+}
+
+method catDesc(map cat): string {
+    return cat["description"]
+}
+
+method catCount(map cat): integer {
+    return data.benchWorkloadsIn(cat["id"]).length()
+}
+
+method novusSpeedWins(): integer {
+    return data.winsOf(data.benchWins("ms"), "novus")
+}
+
+method novusMemWins(): integer {
+    return data.winsOf(data.benchWins("mb"), "novus")
+}
 ?>
-<Layout title="A language that compiles itself" section="home">
+<Layout title="A self-hosting language for native speed, apps & hardware" section="home">
     <section class="relative overflow-hidden border-b border-ink-700/70">
         <div class="glow-blob top-[-8rem] left-[-6rem] h-80 w-80 bg-primary-600/25" aria-hidden="true"></div>
         <div class="glow-blob right-[-5rem] bottom-[-6rem] h-72 w-72 bg-accent-600/20 [animation-direction:alternate-reverse]" aria-hidden="true"></div>
@@ -20,19 +44,21 @@ method features(): array {
             <div class="rise">
                 <p class="inline-flex items-center gap-2 rounded-full border border-primary-500/40 bg-primary-500/10 px-3 py-1 font-mono text-xs text-primary-200">
                     <span class="live-dot size-1.5 rounded-full bg-accent-400"></span>
-                    novusc {data.compilerVersion()}
+                    novusc {data.compilerVersion()} · self-hosting · native GUI &amp; hardware
                 </p>
                 <h1 class="rise mt-6 [--rise-delay:100ms] text-5xl leading-[1.05] font-semibold tracking-tight text-ink-50 sm:text-6xl">
                     A language that<br>
                     <span class="bg-gradient-to-r from-primary-300 via-accent-300 to-secondary-300 bg-clip-text text-transparent">compiles itself</span>
                 </h1>
-                <p class="mt-6 max-w-xl text-lg leading-relaxed text-ink-300">Novus is a small, self-hosting programming language. Its compiler is written in Novus, emits portable C and reproduces itself byte for byte. All you need to build it is a C compiler.</p>
+                <p class="mt-6 max-w-xl text-lg leading-relaxed text-ink-300">Novus compiles to portable single-file C, reproduces its own compiler byte for byte, and builds standalone native desktop &amp; mobile <code class="rounded border border-ink-700 bg-ink-800 px-1.5 font-mono text-base text-accent-200">.nvh</code> apps with real OS threads and direct hardware access. All you need is a C compiler.</p>
                 <div class="rise mt-8 flex flex-wrap gap-3 [--rise-delay:250ms]">
                     <a href="/docs/introduction" class="shine rounded-lg bg-gradient-to-r from-primary-500 to-secondary-500 px-5 py-2.5 text-sm font-medium text-white no-underline shadow-glow transition hover:brightness-110 hover:text-white">Get started</a>
+                    <a href="/benchmarks" class="rounded-lg border border-primary-500/50 bg-primary-500/10 px-5 py-2.5 text-sm font-medium text-primary-200 no-underline transition hover:border-primary-400 hover:bg-primary-500/20 hover:text-ink-50">Explore {data.benchWorkloads().length()} benchmarks</a>
                     <a href="/examples" class="rounded-lg border border-ink-600 px-5 py-2.5 text-sm font-medium text-ink-100 no-underline transition hover:border-primary-400 hover:text-ink-50">Browse {data.examples().length()} examples</a>
                 </div>
                 <dl class="mt-12 flex flex-wrap gap-x-10 gap-y-6">
-                    <div><dt class="eyebrow">examples</dt><dd class="font-mono text-2xl font-semibold text-ink-50">{data.examples().length()}</dd></div>
+                    <div><dt class="eyebrow">benchmarks</dt><dd class="font-mono text-2xl font-semibold text-ink-50">{data.benchWorkloads().length()}</dd></div>
+                    <div><dt class="eyebrow">std modules</dt><dd class="font-mono text-2xl font-semibold text-ink-50">32</dd></div>
                     <div><dt class="eyebrow">lines of compiler</dt><dd class="font-mono text-2xl font-semibold text-ink-50">{data.compilerKiloLines()}</dd></div>
                     <div><dt class="eyebrow">dependency</dt><dd class="font-mono text-2xl font-semibold text-ink-50">cc</dd></div>
                 </dl>
@@ -48,7 +74,13 @@ method features(): array {
     </section>
 
     <section class="mx-auto max-w-[90rem] px-4 py-20 sm:px-6 lg:px-8" aria-labelledby="why">
-        <h2 id="why" class="text-3xl font-semibold tracking-tight text-ink-50">Why Novus</h2>
+        <div class="flex flex-wrap items-end justify-between gap-4">
+            <div>
+                <p class="eyebrow">Flagship capabilities</p>
+                <h2 id="why" class="mt-1 text-3xl font-semibold tracking-tight text-ink-50">Why Novus</h2>
+            </div>
+            <a href="/docs/introduction" class="text-sm">Read the full overview →</a>
+        </div>
         <ul class="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             {#for feature in features()}
                 <li>
@@ -59,6 +91,44 @@ method features(): array {
                 </li>
             {/for}
         </ul>
+    </section>
+
+    <section class="border-y border-ink-700/70 bg-ink-900/40">
+        <div class="mx-auto grid max-w-[90rem] items-center gap-10 px-4 py-20 sm:px-6 lg:grid-cols-2 lg:px-8">
+            <div>
+                <p class="eyebrow">Native GUI · Bridge · Hardware</p>
+                <h2 class="mt-1 text-3xl font-semibold tracking-tight text-ink-50">Desktop &amp; mobile apps in one binary</h2>
+                <p class="mt-4 text-ink-300">Ship interactive <code class="rounded border border-ink-700 bg-ink-800 px-1.5 font-mono text-sm text-accent-200">.nvh</code> interfaces as standalone native executables on Linux, Windows, macOS, Android, and iOS. Expose backend Novus services through <code class="rounded border border-ink-700 bg-ink-800 px-1.5 font-mono text-sm text-accent-200">bridge</code>, query live hardware sensors with <code class="rounded border border-ink-700 bg-ink-800 px-1.5 font-mono text-sm text-accent-200">hardware</code>, and push updates straight from background OS threads.</p>
+                <div class="mt-6 flex flex-wrap gap-5 text-sm">
+                    <a href="/docs/web/native-apps">Native apps →</a>
+                    <a href="/docs/web/native-bridge">Native bridge →</a>
+                    <a href="/docs/language/hardware">Hardware API →</a>
+                </div>
+            </div>
+            <Code code={data.nativeAppSource()} lang="nv" />
+        </div>
+    </section>
+
+    <section class="mx-auto max-w-[90rem] px-4 py-20 sm:px-6 lg:px-8" aria-labelledby="perf">
+        <div class="flex flex-wrap items-end justify-between gap-4">
+            <div>
+                <p class="eyebrow">Measured against C++, Rust, Go, Crystal, Java, Node &amp; Python</p>
+                <h2 id="perf" class="mt-1 text-3xl font-semibold tracking-tight text-ink-50">Categorized benchmarks</h2>
+                <p class="mt-2 max-w-2xl text-sm text-ink-400">Every workload is implemented in all eight languages and verified for byte-identical output. Novus currently leads in <strong class="font-mono text-primary-200">{novusSpeedWins()}</strong> speed categories/workloads and <strong class="font-mono text-primary-200">{novusMemWins()}</strong> memory footprints across {data.benchWorkloads().length()} tests.</p>
+            </div>
+            <a href="/benchmarks" class="text-sm">Open full benchmark suite →</a>
+        </div>
+        <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {#for cat in data.benchCategories()}
+                <a href="/benchmarks#cat-{catId(cat)}" class="card block no-underline">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="font-mono text-sm font-semibold text-primary-200">{catTitle(cat)}</span>
+                        <span class="rounded-full border border-ink-700 bg-ink-950/70 px-2 py-0.5 font-mono text-[11px] text-ink-400">{catCount(cat)} tests</span>
+                    </div>
+                    <p class="mt-2 text-xs leading-relaxed text-ink-400">{catDesc(cat)}</p>
+                </a>
+            {/for}
+        </div>
     </section>
 
     <section class="border-y border-ink-700/70 bg-ink-900/40">

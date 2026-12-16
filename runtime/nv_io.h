@@ -247,13 +247,21 @@ static nv nv_exit(nv code) {
 static nv nv_platform(void) {
 #if defined(_WIN32)
     return nv_str("windows");
+#elif defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
+    return nv_str("ios");
 #elif defined(__APPLE__)
     return nv_str("macos");
+#elif defined(__ANDROID__)
+    return nv_str("android");
 #elif defined(__linux__)
     return nv_str("linux");
 #else
     return nv_str("unix");
 #endif
+}
+
+static nv nv_arch(void) {
+    return nv_str(nv_arch_cstr());
 }
 
 

@@ -1,0 +1,202 @@
+package core
+
+import bits
+import bytes
+import json
+import math
+import net
+import os
+
+// Real Minecraft Server List Ping (SLP) client over TCP (Protocol 1.7–1.21+).
+// Connects to a live Paper / Purpur / Velocity server and returns:
+//   {
+//     "online": true/false,
+//     "playersOnline": integer,
+//     "playersMax": integer,
+//     "players": [{"name": "...", "id": "..."}, ...],
+//     "version": "Paper 1.21.4",
+//     "motd": "...",
+//     "latencyMs": integer
+//   }
+
+method mcVarInt(integer value): string {
+    var v = value
+    var out = []
+    while (true) {
+        var b = v & 127
+        v = bits.ushr(v, 7)
+        if (v != 0) {
+            b = b | 128
+        }
+        out.append(chr(b))
+        if (v == 0) {
+            break
+        }
+    }
+    return bytes.join(out)
+}
+
+method mcReadVarInt(string buf, integer offset): array<integer> {
+    var value = 0
+    var shift = 0
+    var pos = offset
+    var n = bytes.size(buf)
+    while (pos < n && shift < 35) {
+        var b = bytes.u8(buf, pos)
+        pos = pos + 1
+        value = value | ((b & 127) << shift)
+        if ((b & 128) == 0) {
+            return [value, pos]
+        }
+        shift = shift + 7
+    }
+    return [-1, pos]
+}
+
+method mcPackString(string s): string {
+    return mcVarInt(bytes.size(s)) + s
+}
+
+method mcPacket(integer packetId, string payload): string {
+    var body = mcVarInt(packetId) + payload
+    return mcVarInt(bytes.size(body)) + body
+}
+
+method mcPortBytes(integer port): string {
+    var hi = bits.ushr(port, 8) & 255
+    var lo = port & 255
+    return chr(hi) + chr(lo)
+}
+
+method mcExtractMotd(object desc): string {
+    if (typeOf(desc) == "string") {
+        return desc
+    }
+    if (typeOf(desc) == "map") {
+        if (desc.has("text") && typeOf(desc["text"]) == "string" && desc["text"] != "") {
+            return desc["text"]
+        }
+    }
+    return ""
+}
+
+// Performs a real non-blocking Minecraft Server List Ping against host:port.
+method pingMinecraftServer(string host, integer port, integer timeoutMs): map<string, object> {
+    var fail = {
+        "online": false,
+        "playersOnline": 0,
+        "playersMax": 0,
+        "players": [],
+        "version": "",
+        "motd": "",
+        "latencyMs": 0
+    }
+    var t0 = os.clock()
+    var sock = net.connect(host, port)
+    if (sock < 0) {
+        return fail
+    }
+
+    // Build Handshake (ID 0x00, protocol 769 / 1.21.4, host, port, nextState=1 Status) + Status Request (0x00)
+    var hsPayload = mcVarInt(769) + mcPackString(host) + mcPortBytes(port) + mcVarInt(1)
+    var req = mcPacket(0, hsPayload) + mcPacket(0, "")
+    var sent = net.send(sock, req)
+    if (sent <= 0 || net.failed()) {
+        net.close(sock)
+        return fail
+    }
+
+    // Read response packet
+    var chunks = []
+    var totalLen = 0
+    var expectedTotal = -1
+    var deadline = os.clock() + (timeoutMs / 1000.0)
+    while (os.clock() < deadline) {
+        var r = net.poll([sock], 40)
+        if (r.length() == 0) {
+            if (expectedTotal > 0 && totalLen >= expectedTotal) {
+                break
+            }
+            continue
+        }
+        var data = net.recv(sock, 16384)
+        var sz = bytes.size(data)
+        if (sz <= 0) {
+            if (net.again()) {
+                continue
+            }
+            break
+        }
+        chunks.append(data)
+        totalLen = totalLen + sz
+        var joined = bytes.join(chunks)
+        var pktLen = mcReadVarInt(joined, 0)
+        if (pktLen[0] > 0) {
+            expectedTotal = pktLen[1] + pktLen[0]
+            if (totalLen >= expectedTotal) {
+                break
+            }
+        }
+    }
+    net.close(sock)
+
+    if (totalLen == 0) {
+        return fail
+    }
+    var buf = bytes.join(chunks)
+    var r1 = mcReadVarInt(buf, 0)
+    if (r1[0] <= 0) {
+        return fail
+    }
+    var r2 = mcReadVarInt(buf, r1[1])
+    if (r2[0] != 0) {
+        return fail
+    }
+    var r3 = mcReadVarInt(buf, r2[1])
+    var jsonLen = r3[0]
+    var jsonStart = r3[1]
+    if (jsonLen <= 0 || jsonStart + jsonLen > bytes.size(buf)) {
+        return fail
+    }
+    var jsonText = bytes.slice(buf, jsonStart, jsonStart + jsonLen)
+    var parsed = json.parseOr(jsonText, {})
+    if (typeOf(parsed) != "map") {
+        return fail
+    }
+
+    var pOnline = 0
+    var pMax = 0
+    var pSample = []
+    if (parsed.has("players") && typeOf(parsed["players"]) == "map") {
+        var pm = parsed["players"]
+        if (pm.has("online")) { pOnline = pm["online"] }
+        if (pm.has("max")) { pMax = pm["max"] }
+        if (pm.has("sample") && typeOf(pm["sample"]) == "array") {
+            for (entry in pm["sample"]) {
+                if (typeOf(entry) == "map" && entry.has("name")) {
+                    var uid = ""
+                    if (entry.has("id")) { uid = "" + entry["id"] }
+                    pSample.append({"name": "" + entry["name"], "id": uid})
+                }
+            }
+        }
+    }
+    var ver = ""
+    if (parsed.has("version") && typeOf(parsed["version"]) == "map" && parsed["version"].has("name")) {
+        ver = "" + parsed["version"]["name"]
+    }
+    var motd = ""
+    if (parsed.has("description")) {
+        motd = mcExtractMotd(parsed["description"])
+    }
+    var lat = math.floor((os.clock() - t0) * 1000.0)
+    return {
+        "online": true,
+        "playersOnline": pOnline,
+        "playersMax": pMax,
+        "players": pSample,
+        "version": ver,
+        "motd": motd,
+        "latencyMs": lat
+    }
+}

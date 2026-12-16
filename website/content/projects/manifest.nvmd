@@ -16,9 +16,13 @@ comments allowed:
 ```nv
 project "github.com/ezTxmMC/app"          // module path: how others import it
 version "0.1.0"
-main "main.nv"                            // entry file (default main.nv)
+main "main.nv"                            // entry file (default main.nv; may be a .nvh file)
 lib "lib.nv"                              // entry when used as a dependency
 output "app"                              // executable name
+mode "window"                             // optional: "window" or "serve" for .nvh entries
+title "My Novus App"                      // optional: native window title
+width "1200"                              // optional: native window width in px
+height "800"                              // optional: native window height in px
 novus "0.1.0-pre.alpha.3"                 // minimum compiler version
 
 require "github.com/user/geo" "v1.2.0"    // dependency
@@ -34,6 +38,9 @@ replace "github.com/user/geo" "../geo"    // use a local checkout instead
 | `main` | entry file for the application (default `main.nv`) |
 | `lib` | entry file when this project is imported (default: `main`) |
 | `output` | binary name for `novusc build` (default: last path segment) |
+| `mode` | entry mode for `.nvh` projects: `"window"` (native GUI executable) or `"serve"` (HTTP server) |
+| `title` | default window title in `"window"` mode |
+| `width` / `height` | default window dimensions in pixels for `"window"` mode |
 | `novus` | minimum compiler version, informational |
 | `require` | dependency: module path plus git tag, branch, commit or `latest` |
 | `replace` | develop against a local directory instead of fetching |

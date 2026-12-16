@@ -1,0 +1,144 @@
+package core
+
+import hardware
+import math
+import os
+
+// Live native host hardware telemetry collector backed by std/hardware.
+
+define class HostTelemetry {
+    private string hostname: get, set
+    private string platform: get, set
+    private string arch: get, set
+    private string cpuModel: get, set
+    private integer cpuCores: get, set
+    private integer physicalCores: get, set
+    private float cpuFreqMhz: get, set
+    private float cpuLoad1: get, set
+    private float cpuUsagePct: get, set
+    private integer ramTotalMb: get, set
+    private integer ramUsedMb: get, set
+    private integer ramAvailMb: get, set
+    private float ramUsedPct: get, set
+    private integer swapTotalMb: get, set
+    private integer swapUsedMb: get, set
+    private float maxTempC: get, set
+    private float uptimeSec: get, set
+    private integer pageSize: get, set
+    private array<map<string, object>> disks: get, set
+    private array<map<string, object>> gpus: get, set
+    private array<map<string, object>> temps: get, set
+    private array<map<string, object>> nics: get, set
+    private array<map<string, object>> displays: get, set
+    private integer usbCount: get, set
+    private integer pciCount: get, set
+    private map<string, object> battery: get, set
+
+    construct() {
+        hostname = "localhost"
+        platform = os.platform()
+        arch = hardware.arch()
+        cpuModel = "Detecting..."
+        cpuCores = 1
+        physicalCores = 1
+        cpuFreqMhz = 0.0
+        cpuLoad1 = 0.0
+        cpuUsagePct = 0.0
+        ramTotalMb = 4096
+        ramUsedMb = 0
+        ramAvailMb = 4096
+        ramUsedPct = 0.0
+        swapTotalMb = 0
+        swapUsedMb = 0
+        maxTempC = 0.0
+        uptimeSec = 0.0
+        pageSize = hardware.pageSize()
+        disks = []
+        gpus = []
+        temps = []
+        nics = []
+        displays = []
+        usbCount = 0
+        pciCount = 0
+        battery = {"present": false, "status": "none", "percent": -1.0}
+    }
+
+    method refresh(bool fullScan) {
+        hostname = hardware.hostname()
+        platform = os.platform()
+        arch = hardware.arch()
+        uptimeSec = hardware.uptime()
+
+        var c = hardware.cpu()
+        cpuModel = "" + c["model"]
+        cpuCores = c["cores"]
+        physicalCores = c["physicalCores"]
+        cpuFreqMhz = c["freqMHz"]
+        cpuLoad1 = c["load1"]
+
+        var m = hardware.memory()
+        ramTotalMb = math.floor(m["total"] / 1048576)
+        ramUsedMb = math.floor(m["used"] / 1048576)
+        ramAvailMb = math.floor(m["available"] / 1048576)
+        ramUsedPct = m["usedPercent"]
+        swapTotalMb = math.floor(m["swapTotal"] / 1048576)
+        swapUsedMb = math.floor(m["swapUsed"] / 1048576)
+
+        // Approximate instant CPU % smoothly without blocking the UI loop;
+        // explicit sampleUsage() does a hardware.cpuUsage(60) measurement.
+        var loadPct = (cpuLoad1 / math.max(1, cpuCores)) * 100.0
+        if (loadPct > 100.0) {
+            loadPct = 100.0
+        }
+        if (loadPct > 0.0) {
+            cpuUsagePct = loadPct
+        }
+
+        temps = hardware.temperatures()
+        var topT = 0.0
+        for (t in temps) {
+            var tc = t["celsius"]
+            if (tc > topT && tc < 130.0) {
+                topT = tc
+            }
+        }
+        maxTempC = topT
+        battery = hardware.battery()
+
+        if (fullScan) {
+            disks = hardware.disks()
+            gpus = hardware.gpus()
+            nics = hardware.netInterfaces()
+            displays = hardware.displays()
+            usbCount = hardware.usbDevices().length()
+            pciCount = hardware.pciDevices().length()
+        }
+    }
+
+    method sampleCpuNow(): float {
+        cpuUsagePct = hardware.cpuUsage(50)
+        return cpuUsagePct
+    }
+
+    method toMap(): map<string, object> {
+        return {
+            "hostname": hostname,
+            "platform": platform,
+            "arch": arch,
+            "cpuModel": cpuModel,
+            "cpuCores": cpuCores,
+            "physicalCores": physicalCores,
+            "cpuFreqMhz": cpuFreqMhz,
+            "cpuLoad1": cpuLoad1,
+            "cpuUsagePct": cpuUsagePct,
+            "ramTotalMb": ramTotalMb,
+            "ramUsedMb": ramUsedMb,
+            "ramAvailMb": ramAvailMb,
+            "ramUsedPct": ramUsedPct,
+            "maxTempC": maxTempC,
+            "uptimeSec": uptimeSec,
+            "usbCount": usbCount,
+            "pciCount": pciCount
+        }
+    }
+}

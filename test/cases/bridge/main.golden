@@ -1,0 +1,33 @@
+calc.add: ok=true result=42
+hello: ok=true result=Hello, Novus!
+calc.boom trapped: ok=false hasError=true
+missing cmd: ok=false
+initial html: <section class="panel" data-nv="c1">
+    <p id="sum">Sum=0</p>
+    <p id="ev">Event=none</p>
+    <p id="theme">Theme=dark</p>
+    <button data-nv-click="[&quot;c1&quot;,&quot;compute&quot;,[19,23],&quot;&quot;]">Compute</button>
+</section>
+after compute: <section class="panel" data-nv="c1">
+    <p id="sum">Sum=42</p>
+    <p id="ev">Event=none</p>
+    <p id="theme">Theme=dark</p>
+    <button data-nv-click="[&quot;c1&quot;,&quot;compute&quot;,[19,23],&quot;&quot;]">Compute</button>
+</section>
+wire invoke: id=r1 ok=true result=15
+sink log: ping:42
+wire list has calc.add: true
+wire list has hello: true
+nativeDoc has nvNative: true
+nativeDoc has initState: true
+nativeDoc has window.novus: true
+after onBridge: <section class="panel" data-nv="c1">
+    <p id="sum">Sum=42</p>
+    <p id="ev">Event=sensor:98.6</p>
+    <p id="theme">Theme=dark</p>
+    <button data-nv-click="[&quot;c1&quot;,&quot;compute&quot;,[19,23],&quot;&quot;]">Compute</button>
+</section>
+thread queued count: 2
+thread msg0: event bg:done=ok-from-thread
+thread msg1: state worker=finished
+backend valid: true

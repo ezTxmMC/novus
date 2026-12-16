@@ -1,0 +1,109 @@
+package main
+
+import bridge
+import json
+import thread
+import web
+import @Panel
+
+define class CalcService {
+    method add(integer a, integer b): integer {
+        return a + b
+    }
+
+    method greet(string name): string {
+        return "Hello, " + name + "!"
+    }
+
+    method boom(): integer {
+        var xs = [1]
+        return xs[9]
+    }
+}
+
+define class EventSink {
+    private array<string> log: get
+
+    construct() {
+        log = []
+    }
+
+    method onPing(object payload) {
+        log.append("ping:" + payload)
+    }
+}
+
+method bgEmit(string msg): bool {
+    bridge.emit("bg:done", msg)
+    bridge.set("worker", "finished")
+    return true
+}
+
+method main {
+    var calc = CalcService()
+    var sink = EventSink()
+
+    // 1. Expose service & register direct command
+    bridge.expose("calc", calc)
+    bridge.register("hello", calc, "greet")
+    bridge.on("ui:ping", sink, "onPing")
+
+    // 2. Direct .nv -> service calls + error trapping
+    var r1 = bridge.call("calc.add", [17, 25])
+    println "calc.add: ok=" + r1["ok"] + " result=" + r1["result"]
+
+    var r2 = bridge.call("hello", ["Novus"])
+    println "hello: ok=" + r2["ok"] + " result=" + r2["result"]
+
+    var r3 = bridge.call("calc.boom", [])
+    println "calc.boom trapped: ok=" + r3["ok"] + " hasError=" + (r3["error"].length() > 0)
+
+    var r4 = bridge.call("missing.cmd", [])
+    println "missing cmd: ok=" + r4["ok"]
+
+    // 3. Shared reactive state + native document injection
+    bridge.set("theme", "dark")
+    bridge.drain() // clear queue before protocol tests
+
+    var v = web.view(Panel())
+    println "initial html: " + web.render(v)
+
+    // 4. .nvh calling native .nv service via callNative
+    web.trigger(v, "c1", "compute", [19, 23])
+    println "after compute: " + web.render(v)
+
+    // 5. Wire protocol handleMessage (invoke, emit, setState, getState, list)
+    var invReply = bridge.handleMessage({"t": "invoke", "id": "r1", "name": "calc.add", "args": [10, 5]})
+    println "wire invoke: id=" + invReply["id"] + " ok=" + invReply["ok"] + " result=" + invReply["result"]
+
+    bridge.handleMessage({"t": "emit", "e": "ui:ping", "d": "42"})
+    println "sink log: " + sink.log().join(",")
+
+    var listReply = bridge.handleMessage({"t": "list", "id": "r2"})
+    println "wire list has calc.add: " + listReply["result"].contains("calc.add")
+    println "wire list has hello: " + listReply["result"].contains("hello")
+
+    // 6. Native document contains unified window.novus & nvNative flag
+    var natDoc = web.nativeDocument(v)
+    println "nativeDoc has nvNative: " + natDoc.contains("window.nvNative=true;")
+    println "nativeDoc has initState: " + natDoc.contains("window.nvInitState={\"theme\":\"dark\"};")
+    println "nativeDoc has window.novus: " + natDoc.contains("window.novus={")
+
+    // 7. Bridge event delivered to .nvh component onBridge()
+    v.nvBridgeEvent("sensor", "98.6")
+    v.nvRefresh()
+    println "after onBridge: " + web.render(v)
+
+    // 8. Background OS thread pushing events & state safely
+    bridge.drain()
+    var task = thread bgEmit("ok-from-thread")
+    await task
+    var queued = bridge.drain()
+    println "thread queued count: " + queued.length()
+    println "thread msg0: " + queued[0]["t"] + " " + queued[0]["e"] + "=" + queued[0]["d"]
+    println "thread msg1: " + queued[1]["t"] + " " + queued[1]["k"] + "=" + queued[1]["v"]
+
+    // 9. Native WebView backend probe
+    var bk = web.windowBackend()
+    println "backend valid: " + (bk == "webkitgtk" || bk == "webview2" || bk == "wkwebview-macos" || bk == "wkwebview-ios" || bk == "android-webview" || bk == "none")
+}

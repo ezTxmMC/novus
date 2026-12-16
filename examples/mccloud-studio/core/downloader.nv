@@ -1,0 +1,268 @@
+package core
+
+import json
+import math
+import os
+import path
+
+// Real Minecraft server JAR downloader using current Fill v3 APIs:
+//   - Paper / Velocity / Folia : https://fill.papermc.io/v3
+//   - Leaf                     : https://dl.leafmc.one/v3
+//   - Purpur                   : https://api.purpurmc.org/v2
+// Plus local JAR import and host Java runtime detection.
+
+private final USER_AGENT = "NovusCloud-Studio/1.0.0 (https://github.com/ezTxmMC/novus)"
+
+method detectJavaInfo(string javaBin): map<string, object> {
+    var bin = javaBin.trim()
+    if (bin == "") {
+        bin = "java"
+    }
+    var res = os.run(os.shellQuote(bin) + " -version 2>&1")
+    if (res["code"] != 0) {
+        return {"available": false, "bin": bin, "version": "Not installed"}
+    }
+    var lines = ("" + res["output"]).split("\n")
+    var first = "Java detected"
+    if (lines.length() > 0 && lines[0].trim() != "") {
+        first = lines[0].trim()
+    }
+    return {"available": true, "bin": bin, "version": first}
+}
+
+method httpFetchText(string url): string {
+    var res = os.run("curl -fsSL -H " + os.shellQuote("User-Agent: " + USER_AGENT) + " --connect-timeout 10 --max-time 30 " + os.shellQuote(url) + " 2>/dev/null")
+    if (res["code"] != 0) {
+        return ""
+    }
+    return "" + res["output"]
+}
+
+method httpDownloadFile(string url, string dstPath): bool {
+    var tmp = dstPath + ".part"
+    var res = os.run("curl -fsSL -H " + os.shellQuote("User-Agent: " + USER_AGENT) + " --connect-timeout 15 --max-time 240 -o " + os.shellQuote(tmp) + " " + os.shellQuote(url) + " 2>&1")
+    if (res["code"] != 0 || os.isFile(tmp) == false || os.fileSize(tmp) < 1024) {
+        os.remove(tmp)
+        return false
+    }
+    os.remove(dstPath)
+    if (os.rename(tmp, dstPath) == false) {
+        os.copy(tmp, dstPath)
+        os.remove(tmp)
+    }
+    return os.isFile(dstPath)
+}
+
+// Numeric version-group rank so "26.4" > "1.21" and "4.0.0" > "3.0.0".
+method versionRank(string v): integer {
+    var parts = v.split(".")
+    var major = 0
+    var minor = 0
+    var patch = 0
+    if (parts.length() >= 1) { major = parseInt(parts[0]) }
+    if (parts.length() >= 2) { minor = parseInt(parts[1]) }
+    if (parts.length() >= 3) { patch = parseInt(parts[2]) }
+    return major * 1000000 + minor * 1000 + patch
+}
+
+// Picks the latest stable version from Fill v3's `versions` map (newest is first in each array).
+method pickLatestFillV3Version(map<string, object> versionsMap): string {
+    var bestGroup = ""
+    var bestRank = -1
+    for (gkey in versionsMap) {
+        var r = versionRank(gkey)
+        if (r > bestRank) {
+            bestRank = r
+            bestGroup = gkey
+        }
+    }
+    if (bestGroup == "" || typeOf(versionsMap[bestGroup]) != "array") {
+        return ""
+    }
+    var list = versionsMap[bestGroup]
+    if (list.length() == 0) {
+        return ""
+    }
+    // Prefer first non-rc/pre/snapshot version in the newest group
+    for (v in list) {
+        var s = "" + v
+        if (s.contains("-rc") == false && s.contains("-pre") == false && s.contains("SNAPSHOT") == false) {
+            return s
+        }
+    }
+    return "" + list[0]
+}
+
+// Resolves a Fill v3 download URL (used by fill.papermc.io/v3 and dl.leafmc.one/v3).
+method resolveFillV3Download(string apiBase, string project, string mcVersion): map<string, object> {
+    var ver = mcVersion.trim()
+    if (ver == "" || ver == "latest") {
+        var projJson = httpFetchText(apiBase + "/v3/projects/" + project)
+        var parsed = json.parseOr(projJson, {})
+        if (typeOf(parsed) != "map" || parsed.has("versions") == false || typeOf(parsed["versions"]) != "map") {
+            return {"ok": false, "error": "Failed to query Fill v3 " + apiBase + " for " + project}
+        }
+        ver = pickLatestFillV3Version(parsed["versions"])
+        if (ver == "") {
+            return {"ok": false, "error": "No versions found for " + project + " on " + apiBase}
+        }
+    }
+
+    var buildsJson = httpFetchText(apiBase + "/v3/projects/" + project + "/versions/" + ver + "/builds")
+    var builds = json.parseOr(buildsJson, [])
+    if (typeOf(builds) != "array" || builds.length() == 0) {
+        return {"ok": false, "error": "No builds found for " + project + " " + ver + " on " + apiBase}
+    }
+
+    // Fill v3 returns newest builds first; prefer first STABLE build, fallback to builds[0]
+    var chosen = builds[0]
+    for (b in builds) {
+        if (typeOf(b) == "map" && b.has("channel") && "" + b["channel"] == "STABLE") {
+            chosen = b
+            break
+        }
+    }
+    if (typeOf(chosen) != "map" || chosen.has("downloads") == false || typeOf(chosen["downloads"]) != "map") {
+        return {"ok": false, "error": "Malformed Fill v3 build entry for " + project + " " + ver}
+    }
+
+    var dls = chosen["downloads"]
+    var slot = {}
+    if (dls.has("server:default") && typeOf(dls["server:default"]) == "map") {
+        slot = dls["server:default"]
+    } else {
+        for (dk in dls) {
+            if (typeOf(dls[dk]) == "map" && dls[dk].has("url")) {
+                slot = dls[dk]
+                break
+            }
+        }
+    }
+    if (slot.has("url") == false || "" + slot["url"] == "") {
+        return {"ok": false, "error": "No download URL in Fill v3 build for " + project + " " + ver}
+    }
+
+    var buildId = 0
+    if (chosen.has("id")) {
+        buildId = chosen["id"]
+    }
+    var fileName = project + "-" + ver + ".jar"
+    if (slot.has("name")) {
+        fileName = "" + slot["name"]
+    }
+    return {
+        "ok": true,
+        "version": ver,
+        "build": buildId,
+        "file": fileName,
+        "url": "" + slot["url"]
+    }
+}
+
+// Resolves Purpur v2 download URL (supports "latest" via metadata.current).
+method resolvePurpurDownload(string mcVersion): map<string, object> {
+    var ver = mcVersion.trim()
+    if (ver == "" || ver == "latest") {
+        var projJson = httpFetchText("https://api.purpurmc.org/v2/purpur")
+        var parsed = json.parseOr(projJson, {})
+        if (typeOf(parsed) != "map") {
+            return {"ok": false, "error": "Failed to query Purpur API"}
+        }
+        if (parsed.has("metadata") && typeOf(parsed["metadata"]) == "map" && parsed["metadata"].has("current")) {
+            ver = "" + parsed["metadata"]["current"]
+        } else if (parsed.has("versions") && typeOf(parsed["versions"]) == "array" && parsed["versions"].length() > 0) {
+            ver = "" + parsed["versions"][parsed["versions"].length() - 1]
+        } else {
+            return {"ok": false, "error": "No Purpur versions found"}
+        }
+    }
+    return {
+        "ok": true,
+        "version": ver,
+        "build": 0,
+        "file": "purpur-" + ver + ".jar",
+        "url": "https://api.purpurmc.org/v2/purpur/" + ver + "/latest/download"
+    }
+}
+
+// Downloads a real Paper / Leaf / Velocity / Folia / Purpur server JAR into cache/
+// and installs it as templates/<group>/server.jar.
+method downloadGroupJar(string software, string mcVersion, string cacheDir, string templateDir): map<string, object> {
+    os.mkdir(cacheDir)
+    os.mkdir(templateDir)
+    var sw = software.toLower().trim()
+    var ver = mcVersion.trim()
+    if (ver == "") {
+        ver = "latest"
+    }
+
+    var targetJar = path.join(templateDir, "server.jar")
+    if (ver != "latest") {
+        var preCached = path.join(cacheDir, sw + "-" + ver + ".jar")
+        if (os.isFile(preCached) && os.fileSize(preCached) > 10240) {
+            os.copy(preCached, targetJar)
+            return {
+                "ok": true,
+                "cached": true,
+                "version": ver,
+                "sizeMb": math.round((os.fileSize(targetJar) / 1048576.0) * 10.0) / 10.0,
+                "path": targetJar
+            }
+        }
+    }
+
+    var info = {"ok": false, "error": "Unsupported download software '" + software + "' (use paper, leaf, velocity, purpur, folia or import a local .jar)"}
+    if (sw == "paper" || sw == "velocity" || sw == "folia") {
+        info = resolveFillV3Download("https://fill.papermc.io", sw, ver)
+    } else if (sw == "leaf") {
+        info = resolveFillV3Download("https://dl.leafmc.one", "leaf", ver)
+    } else if (sw == "purpur") {
+        info = resolvePurpurDownload(ver)
+    }
+    if (info["ok"] == false) {
+        return info
+    }
+
+    var resolvedVer = "" + info["version"]
+    var dlUrl = "" + info["url"]
+    var cachedJar = path.join(cacheDir, sw + "-" + resolvedVer + ".jar")
+    if (os.isFile(cachedJar) && os.fileSize(cachedJar) > 10240) {
+        os.copy(cachedJar, targetJar)
+        return {
+            "ok": true,
+            "cached": true,
+            "version": resolvedVer,
+            "sizeMb": math.round((os.fileSize(targetJar) / 1048576.0) * 10.0) / 10.0,
+            "path": targetJar
+        }
+    }
+
+    if (httpDownloadFile(dlUrl, cachedJar) == false) {
+        return {"ok": false, "error": "Download failed from " + dlUrl}
+    }
+    os.copy(cachedJar, targetJar)
+    return {
+        "ok": true,
+        "cached": false,
+        "version": resolvedVer,
+        "sizeMb": math.round((os.fileSize(targetJar) / 1048576.0) * 10.0) / 10.0,
+        "path": targetJar
+    }
+}
+
+method importLocalJar(string srcJar, string templateDir): map<string, object> {
+    var clean = srcJar.trim()
+    if (clean == "" || os.isFile(clean) == false) {
+        return {"ok": false, "error": "File not found: " + clean}
+    }
+    os.mkdir(templateDir)
+    var dst = path.join(templateDir, "server.jar")
+    if (os.copy(clean, dst) == false) {
+        return {"ok": false, "error": "Failed to copy JAR to " + dst}
+    }
+    return {
+        "ok": true,
+        "sizeMb": math.round((os.fileSize(dst) / 1048576.0) * 10.0) / 10.0,
+        "path": dst
+    }
+}

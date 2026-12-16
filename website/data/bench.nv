@@ -11,10 +11,16 @@ private final BENCHMARK_FOLDER = "snapshot/benchmarks"
 private final RESULTS_FILE = BENCHMARK_FOLDER + "/results.json"
 private final PREFERRED_ORDER = ["novus", "cpp", "rust", "go", "crystal", "java", "node", "python"]
 private final EXTENSIONS = { "novus": "nv", "cpp": "cpp", "rust": "rs", "go": "go", "crystal": "cr", "java": "java", "node": "js", "python": "py" }
-private final JAVA_CLASSES = { "startup": "Startup", "fib": "Fib", "loop": "Loop", "primes": "Primes", "sieve": "Sieve",
-    "mandelbrot": "Mandelbrot", "matmul": "MatMul", "array": "Arr", "sort": "Sort", "strings": "Str",
-    "html": "Html", "json": "JsonB", "csv": "Csv", "sha256": "Sha256", "map": "MapB", "objects": "Obj",
-    "bintree": "BinTree", "wordfreq": "WordFreq", "nbody": "NBody", "spectral": "SpectralNorm" }
+private final JAVA_CLASSES = {
+    "startup": "Startup", "threads": "Threads", "fib": "Fib", "loop": "Loop",
+    "primes": "Primes", "sieve": "Sieve", "mandelbrot": "Mandelbrot", "matmul": "MatMul",
+    "nbody": "NBody", "spectral": "SpectralNorm", "montecarlo": "MonteCarlo",
+    "array": "Arr", "sort": "Sort", "map": "MapB", "objects": "Obj",
+    "bintree": "BinTree", "bfs": "Bfs", "strings": "Str", "json": "JsonB",
+    "csv": "Csv", "wordfreq": "WordFreq", "lexer": "Lexer",
+    "html": "Html", "ssr_page": "SsrPage",
+    "sha256": "Sha256", "crc32": "Crc32", "fnv1a": "Fnv1a"
+}
 
 private var results = {}
 
@@ -23,15 +29,58 @@ method benchmarks(): map<string, object> {
         return results
     }
     if (os.isFile(RESULTS_FILE) == false) {
-        results = { "languages": {}, "workloads": [], "runs": {} }
+        results = { "languages": {}, "categories": [], "workloads": [], "runs": {} }
         return results
     }
     results = json.parse(os.readFile(RESULTS_FILE))
     return results
 }
 
+method benchCategories(): array<object> {
+    var data = benchmarks()
+    if (data.has("categories")) {
+        return data["categories"]
+    }
+    return []
+}
+
 method benchWorkloads(): array<object> {
     return benchmarks()["workloads"]
+}
+
+method benchWorkloadsIn(string categoryId): array<object> {
+    var out = []
+    for (workload in benchWorkloads()) {
+        if (workload.has("category") && workload["category"] == categoryId) {
+            out.append(workload)
+        }
+    }
+    return out
+}
+
+method benchCategoryTitle(string categoryId): string {
+    for (cat in benchCategories()) {
+        if (cat["id"] == categoryId) {
+            return cat["title"]
+        }
+    }
+    return categoryId
+}
+
+method benchCategoryDescription(string categoryId): string {
+    for (cat in benchCategories()) {
+        if (cat["id"] == categoryId) {
+            return cat["description"]
+        }
+    }
+    return ""
+}
+
+method benchWorkloadCategory(map<string, object> workload): string {
+    if (workload.has("category")) {
+        return workload["category"]
+    }
+    return "other"
 }
 
 // The measured languages in the order the site shows them.
@@ -75,6 +124,17 @@ method benchSource(string workload, string language): string {
 method benchWins(string metric): map<string, integer> {
     var wins = {}
     for (workload in benchWorkloads()) {
+        var best = bestOf(benchRuns(workload["name"]), metric)
+        if (best != "") {
+            wins[best] = winsOf(wins, best) + 1
+        }
+    }
+    return wins
+}
+
+method benchCategoryWins(string categoryId, string metric): map<string, integer> {
+    var wins = {}
+    for (workload in benchWorkloadsIn(categoryId)) {
         var best = bestOf(benchRuns(workload["name"]), metric)
         if (best != "") {
             wins[best] = winsOf(wins, best) + 1

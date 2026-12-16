@@ -1,0 +1,194 @@
+<?nv
+import core
+import math
+
+prop string initialService = ""
+
+ref string filterGroup = "ALL"
+ref string searchText = ""
+ref string selectedService = ""
+ref string cmdInput = ""
+
+method mount() {
+    if (initialService != "") {
+        selectedService = initialService
+    } else if (cluster().services().length() > 0) {
+        selectedService = cluster().services()[0].name()
+    }
+}
+
+method selectGroup(string g) {
+    filterGroup = g
+}
+
+method selectSvc(string name) {
+    selectedService = name
+}
+
+method matchesFilter(CloudService s): bool {
+    if (filterGroup != "ALL" && s.group() != filterGroup) {
+        return false
+    }
+    var q = searchText.trim().toLower()
+    if (q != "") {
+        if (s.name().toLower().contains(q) == false && s.state().toLower().contains(q) == false && ("" + s.port()).contains(q) == false) {
+            return false
+        }
+    }
+    return true
+}
+
+method hasSelected(): bool {
+    if (selectedService != "" && cluster().hasService(selectedService)) {
+        return true
+    }
+    if (cluster().services().length() > 0) {
+        selectedService = cluster().services()[0].name()
+        return true
+    }
+    return false
+}
+
+method currentService(): CloudService {
+    return cluster().findService(selectedService)
+}
+
+method runCmd() {
+    if (cmdInput.trim() == "" || hasSelected() == false) {
+        return
+    }
+    cluster().sendCommand(selectedService, cmdInput)
+    cmdInput = ""
+}
+
+method quickCmd(string cmd) {
+    if (hasSelected()) {
+        cluster().sendCommand(selectedService, cmd)
+    }
+}
+
+method stopSvc(string name) {
+    cluster().stopService(name)
+}
+
+method killSvc(string name) {
+    cluster().killService(name)
+}
+
+method startAnother(string groupName) {
+    var res = cluster().startService(groupName, "services-clone")
+    if (res["ok"]) {
+        selectedService = "" + res["name"]
+    } else {
+        emit("notice", "" + res["error"])
+    }
+}
+
+method statusClass(string st): string {
+    if (st == "ONLINE") { return "badge ok" }
+    if (st == "STARTING" || st == "STOPPING") { return "badge warn" }
+    if (st == "CRASHED") { return "badge err" }
+    return "badge muted"
+}
+
+method logLineClass(string line): string {
+    if (line.contains("ERROR") || line.contains("Exception") || line.contains("FATAL")) { return "log-line err-txt" }
+    if (line.contains("WARN")) { return "log-line warn-txt" }
+    if (line.startsWith("> ") || line.startsWith("[NovusCloud]")) { return "log-line cmd-txt" }
+    return "log-line"
+}
+
+method pct(integer used, integer total): integer {
+    if (total <= 0) { return 0 }
+    return math.min(100, math.floor((used * 100) / total))
+}
+?>
+<div class="tab-view">
+    <section class="panel">
+        <div class="toolbar">
+            <div class="chip-row">
+                <button class="chip-btn" class:active={filterGroup == "ALL"} @click='selectGroup("ALL")'>All ({cluster().services().length()})</button>
+                {#for gname in cluster().groups()}
+                    <button class="chip-btn" class:active={filterGroup == gname} @click="selectGroup(gname)">{gname}</button>
+                {/for}
+            </div>
+            <input class="input search" placeholder="Filter by name, state or port..." bind="searchText">
+        </div>
+
+        {#if cluster().services().length() == 0}
+            <div class="empty-box">No active JVM instances. Start one from Overview or Groups &amp; Templates.</div>
+        {:else}
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Service</th>
+                        <th>State</th>
+                        <th>PID / Address</th>
+                        <th>Players</th>
+                        <th>Real RSS / Xmx</th>
+                        <th>Ping</th>
+                        <th>Controls</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {#for s in cluster().services()}
+                        {#if matchesFilter(s)}
+                            <tr class:row-selected={selectedService == s.name()}>
+                                <td @click="selectSvc(s.name())" class="clickable">
+                                    <strong>{s.name()}</strong>
+                                    <div class="muted small">{s.detectedVersion()} &middot; {pick(s.isStatic(), "Static", "Dynamic")}</div>
+                                </td>
+                                <td><span class={statusClass(s.state())}>{s.state()}</span></td>
+                                <td class="mono small">PID {s.pid()}<br>127.0.0.1:{s.port()}</td>
+                                <td><strong>{s.playersOnline()}</strong> / {s.maxPlayers()}</td>
+                                <td>
+                                    <div class="small">{s.rssMb()} / {s.maxRamMb()} MB</div>
+                                    <div class="bar"><div class="bar-fill cyan-bg" style="width: {pct(s.rssMb(), s.maxRamMb())}%"></div></div>
+                                </td>
+                                <td class="mono small">{s.pingMs()} ms</td>
+                                <td class="act-row">
+                                    <button class="btn sm" @click="selectSvc(s.name())">Console</button>
+                                    <button class="btn sm ghost" @click="startAnother(s.group())">+1</button>
+                                    <button class="btn sm danger-btn" @click="stopSvc(s.name())">Stop</button>
+                                    <button class="btn sm ghost-danger" @click="killSvc(s.name())">Kill</button>
+                                </td>
+                            </tr>
+                        {/if}
+                    {/for}
+                </tbody>
+            </table>
+        {/if}
+    </section>
+
+    <section class="panel console-panel">
+        {#if hasSelected()}
+            <?nv var cur = currentService() ?>
+            <div class="panel-head">
+                <div>
+                    <h3>Live JVM Console &mdash; <span class="emerald">{cur.name()}</span></h3>
+                    <span class="muted small mono">PID {cur.pid()} &middot; 127.0.0.1:{cur.port()} &middot; {cur.runDir()}</span>
+                </div>
+                <div class="act-row">
+                    <button class="btn sm ghost" @click='quickCmd("list")'>list</button>
+                    <button class="btn sm ghost" @click='quickCmd("tps")'>tps</button>
+                    <button class="btn sm ghost" @click='quickCmd("version")'>version</button>
+                    <button class="btn sm ghost" @click='quickCmd("plugins")'>plugins</button>
+                    <button class="btn sm ghost" @click='quickCmd("save-all")'>save-all</button>
+                    <button class="btn sm danger-btn" @click="stopSvc(cur.name())">Graceful Stop</button>
+                </div>
+            </div>
+            <div class="terminal">
+                {#for line in cur.logs()}
+                    <div class={logLineClass(line)}>{line}</div>
+                {/for}
+            </div>
+            <div class="cmd-bar">
+                <span class="mono emerald">&gt;</span>
+                <input class="input cmd-input" placeholder="Send real command to JVM stdin (e.g. say Hello, op Steve, list, tps, stop)..." bind="cmdInput" @keydown.enter="runCmd">
+                <button class="btn primary" @click="runCmd">Send</button>
+            </div>
+        {:else}
+            <div class="empty-box">Start a server to attach its real stdout/stderr stream and stdin console.</div>
+        {/if}
+    </section>
+</div>

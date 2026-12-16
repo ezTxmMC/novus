@@ -1,0 +1,64 @@
+package main
+
+import hardware
+import os
+
+method main {
+    // 1. Platform & architecture
+    var arch = hardware.arch()
+    println "arch valid: " + (arch == "x86_64" || arch == "arm64" || arch == "x86" || arch == "arm" || arch == "riscv64")
+    println "os.arch matches: " + (os.arch() == arch)
+    var endian = hardware.endian()
+    println "endian valid: " + (endian == "little" || endian == "big")
+    println "pageSize positive: " + (hardware.pageSize() >= 4096)
+    println "hostname non-empty: " + (hardware.hostname().length() > 0)
+    println "uptime non-negative: " + (hardware.uptime() >= 0.0)
+
+    // 2. CPU, memory, info snapshot
+    var cpu = hardware.cpu()
+    println "cpu cores positive: " + (cpu["cores"] >= 1)
+    println "cpu has model: " + (cpu.has("model") && cpu.has("arch") && cpu.has("physicalCores"))
+    var usage = hardware.cpuUsage(20)
+    println "cpuUsage in range: " + (usage >= 0.0 && usage <= 100.0)
+
+    var mem = hardware.memory()
+    println "memory total positive: " + (mem["total"] > 0)
+    println "memory pct in range: " + (mem["usedPercent"] >= 0.0 && mem["usedPercent"] <= 100.0)
+
+    var info = hardware.info()
+    println "info keys: " + (info.has("platform") && info.has("arch") && info.has("cpu") && info.has("memory") && info.has("battery"))
+
+    // 3. Hardware enumerators return arrays/maps cleanly
+    println "disks array: " + (typeOf(hardware.disks()) == "array")
+    println "gpus array: " + (typeOf(hardware.gpus()) == "array")
+    println "battery map: " + (typeOf(hardware.battery()) == "map" && hardware.battery().has("present"))
+    println "temps array: " + (typeOf(hardware.temperatures()) == "array")
+    println "displays array: " + (typeOf(hardware.displays()) == "array")
+    println "netInterfaces array: " + (typeOf(hardware.netInterfaces()) == "array")
+    println "pciDevices array: " + (typeOf(hardware.pciDevices()) == "array")
+    println "usbDevices array: " + (typeOf(hardware.usbDevices()) == "array")
+    println "serialPorts array: " + (typeOf(hardware.serialPorts()) == "array")
+    println "gpioChips array: " + (typeOf(hardware.gpioChips()) == "array")
+    println "i2cBuses array: " + (typeOf(hardware.i2cBuses()) == "array")
+    println "spiDevices array: " + (typeOf(hardware.spiDevices()) == "array")
+    println "audioDevices array: " + (typeOf(hardware.audioDevices()) == "array")
+    println "inputDevices array: " + (typeOf(hardware.inputDevices()) == "array")
+    println "hidDevices array: " + (typeOf(hardware.hidDevices()) == "array")
+
+    // 4. Low-level anonymous mmap & volatile MMIO register round-trips
+    var mm = hardware.mmapOpen("", 0, 4096, true)
+    println "mmap opened: " + (mm >= 0)
+    println "mmap write bytes: " + hardware.mmapWrite(mm, 0, "NOVUS-HW")
+    println "mmap read bytes: " + hardware.mmapRead(mm, 0, 8)
+    println "mmap u8 ok: " + (hardware.mmapWriteU8(mm, 16, 202) && hardware.mmapReadU8(mm, 16) == 202)
+    println "mmap u16 ok: " + (hardware.mmapWriteU16(mm, 24, 51966) && hardware.mmapReadU16(mm, 24) == 51966)
+    println "mmap u32 ok: " + (hardware.mmapWriteU32(mm, 32, 305419896) && hardware.mmapReadU32(mm, 32) == 305419896)
+    println "mmap u64 ok: " + (hardware.mmapWriteU64(mm, 40, 123456789012345) && hardware.mmapReadU64(mm, 40) == 123456789012345)
+    println "mmap oob safe: " + (hardware.mmapReadU32(mm, 4096) == -1)
+    println "mmap close: " + hardware.mmapClose(mm)
+
+    // 5. Invalid handle error reporting
+    var bad = hardware.devOpen("/nonexistent/novus_hw_device_xyz", "r")
+    println "bad devOpen: " + (bad == -1)
+    println "lastError set: " + (hardware.lastError().length() > 0)
+}

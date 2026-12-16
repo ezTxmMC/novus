@@ -17,6 +17,7 @@
 #define _DARWIN_C_SOURCE 1
 #endif
 #ifdef __APPLE__
+#include <TargetConditionals.h>
 /* makecontext/swapcontext, which the virtual threads switch stacks with,
  * are hidden there without it (and _DARWIN_C_SOURCE above keeps the BSD
  * extensions that _XOPEN_SOURCE would otherwise take away) */
@@ -148,7 +149,7 @@ typedef CONDITION_VARIABLE NvCondRaw;
 
 #else
 
-#if defined(__unix__) || defined(__APPLE__)
+#if (defined(__unix__) || defined(__APPLE__)) && !defined(__ANDROID__) && !(defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
 #include <ucontext.h>
 #define NV_HAVE_FIBERS 1
 #else
@@ -210,6 +211,24 @@ static int nv_cpu_count(void) {
     return n < 1 ? 1 : (int)n;
 #else
     return 1;
+#endif
+}
+
+static const char *nv_arch_cstr(void) {
+#if defined(__x86_64__) || defined(_M_X64) || defined(__amd64__)
+    return "x86_64";
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    return "arm64";
+#elif defined(__i386__) || defined(_M_IX86)
+    return "x86";
+#elif defined(__arm__) || defined(_M_ARM)
+    return "arm";
+#elif defined(__riscv) && (__riscv_xlen == 64)
+    return "riscv64";
+#elif defined(__riscv)
+    return "riscv32";
+#else
+    return "unknown";
 #endif
 }
 

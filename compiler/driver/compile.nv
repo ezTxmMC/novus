@@ -101,7 +101,24 @@ method isMacos(map<string, string> options): bool {
     return platform() == "macos"
 }
 
+method isIos(map<string, string> options): bool {
+    if (options.has("--target")) {
+        return options["--target"].contains("ios")
+    }
+    return platform() == "ios"
+}
+
+method isAndroid(map<string, string> options): bool {
+    if (options.has("--target")) {
+        return options["--target"].contains("android")
+    }
+    return platform() == "android"
+}
+
 method isLinux(map<string, string> options): bool {
+    if (isAndroid(options)) {
+        return false
+    }
     if (options.has("--target")) {
         return options["--target"].contains("linux")
     }
@@ -115,7 +132,7 @@ method cFlags(map<string, string> options): string {
         level = options["--opt"]
     }
     var flags = "-O" + level + " " + FLOAT_FLAGS
-    if (isLinux(options) || isMacos(options)) {
+    if (isLinux(options) || isAndroid(options) || isMacos(options) || isIos(options)) {
         flags = flags + " -ffunction-sections -fdata-sections"
     }
     if (env("NOVUS_CFLAGS") != "") {
@@ -133,14 +150,21 @@ method cLibraries(map<string, string> options): string {
         // come from the system itself - nothing to link for them
         return " -lm -lws2_32"
     }
+    if (isAndroid(options)) {
+        var ald = " -Wl,--gc-sections -Wl,--as-needed"
+        if (options.has("--opt") == false) {
+            ald = ald + " -Wl,-s"
+        }
+        return ald + " -lm -ldl -llog"
+    }
     if (isLinux(options)) {
         var ld = " -Wl,--gc-sections -Wl,--as-needed"
         if (options.has("--opt") == false) {
             ld = ld + " -Wl,-s"
         }
-        return ld + " -lm -lpthread"
+        return ld + " -lm -lpthread -ldl"
     }
-    if (isMacos(options)) {
+    if (isMacos(options) || isIos(options)) {
         return " -Wl,-dead_strip -lm -lpthread"
     }
     return " -lm -lpthread"
@@ -171,7 +195,8 @@ method runtimeMode(map<string, string> options): string {
 // Compiles `source` to a native executable and returns its path.
 method buildBinary(string source, map<string, string> options): string {
     rejectCacheConflicts(options)
-    var code = generate(source, runtimeMode(options), options.has("--offline"))
+    var deps = {}
+    var code = generateWithOptions(source, runtimeMode(options), options, deps)
     var output = defaultOutput(source, options)
     if (options.has("--cache")) {
         buildThroughCache(code, output, options)
@@ -239,11 +264,35 @@ method runCommand(string source, array<string> arguments): integer {
         eprintln "novusc: cannot open '${source}'"
         exit(1)
     }
+    var runArgs = []
+    var i = optionStart(arguments)
+    if (isComponentName(source)) {
+        while (i < arguments.length()) {
+            var a = arguments[i]
+            if (a == "--window" || a == "--app" || a == "--serve" || a == "--devtools" || a == "--fallback") {
+                options[a] = "true"
+                i = i + 1
+                continue
+            }
+            if ((a == "--title" || a == "--width" || a == "--height") && i + 1 < arguments.length()) {
+                options[a] = arguments[i + 1]
+                i = i + 2
+                continue
+            }
+            runArgs.append(a)
+            i = i + 1
+        }
+    } else {
+        while (i < arguments.length()) {
+            runArgs.append(arguments[i])
+            i = i + 1
+        }
+    }
     var exe = fastCachedExecutable(source, options)
     var temporary = false
     if (exe == "") {
         var deps = {}
-        var code = generateWithDeps(source, "embed", false, deps)
+        var code = generateWithOptions(source, "embed", options, deps)
         exe = cachedExecutable(code, options)
         temporary = exe == "" || isStagingFile(exe)
         if (exe != "" && temporary == false) {
@@ -253,12 +302,6 @@ method runCommand(string source, array<string> arguments): integer {
             exe = temporaryProgram(source, options)
             compileProgram(code, exe, options)
         }
-    }
-    var runArgs = []
-    var i = optionStart(arguments)
-    while (i < arguments.length()) {
-        runArgs.append(arguments[i])
-        i = i + 1
     }
     var rc = execProgram(exe, runArgs, temporary == false)
     if (rc == -2) {

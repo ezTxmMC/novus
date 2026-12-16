@@ -60,14 +60,18 @@ anything - the fastest way to validate a file.
 ### nvh
 
 ```bash
-novusc run Counter.nvh         # a component on its own: served as the page at /
-novusc nvh Counter.nvh         # the class it compiles to
+novusc run Counter.nvh                     # web server for the component at /
+novusc run Counter.nvh --window            # launch directly in a native desktop window
+novusc build Counter.nvh --window -o app   # compile a standalone native GUI executable
+novusc nvh Counter.nvh                     # inspect the Novus class it compiles to
 ```
 
-`run`, `build` and `check` take a `.nvh` [component](/docs/web/components)
-as well; run on its own it becomes a server for the page at `/` (port
-`$PORT`, default 8080). `nvh` prints the generated Novus source - its line
-numbers match the `.nvh` file, which is also what error messages refer to.
+`run`, `build` and `check` take a `.nvh` [component](/docs/web/components) as
+well. By default running a `.nvh` file serves it on `http://localhost:8080`
+(override with `$PORT`). Passing `--window` (or `--app`) compiles it into a
+[native desktop/mobile executable](/docs/web/native-apps) backed by the OS
+webview (WebKitGTK, WebView2, WKWebView, or Android JNI). `nvh` prints the
+generated Novus source with matching line numbers.
 
 ### init and deps
 
@@ -85,7 +89,13 @@ novusc deps update                # re-fetch everything
 | `-o <path>` | output file (default: the source stem, or `output` from project.nv) |
 | `--cc <compiler>` | C compiler to use (default `$NOVUS_CC`, then `cc`) |
 | `--cflags <flags>` | extra flags for the C compiler (also `$NOVUS_CFLAGS`) |
-| `--target <triple>` | cross compile through `zig cc -target <triple>` |
+| `--target <triple>` | cross compile through `zig cc -target <triple>` (Linux, Windows, macOS, Android, iOS on `x86_64` & `arm64`) |
+| `--window` / `--app` | compile/run a `.nvh` entry as a standalone native desktop/mobile GUI window |
+| `--serve` | force HTTP server mode for a `.nvh` entry (overrides `mode "window"` in `project.nv`) |
+| `--title <text>` | native window title for `--window` mode |
+| `--width <px>` / `--height <px>` | initial native window dimensions (default `1024` x `720`) |
+| `--devtools` | enable WebView developer tools in `--window` mode |
+| `--fallback` | fall back to HTTP server + system browser if no native webview display is available |
 | `--keep-c` | keep the generated `.c` file next to the binary |
 | `--no-runtime` | `#include "novus_rt.h"` instead of embedding the runtime |
 

@@ -1,0 +1,32 @@
+package main
+
+import os
+import path
+
+method main {
+    var novusc = os.envOr("NOVUSC", "../../build/novusc")
+    var tmpDir = path.join(path.temp(), "nv_nvh_exec_test_" + os.pid())
+    os.mkdir(tmpDir)
+    var cOut = path.join(tmpDir, "app_window.c")
+    var binOut = path.join(tmpDir, "app_window")
+    if (os.platform() == "windows") {
+        binOut = binOut + ".exe"
+    }
+
+    // 1. Emit C for .nvh in native window executable mode
+    var r1 = os.run(os.shellQuote(novusc) + " emit App.nvh --window --title " + os.shellQuote("Novus Demo") + " --width 900 --height 600 --devtools --fallback -o " + os.shellQuote(cOut) + " 2>&1")
+    println "emit rc: " + r1["code"]
+    var emitted = os.readFile(cOut)
+    println "has NV_USE_WEBVIEW: " + emitted.contains("#define NV_USE_WEBVIEW 1")
+    println "has NV_USE_BRIDGE: " + emitted.contains("#define NV_USE_BRIDGE 1")
+    println "has nv_webview_create: " + emitted.contains("nv_webview_create")
+    println "has title literal: " + emitted.contains("Novus Demo")
+
+    // 2. Build standalone native executable from .nvh directly
+    var r2 = os.run(os.shellQuote(novusc) + " build App.nvh --window -o " + os.shellQuote(binOut) + " 2>&1")
+    println "build rc: " + r2["code"]
+    println "binary exists: " + os.isFile(binOut)
+    println "binary non-empty: " + (os.fileSize(binOut) > 1024)
+
+    os.removeAll(tmpDir)
+}

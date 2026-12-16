@@ -1,0 +1,173 @@
+---
+title: "Native bridge (nv <-> nvh)"
+description: "Unified bidirectional RPC, events and shared state between Novus backend code and .nvh UI"
+slug: "native-bridge"
+---
+<?nv
+import @components/DocLayout
+import @components/Callout
+?>
+<DocLayout slug={slug} title={title} description={description}>
+
+The `bridge` standard module provides a unified, bidirectional communication
+channel between native Novus code (`.nv`) and `.nvh` components / frontend
+JavaScript.
+
+It uses **the exact same API** in both deployment modes:
+
+- **Native desktop & mobile apps (`web.window` / `--window`)** - direct
+  in-process native WebView IPC with zero HTTP or socket overhead.
+- **Browser web servers (`web.serve`)** - automatic `POST /_nvh/bridge` RPC
+  plus live SSE event streaming over `/_nvh/live`.
+
+## Exposing native services to the UI
+
+Register any Novus class instance with `bridge.expose(namespace, object)`. All
+methods of that object become callable from `.nvh` components and browser JS as
+`namespace.method`:
+
+```nv
+package main
+
+import bridge
+import hardware
+import web
+import @ui/App
+
+define class DeviceService {
+    method cpu(): map<string, object> {
+        return hardware.cpu()
+    }
+
+    method notify(string title, string body): bool {
+        return hardware.notify(title, body)
+    }
+
+    method multiply(integer a, integer b): integer {
+        return a * b
+    }
+}
+
+method main {
+    bridge.expose("device", DeviceService())
+    bridge.set("theme", "dark")
+    web.open(App(), "Device Studio", 1100, 720)
+}
+```
+
+For individual commands, use `bridge.register(name, target, methodName)`.
+
+## Calling from frontend JavaScript (`window.novus`)
+
+Every `.nvh` page automatically injects `window.novus` before user scripts run:
+
+```js
+// Async RPC into Novus (.nv)
+const cpu = await window.novus.invoke("device.cpu");
+const product = await window.novus.invoke("device.multiply", 6, 7);
+
+// Subscribe to events pushed from Novus (including background OS threads)
+const unsubscribe = window.novus.on("metrics", (data) => {
+    console.log("CPU:", data.usage, "RAM:", data.ramPercent);
+});
+
+// Emit an event back to Novus listeners
+window.novus.emit("panel.opened", { tab: "console" });
+
+// Read and update reactive shared state
+const theme = window.novus.state("theme");
+window.novus.setState("theme", "midnight");
+window.novus.onState("theme", (value) => {
+    document.documentElement.dataset.theme = value;
+});
+```
+
+## Calling from inside `.nvh` components
+
+Every `NvhComponent` comes with built-in bridge methods so you can mix
+server/native `.nvh` handlers and bridge state without writing JavaScript:
+
+```nvh
+<?nv
+ref string cpuModel = ""
+ref string lastEvent = "idle"
+
+method mount() {
+    var res = callNative("device.cpu")
+    if (res["ok"]) {
+        cpuModel = "" + res["result"]["model"]
+    }
+}
+
+method onBridge(string event, object data) {
+    if (event == "metrics") {
+        lastEvent = "" + data["usage"] + "% CPU"
+    }
+}
+
+method ping() {
+    emitNative("ui.ping", {"from": "dashboard"})
+}
+?>
+<section>
+    <h1>{cpuModel}</h1>
+    <p>Theme: {bridgeState("theme")} · Status: {lastEvent}</p>
+    <button @click="ping">Ping backend</button>
+</section>
+```
+
+## Thread-safe pushes from OS threads
+
+`bridge.emit()`, `bridge.set()`, `bridge.patch()`, and `bridge.eval()` enqueue
+into a mutex-protected native runtime queue (`runtime/nv_bridge.h`). That means
+background `thread` workers can stream live logs, hardware telemetry, or
+download progress straight to the UI without manual locking:
+
+```nv
+method telemetryLoop() {
+    while (web.windowOpen()) {
+        var usage = hardware.cpuUsage(250)
+        var mem = hardware.memory()
+        bridge.emit("metrics", {
+            "usage": usage,
+            "ramPercent": mem["usedPercent"]
+        })
+    }
+}
+```
+
+## API reference
+
+### Novus side (`import bridge`)
+
+| Function | Description |
+| --- | --- |
+| `bridge.expose(ns, obj)` | Exposes all methods of `obj` as `ns.<method>` |
+| `bridge.register(name, obj, method)` | Registers one named command |
+| `bridge.unregister(name)` | Removes a namespace or command |
+| `bridge.listCommands()` | Lists all registered command names |
+| `bridge.call(name[, args])` | Invokes a registered command locally; returns `{"ok", "result" / "error"}` |
+| `bridge.on(event, obj, method)` | Subscribes `obj.method(payload)` to an event from `.nv` or `.nvh`/JS |
+| `bridge.off(event, obj)` | Unsubscribes all listeners of `obj` on `event` |
+| `bridge.emit(event[, payload])` | Thread-safe push to local listeners and all open views |
+| `bridge.set(key, value)` | Updates shared state and pushes change to all views |
+| `bridge.patch(map)` | Atomically merges multiple keys into shared state |
+| `bridge.get(key)` / `bridge.getOr(key, fallback)` | Reads shared state |
+| `bridge.state()` | Returns a copy of the full shared state map |
+| `bridge.eval(js)` | Queues a JS snippet to execute in open views |
+
+### Component helpers (`.nvh`)
+
+| Method | Description |
+| --- | --- |
+| `method onBridge(string event, object data)` | Override to handle incoming bridge events in the component |
+| `callNative(name[, args])` | Invokes a registered bridge command from a component |
+| `emitNative(event, data)` | Emits a bridge event to native listeners and connected views |
+| `bridgeState(key)` | Reads a key from `bridge` shared state |
+
+<Callout type="note">
+Bridge RPC arguments cross the UI boundary as JSON values. Validate inputs in
+exposed service methods before passing them to file or process APIs.
+</Callout>
+
+</DocLayout>

@@ -1,0 +1,79 @@
+<?nv
+import hardware
+import math
+
+ref map<string, object> cpu = {}
+ref map<string, object> mem = {}
+ref integer gpuCount = 0
+ref integer diskCount = 0
+ref integer usbCount = 0
+ref string status = "Live"
+
+method mount() {
+    refresh()
+}
+
+method tick() {
+    refresh()
+}
+
+method refresh() {
+    cpu = hardware.cpu()
+    mem = hardware.memory()
+    gpuCount = hardware.gpus().length()
+    diskCount = hardware.disks().length()
+    usbCount = hardware.usbDevices().length()
+}
+
+method testBeep() {
+    var res = callNative("hw.beep")
+    if (res["ok"]) {
+        status = "Beep played via native audio hardware"
+    }
+}
+
+method memGb(integer bytes): integer {
+    return math.floor(bytes / 1073741824)
+}
+?>
+<head>
+    <title>Novus Hardware Monitor</title>
+</head>
+<main class="app">
+    <header>
+        <h1>Novus Native Hardware Monitor</h1>
+        <p class="sub">{bridgeState("host")} &middot; {bridgeState("platform")} &middot; {status}</p>
+    </header>
+    <section class="grid">
+        <article class="card">
+            <h2>CPU</h2>
+            <p class="big">{cpu["cores"]} cores</p>
+            <p>{cpu["model"]}</p>
+            <p>Arch: {cpu["arch"]}</p>
+        </article>
+        <article class="card">
+            <h2>Memory</h2>
+            <p class="big">{memGb(mem["used"])} / {memGb(mem["total"])} GiB</p>
+            <p>Page size: {hardware.pageSize()} B</p>
+        </article>
+        <article class="card">
+            <h2>Devices</h2>
+            <p>GPUs: {gpuCount}</p>
+            <p>Mounted disks: {diskCount}</p>
+            <p>USB devices: {usbCount}</p>
+        </article>
+    </section>
+    <footer>
+        <button @click="refresh">Refresh Now</button>
+        <button @click="testBeep">Hardware Beep</button>
+    </footer>
+</main>
+<style>
+body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+.app { max-width: 960px; margin: 0 auto; padding: 2rem; }
+.sub { color: #94a3b8; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; margin: 1.5rem 0; }
+.card { background: #1e293b; border: 1px solid #334155; border-radius: .75rem; padding: 1.25rem; }
+.big { font-size: 1.6rem; font-weight: 700; margin: .25rem 0; color: #38bdf8; }
+button { background: #0284c7; color: #fff; border: 0; border-radius: .5rem; padding: .6rem 1rem; margin-right: .5rem; cursor: pointer; }
+</style>

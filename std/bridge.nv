@@ -1,0 +1,288 @@
+package bridge
+
+import json
+
+// Unified bidirectional native bridge between Novus (.nv) and .nvh / JS.
+//
+// Works identically over:
+//   - Direct native WebView IPC (desktop & mobile executables: Linux, Windows,
+//     macOS, Android, iOS — zero HTTP overhead)
+//   - HTTP POST /_nvh/bridge + SSE /_nvh/live (browser web.serve mode)
+//
+// Example:
+//   import bridge
+//   import hardware
+//
+//   define class SystemApi {
+//       method cpu(): map<string, object> { return hardware.cpu() }
+//       method greet(string name): string { return "Hello, " + name + "!" }
+//   }
+//
+//   bridge.expose("sys", SystemApi())
+//   bridge.set("status", "ready")
+//   bridge.emit("boot", {"ok": true})
+//
+// From .nvh or browser JS:
+//   const info = await window.novus.invoke("sys.cpu")
+//   window.novus.on("boot", (data) => console.log(data))
+//   window.novus.setState("theme", "dark")
+
+// --- Native runtime primitives (runtime/nv_bridge.h) -------------------------
+
+method invokeObject(object target, string methodName, array args): map<string, object> native "nv_bridge_invoke"
+method hasMethod(object target, string methodName, integer arity): bool native "nv_bridge_has_method"
+method methodsOf(object target): array<string> native "nv_bridge_methods"
+method enqueueRaw(string message): bool native "nv_bridge_enqueue"
+method hasPending(): bool native "nv_bridge_has_pending"
+method drainRaw(): array<string> native "nv_bridge_drain"
+
+// --- State -------------------------------------------------------------------
+
+var services = {}
+var commands = {}
+var listeners = {}
+var sharedState = {}
+
+// --- Service & command registration (.nvh / JS -> .nv) -----------------------
+
+// Exposes all methods of `service` under `namespace.<method>`.
+method expose(string namespace, object service) {
+    services[namespace] = service
+}
+
+// Registers a single named command routed to `target.<methodName>(...args)`.
+method register(string name, object target, string methodName) {
+    commands[name] = [target, methodName]
+}
+
+// Removes a registered service namespace or command.
+method unregister(string name) {
+    if (services.has(name)) {
+        services.remove(name)
+    }
+    if (commands.has(name)) {
+        commands.remove(name)
+    }
+}
+
+// Lists registered command names and `namespace.method` entries.
+method listCommands(): array<string> {
+    var out = []
+    for (k in commands) {
+        out.append(k)
+    }
+    for (ns in services) {
+        var seen = {}
+        for (m in methodsOf(services[ns])) {
+            if (seen.has(m) == false) {
+                seen[m] = true
+                out.append(ns + "." + m)
+            }
+        }
+    }
+    return out
+}
+
+// Invokes a registered command or `namespace.method` safely.
+// Returns {"ok": true, "result": value} or {"ok": false, "error": message}.
+method call(string name, array args): map<string, object> {
+    if (commands.has(name)) {
+        var spec = commands[name]
+        return invokeObject(spec[0], spec[1], args)
+    }
+    var dot = name.indexOf(".")
+    if (dot > 0) {
+        var ns = name.substring(0, dot)
+        var m = name.substring(dot + 1, name.length())
+        if (services.has(ns)) {
+            return invokeObject(services[ns], m, args)
+        }
+    }
+    if (services.has(name)) {
+        return invokeObject(services[name], "handle", args)
+    }
+    return {"ok": false, "error": "bridge: unknown command '" + name + "'"}
+}
+
+// Invokes a command with no arguments.
+method call(string name): map<string, object> {
+    return call(name, [])
+}
+
+// --- Bidirectional events (.nv <-> .nvh / JS) --------------------------------
+
+// Subscribes `target.<methodName>(payload)` to `event`.
+method on(string event, object target, string methodName) {
+    if (listeners.has(event) == false) {
+        listeners[event] = []
+    }
+    listeners[event].append([target, methodName])
+}
+
+// Removes all subscriptions of `target` on `event`.
+method off(string event, object target) {
+    if (listeners.has(event) == false) {
+        return
+    }
+    var kept = []
+    for (entry in listeners[event]) {
+        if (entry[0] != target) {
+            kept.append(entry)
+        }
+    }
+    listeners[event] = kept
+}
+
+// Delivers an event to local Novus listeners only.
+method emitLocal(string event, object payload) {
+    if (listeners.has(event) == false) {
+        return
+    }
+    for (entry in listeners[event]) {
+        var target = entry[0]
+        var m = entry[1]
+        if (hasMethod(target, m, 1)) {
+            invokeObject(target, m, [payload])
+        } else if (hasMethod(target, m, 2)) {
+            invokeObject(target, m, [event, payload])
+        } else {
+            invokeObject(target, m, [])
+        }
+    }
+}
+
+// Emits an event to local Novus listeners AND pushes it to all .nvh/JS views.
+// Thread-safe: safe to call from background OS threads (`thread ...`).
+method emit(string event, object payload) {
+    emitLocal(event, payload)
+    enqueueRaw(json.stringify({"t": "event", "e": event, "d": payload}))
+}
+
+method emit(string event) {
+    emit(event, "")
+}
+
+// --- Shared reactive state (.nv <-> .nvh / JS) -------------------------------
+
+method set(string key, object value) {
+    sharedState[key] = value
+    enqueueRaw(json.stringify({"t": "state", "k": key, "v": value}))
+}
+
+method patch(map<string, object> entries) {
+    for (k in entries) {
+        sharedState[k] = entries[k]
+    }
+    enqueueRaw(json.stringify({"t": "statePatch", "patch": entries}))
+}
+
+method get(string key): object {
+    if (sharedState.has(key)) {
+        return sharedState[key]
+    }
+    var unset
+    return unset
+}
+
+method getOr(string key, object fallback): object {
+    if (sharedState.has(key)) {
+        return sharedState[key]
+    }
+    return fallback
+}
+
+method has(string key): bool {
+    return sharedState.has(key)
+}
+
+method state(): map<string, object> {
+    var copy = {}
+    for (k in sharedState) {
+        copy[k] = sharedState[k]
+    }
+    return copy
+}
+
+// --- Direct JS execution from .nv --------------------------------------------
+
+method eval(string js) {
+    enqueueRaw(json.stringify({"t": "eval", "js": js}))
+}
+
+// --- Wire protocol dispatch (shared by WebView IPC & HTTP/SSE) ---------------
+
+method handleMessage(map<string, object> msg): map<string, object> {
+    if (msg.has("t") == false) {
+        return {"t": "error", "error": "missing bridge message type"}
+    }
+    var kind = "" + msg["t"]
+    if (kind == "invoke") {
+        var reqId = ""
+        if (msg.has("id")) {
+            reqId = "" + msg["id"]
+        }
+        var name = ""
+        if (msg.has("name")) {
+            name = "" + msg["name"]
+        }
+        var args = []
+        if (msg.has("args") && typeOf(msg["args"]) == "array") {
+            args = msg["args"]
+        }
+        var res = call(name, args)
+        var reply = {"t": "reply", "id": reqId, "ok": res["ok"]}
+        if (res["ok"]) {
+            reply["result"] = res["result"]
+        } else {
+            reply["error"] = res["error"]
+        }
+        return reply
+    }
+    if (kind == "emit") {
+        var ev = ""
+        if (msg.has("e")) {
+            ev = "" + msg["e"]
+        }
+        var data = ""
+        if (msg.has("d")) {
+            data = msg["d"]
+        }
+        emitLocal(ev, data)
+        return {"t": "ack", "ok": true, "e": ev, "d": data}
+    }
+    if (kind == "setState") {
+        var key = ""
+        if (msg.has("k")) {
+            key = "" + msg["k"]
+        }
+        var val = ""
+        if (msg.has("v")) {
+            val = msg["v"]
+        }
+        sharedState[key] = val
+        enqueueRaw(json.stringify({"t": "state", "k": key, "v": val}))
+        return {"t": "state", "k": key, "v": val}
+    }
+    if (kind == "getState") {
+        return {"t": "stateAll", "state": state()}
+    }
+    if (kind == "list") {
+        if (msg.has("id")) {
+            return {"t": "reply", "id": "" + msg["id"], "ok": true, "result": listCommands()}
+        }
+        return {"t": "commands", "commands": listCommands()}
+    }
+    return {"t": "error", "error": "unknown bridge message type '" + kind + "'"}
+}
+
+// Drains queued outbound bridge messages (parsed JSON maps).
+method drain(): array<object> {
+    var out = []
+    for (raw in drainRaw()) {
+        var parsed = json.parseOr(raw, {})
+        if (typeOf(parsed) == "map" && parsed.has("t")) {
+            out.append(parsed)
+        }
+    }
+    return out
+}

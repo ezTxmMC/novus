@@ -1,0 +1,309 @@
+<?nv
+import core
+import math
+import os
+import web
+
+ref string tab = "overview"
+ref string inspectService = ""
+ref string banner = ""
+
+method mount() {
+    cluster()
+}
+
+method tick() {
+    cluster().tick()
+}
+
+method onBridge(string event, object data) {
+    if (event == "cloud:downloadDone") {
+        cluster().finishJarDownload(data)
+        if (data["ok"]) {
+            banner = "Downloaded server.jar for " + data["group"] + " — ready to start!"
+        } else {
+            banner = "Download failed for " + data["group"] + ": " + data["result"]["error"]
+        }
+        return
+    }
+    if (event == "cloud:scaled") {
+        banner = "Auto-Scaler launched new real server in " + data["group"]
+    }
+}
+
+method setTab(string next) {
+    tab = next
+}
+
+method openServiceConsole(string name) {
+    inspectService = name
+    tab = "services"
+}
+
+method showNotice(string msg) {
+    banner = msg
+}
+
+method acceptEulaNow() {
+    cluster().acceptEula()
+    banner = "Mojang EULA accepted — you can now start Paper/Purpur game servers!"
+}
+
+method toggleAutoScale() {
+    cluster().autoScale(cluster().autoScale() == false)
+    cluster().saveConfig()
+    cluster().logEvent("INFO", "AutoScaler", pick(cluster().autoScale(), "Auto-scaling ENABLED", "Auto-scaling PAUSED"))
+}
+
+method toggleAlerts() {
+    cluster().desktopAlerts(cluster().desktopAlerts() == false)
+    cluster().saveConfig()
+}
+
+method stopAll() {
+    for (s in cluster().activeServices()) {
+        cluster().stopService(s.name())
+    }
+    banner = "Sent graceful stop command to all active servers"
+}
+
+method saveSnap() {
+    var res = callNative("cloud.saveSnapshot")
+    if (res["ok"]) {
+        banner = "Saved JSON snapshot: " + res["result"]
+    }
+}
+
+method dismissBanner() {
+    banner = ""
+}
+
+method bridgeScript(): string {
+    return "<script>(function(){function u(){var e=document.getElementById('nv-bridge-badge');if(!e||!window.novus)return;e.textContent=window.novus.isNative?'Native WebView IPC':'Live HTTP/SSE Bridge';}window.mcBridgePing=function(){if(!window.novus)return;var t0=performance.now();window.novus.invoke('cloud.ping').then(function(r){var ms=(performance.now()-t0).toFixed(2);var b=document.getElementById('nv-ping-btn');if(b)b.textContent='Bridge OK ('+ms+' ms · '+r.activeServices+' JVMs)';});};setTimeout(u,60);})();</script>"
+}
+?>
+<head>
+    <title>NovusCloud Studio &mdash; Real Minecraft Cloud</title>
+    {@html bridgeScript()}
+</head>
+<div class="shell">
+    <aside class="sidebar">
+        <div class="brand">
+            <div class="brand-cube">NC</div>
+            <div>
+                <div class="brand-name">NovusCloud</div>
+                <div class="brand-sub">Real Minecraft Cloud</div>
+            </div>
+        </div>
+
+        <nav class="nav">
+            <button class="nav-item" class:active={tab == "overview"} @click='setTab("overview")'>
+                <span>Overview</span>
+                <span class="nav-pill">{cluster().activeServices().length()}</span>
+            </button>
+            <button class="nav-item" class:active={tab == "services"} @click='setTab("services")'>
+                <span>Services &amp; Console</span>
+                <span class="nav-pill">{cluster().services().length()}</span>
+            </button>
+            <button class="nav-item" class:active={tab == "groups"} @click='setTab("groups")'>
+                <span>Groups &amp; Templates</span>
+                <span class="nav-pill">{cluster().groups().length()}</span>
+            </button>
+            <button class="nav-item" class:active={tab == "players"} @click='setTab("players")'>
+                <span>Players</span>
+                <span class="nav-pill">{cluster().totalOnlinePlayers()}</span>
+            </button>
+            <button class="nav-item" class:active={tab == "hardware"} @click='setTab("hardware")'>
+                <span>Hardware &amp; Settings</span>
+                <span class="nav-pill">{cluster().host().cpuCores()}c</span>
+            </button>
+        </nav>
+
+        <div class="side-toggles">
+            <div class="side-title">Controller</div>
+            <button class="toggle-btn" class:on={cluster().autoScale()} @click="toggleAutoScale">
+                <span>Auto-Scaler</span>
+                <strong>{pick(cluster().autoScale(), "ON", "OFF")}</strong>
+            </button>
+            <button class="toggle-btn" class:on={cluster().desktopAlerts()} @click="toggleAlerts">
+                <span>OS Alerts</span>
+                <strong>{pick(cluster().desktopAlerts(), "ON", "OFF")}</strong>
+            </button>
+        </div>
+
+        <div class="side-foot">
+            <div class="muted small">{os.platform()}/{os.arch()} &middot; {web.windowBackend()}</div>
+            <div class="muted small mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{cluster().rootDir()}</div>
+            <div id="nv-bridge-badge" class="bridge-pill">Bridge: initializing...</div>
+        </div>
+    </aside>
+
+    <div class="workspace">
+        <header class="topbar">
+            <div class="top-metrics">
+                <span class="metric-pill">JVMs <strong class="emerald">{cluster().activeServices().length()}</strong></span>
+                <span class="metric-pill">RSS <strong class="cyan">{cluster().totalRssRamMb()} MB</strong></span>
+                <span class="metric-pill">Host CPU <strong>{math.round(cluster().host().cpuUsagePct() * 10.0) / 10.0}%</strong></span>
+                <span class="metric-pill">Players <strong class="emerald">{cluster().totalOnlinePlayers()}</strong></span>
+            </div>
+            <div class="act-row">
+                <button class="btn sm ghost" id="nv-ping-btn" onclick="window.mcBridgePing&&window.mcBridgePing()">Ping Native Bridge</button>
+                <button class="btn sm ghost" @click="saveSnap">Save Snapshot</button>
+                <button class="btn sm danger-btn" @click="stopAll">Stop All</button>
+            </div>
+        </header>
+
+        {#if cluster().eulaAccepted() == false}
+            <div class="eula-bar">
+                <span>Starting real Minecraft servers requires accepting the <strong>Minecraft EULA</strong> (<code>eula.txt</code>).</span>
+                <button class="btn sm primary" @click="acceptEulaNow">Accept Mojang EULA</button>
+            </div>
+        {/if}
+
+        {#if banner != ""}
+            <div class="toast">
+                <span>{banner}</span>
+                <button class="btn xs ghost" @click="dismissBanner">&times;</button>
+            </div>
+        {/if}
+
+        <main class="content">
+            {#if tab == "overview"}
+                <OverviewTab @inspect="openServiceConsole($value)" @notice="showNotice($value)" />
+            {:else if tab == "services"}
+                <ServicesTab initialService={inspectService} @notice="showNotice($value)" />
+            {:else if tab == "groups"}
+                <GroupsTab @inspect="openServiceConsole($value)" />
+            {:else if tab == "players"}
+                <PlayersTab />
+            {:else}
+                <HardwareTab />
+            {/if}
+        </main>
+    </div>
+</div>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #0b1120; color: #e2e8f0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+.shell { display: grid; grid-template-columns: 252px 1fr; min-height: 100vh; }
+.sidebar { background: #0f172a; border-right: 1px solid #1e293b; padding: 1.25rem 1rem; display: flex; flex-direction: column; gap: 1.25rem; }
+.brand { display: flex; align-items: center; gap: .75rem; padding: .25rem .4rem; }
+.brand-cube { width: 38px; height: 38px; border-radius: .65rem; background: linear-gradient(135deg, #10b981, #06b6d4); color: #052e16; font-weight: 800; display: flex; align-items: center; justify-content: center; letter-spacing: .04em; }
+.brand-name { font-size: 1.08rem; font-weight: 700; color: #f8fafc; }
+.brand-sub { font-size: .75rem; color: #94a3b8; }
+.nav { display: flex; flex-direction: column; gap: .3rem; }
+.nav-item { display: flex; justify-content: space-between; align-items: center; width: 100%; background: transparent; border: 1px solid transparent; color: #cbd5e1; padding: .6rem .75rem; border-radius: .55rem; cursor: pointer; text-align: left; font: inherit; }
+.nav-item:hover { background: #1e293b; color: #f8fafc; }
+.nav-item.active { background: #132a2e; border-color: #10b98155; color: #34d399; font-weight: 600; }
+.nav-pill { background: #1e293b; color: #94a3b8; font-size: .72rem; padding: .1rem .48rem; border-radius: 999px; }
+.nav-item.active .nav-pill { background: #10b98128; color: #34d399; }
+.side-toggles { display: flex; flex-direction: column; gap: .4rem; border-top: 1px solid #1e293b; padding-top: 1rem; }
+.side-title { font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; color: #64748b; padding: 0 .4rem; }
+.toggle-btn { display: flex; justify-content: space-between; background: #111827; border: 1px solid #243247; color: #94a3b8; padding: .48rem .7rem; border-radius: .5rem; cursor: pointer; font: inherit; font-size: .82rem; }
+.toggle-btn.on { border-color: #10b98166; color: #d1fae5; background: #0f2421; }
+.side-foot { margin-top: auto; border-top: 1px solid #1e293b; padding-top: .85rem; display: flex; flex-direction: column; gap: .3rem; }
+.bridge-pill { margin-top: .25rem; font-size: .74rem; padding: .3rem .55rem; border-radius: .45rem; background: #162033; border: 1px solid #38bdf844; color: #7dd3fc; text-align: center; }
+
+.workspace { display: flex; flex-direction: column; min-width: 0; }
+.topbar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .8rem 1.4rem; background: #0f172acc; border-bottom: 1px solid #1e293b; position: sticky; top: 0; z-index: 10; }
+.top-metrics { display: flex; flex-wrap: wrap; gap: .55rem; }
+.metric-pill { background: #162033; border: 1px solid #243247; padding: .28rem .65rem; border-radius: 999px; font-size: .8rem; color: #94a3b8; }
+.eula-bar { margin: .8rem 1.4rem 0; padding: .65rem 1rem; background: #2c1e0c; border: 1px solid #f59e0b66; border-radius: .55rem; color: #fde68a; display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.toast { margin: .8rem 1.4rem 0; padding: .55rem .9rem; background: #0f2922; border: 1px solid #10b98166; border-radius: .55rem; color: #a7f3d0; display: flex; justify-content: space-between; align-items: center; }
+.content { padding: 1.25rem 1.4rem 2rem; }
+.tab-view { display: flex; flex-direction: column; gap: 1.15rem; }
+.empty-box { padding: 1.25rem; background: #0b1120; border: 1px dashed #293850; border-radius: .6rem; color: #cbd5e1; }
+.empty-box p { margin: .25rem 0; }
+
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; }
+.kpi-card { background: #111827; border: 1px solid #1f2e45; border-radius: .75rem; padding: 1rem 1.15rem; }
+.kpi-label { font-size: .76rem; text-transform: uppercase; letter-spacing: .06em; color: #94a3b8; }
+.kpi-value { font-size: 1.65rem; font-weight: 700; margin: .2rem 0 .35rem; color: #f8fafc; }
+.kpi-sub { font-size: .9rem; font-weight: 500; color: #94a3b8; }
+.kpi-foot { font-size: .78rem; color: #94a3b8; margin-top: .35rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 1rem; }
+.field-col { display: flex; flex-direction: column; gap: .3rem; }
+.panel { background: #111827; border: 1px solid #1f2e45; border-radius: .75rem; padding: 1rem 1.15rem; }
+.panel-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: .85rem; flex-wrap: wrap; }
+.panel-head h3 { margin: 0; font-size: 1rem; color: #f8fafc; }
+
+.data-table { width: 100%; border-collapse: collapse; font-size: .86rem; }
+.data-table th { text-align: left; color: #94a3b8; font-weight: 600; font-size: .74rem; text-transform: uppercase; letter-spacing: .05em; padding: .5rem .6rem; border-bottom: 1px solid #1f2e45; }
+.data-table td { padding: .6rem; border-bottom: 1px solid #172235; vertical-align: middle; }
+.data-table tr.row-selected { background: #132a2e88; }
+.clickable { cursor: pointer; }
+.clickable:hover strong { color: #34d399; }
+
+.svc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: .8rem; }
+.svc-card { background: #162033; border: 1px solid #243247; border-radius: .65rem; padding: .85rem; cursor: pointer; }
+.svc-card:hover { border-color: #10b98188; }
+.svc-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: .25rem; }
+.svc-meta { font-size: .74rem; color: #94a3b8; margin-bottom: .5rem; }
+.svc-stats { display: flex; justify-content: space-between; font-size: .78rem; color: #cbd5e1; margin-bottom: .45rem; }
+
+.bar { height: 6px; background: #1e293b; border-radius: 999px; overflow: hidden; }
+.bar-fill { height: 100%; border-radius: 999px; }
+.emerald-bg { background: linear-gradient(90deg, #10b981, #34d399); }
+.cyan-bg { background: linear-gradient(90deg, #0284c7, #38bdf8); }
+.emerald { color: #34d399; }
+.cyan { color: #38bdf8; }
+.err-txt { color: #f87171; }
+.warn-txt { color: #fbbf24; }
+.cmd-txt { color: #38bdf8; font-weight: 600; }
+.muted { color: #94a3b8; }
+.small { font-size: .78rem; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+.badge { display: inline-block; padding: .12rem .48rem; border-radius: .38rem; font-size: .7rem; font-weight: 700; letter-spacing: .04em; }
+.badge.ok { background: #10b98126; color: #34d399; border: 1px solid #10b98155; }
+.badge.info { background: #0284c728; color: #7dd3fc; border: 1px solid #38bdf844; }
+.badge.warn { background: #f59e0b26; color: #fbbf24; border: 1px solid #f59e0b55; }
+.badge.err { background: #ef444426; color: #f87171; border: 1px solid #ef444455; }
+.badge.muted { background: #33415555; color: #94a3b8; border: 1px solid #47556955; }
+.chip { font-size: .74rem; padding: .2rem .55rem; border-radius: 999px; background: #162033; color: #7dd3fc; border: 1px solid #243247; }
+
+.toolbar { display: flex; justify-content: space-between; align-items: center; gap: .75rem; margin-bottom: .85rem; flex-wrap: wrap; }
+.chip-row { display: flex; flex-wrap: wrap; gap: .35rem; }
+.chip-btn { background: #162033; border: 1px solid #243247; color: #cbd5e1; padding: .32rem .68rem; border-radius: 999px; cursor: pointer; font: inherit; font-size: .8rem; }
+.chip-btn.active { background: #10b98128; border-color: #10b981; color: #34d399; font-weight: 600; }
+
+.input { background: #0b1120; border: 1px solid #293850; color: #f8fafc; border-radius: .48rem; padding: .46rem .7rem; font: inherit; }
+.input:focus { outline: none; border-color: #38bdf8; }
+.search { width: 260px; }
+
+.act-row { display: flex; gap: .35rem; flex-wrap: wrap; align-items: center; }
+.btn { background: #1e293b; border: 1px solid #334155; color: #f8fafc; border-radius: .45rem; padding: .42rem .78rem; cursor: pointer; font: inherit; font-size: .82rem; font-weight: 600; }
+.btn:hover { background: #293850; }
+.btn.primary { background: #059669; border-color: #10b981; color: #ecfdf5; }
+.btn.primary:hover { background: #10b981; color: #052e16; }
+.btn.ghost { background: transparent; border-color: #334155; color: #cbd5e1; }
+.btn.warn-btn { background: #78350f; border-color: #d97706; color: #fef3c7; }
+.btn.danger-btn { background: #7f1d1d; border-color: #dc2626; color: #fee2e2; }
+.btn.ghost-danger { background: transparent; border-color: #ef444466; color: #fca5a5; }
+.btn.sm { padding: .28rem .58rem; font-size: .76rem; }
+.btn.xs { padding: .16rem .42rem; font-size: .72rem; }
+
+.event-list { max-height: 290px; overflow-y: auto; display: flex; flex-direction: column; gap: .4rem; }
+.event-row { display: flex; gap: .5rem; align-items: baseline; font-size: .8rem; padding: .3rem .45rem; border-radius: .4rem; background: #0f172a; }
+.ev-src { color: #e2e8f0; min-width: 82px; }
+.ev-msg { color: #cbd5e1; }
+
+.terminal { background: #050a14; border: 1px solid #1e293b; border-radius: .55rem; padding: .75rem; height: 280px; overflow-y: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .78rem; line-height: 1.55; margin-bottom: .7rem; }
+.log-line { color: #cbd5e1; white-space: pre-wrap; word-break: break-word; }
+.cmd-bar { display: flex; gap: .5rem; align-items: center; }
+.cmd-input { flex: 1; }
+
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .75rem; margin-bottom: .85rem; }
+.form-grid label { display: flex; flex-direction: column; gap: .25rem; font-size: .78rem; color: #94a3b8; }
+.check-label { flex-direction: row !important; align-items: center; gap: .45rem !important; align-self: end; padding-bottom: .45rem; color: #cbd5e1 !important; }
+.form-actions { display: flex; justify-content: flex-end; }
+
+.group-cards { display: flex; flex-direction: column; gap: .9rem; }
+.scale-row { display: flex; flex-wrap: wrap; gap: 1.25rem; padding: .65rem .85rem; background: #0b1120; border-radius: .55rem; margin-bottom: .75rem; }
+.scale-box { display: flex; flex-direction: column; gap: .2rem; min-width: 96px; }
+.stepper { display: flex; align-items: center; gap: .45rem; }
+.plugin-bar { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
+.plugin-chip { display: inline-flex; align-items: center; gap: .35rem; background: #0b1120; border: 1px solid #243247; color: #94a3b8; border-radius: 999px; padding: .2rem .55rem; font-size: .74rem; }
+.plugin-chip.installed { background: #10b98122; border-color: #10b98166; color: #6ee7b7; }
+</style>

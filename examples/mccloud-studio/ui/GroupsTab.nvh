@@ -1,0 +1,407 @@
+<?nv
+import core
+import math
+
+ref string newName = ""
+ref string newKind = "SERVER"
+ref string newSoftware = "paper"
+ref string newVersion = "1.21.4"
+ref integer newMem = 2048
+ref integer newPort = 33000
+ref integer newMin = 1
+ref integer newMax = 4
+ref integer newPlayers = 40
+ref bool newStatic = false
+ref string localJarPath = ""
+ref string pluginJarPath = ""
+ref string formMsg = ""
+
+// Edit group state
+ref string editTarget = ""
+ref string editKind = "SERVER"
+ref string editSoftware = "paper"
+ref string editVersion = "1.21.4"
+ref integer editMem = 2048
+ref integer editPort = 30000
+ref integer editMin = 1
+ref integer editMax = 4
+ref integer editPlayers = 40
+ref integer editScalePct = 80
+ref bool editStatic = false
+ref string editJvmFlags = ""
+
+method openEdit(string name) {
+    if (cluster().groups().has(name) == false) {
+        return
+    }
+    var g = cluster().groups()[name]
+    editTarget = name
+    editKind = g.kind()
+    editSoftware = g.software()
+    editVersion = g.mcVersion()
+    editMem = g.memoryMb()
+    editPort = g.basePort()
+    editMin = g.minOnline()
+    editMax = g.maxOnline()
+    editPlayers = g.maxPlayers()
+    editScalePct = g.scaleUpPercent()
+    editStatic = g.isStatic()
+    editJvmFlags = g.jvmFlags()
+    formMsg = "Editing group '" + name + "'"
+}
+
+method cancelEdit() {
+    editTarget = ""
+}
+
+method saveEdit(bool alsoDownload) {
+    if (editTarget == "") {
+        return
+    }
+    var name = editTarget
+    var err = cluster().updateGroup(name, editKind, editSoftware, editVersion, editMem, editMin, editMax, editPlayers, editPort, editScalePct, editStatic, editJvmFlags)
+    if (err != "") {
+        formMsg = "Error: " + err
+        return
+    }
+    editTarget = ""
+    if (alsoDownload) {
+        var dlErr = cluster().startJarDownload(name)
+        if (dlErr != "") {
+            formMsg = "Saved '" + name + "', download error: " + dlErr
+        } else {
+            formMsg = "Saved '" + name + "' & downloading " + editSoftware + " " + editVersion + " JAR..."
+        }
+    } else {
+        formMsg = "Saved changes to group '" + name + "'"
+    }
+}
+
+method createNewGroup() {
+    var err = cluster().createGroup(newName, newKind, newSoftware, newVersion, newMem, newMin, newMax, newPlayers, newPort, newStatic)
+    if (err != "") {
+        formMsg = "Error: " + err
+        return
+    }
+    formMsg = "Created group '" + newName.trim() + "' on disk"
+    newName = ""
+}
+
+method removeGroup(string name) {
+    var err = cluster().deleteGroup(name)
+    if (err != "") {
+        formMsg = "Error: " + err
+    } else {
+        formMsg = "Deleted group '" + name + "'"
+    }
+}
+
+method launchGroup(string name) {
+    var res = cluster().startService(name, "groups-tab")
+    if (res["ok"]) {
+        formMsg = "Started " + res["name"] + " (PID " + res["pid"] + ", port :" + res["port"] + ")"
+        emit("inspect", "" + res["name"])
+    } else {
+        formMsg = "Error: " + res["error"]
+    }
+}
+
+method downloadJar(string name) {
+    var err = cluster().startJarDownload(name)
+    if (err != "") {
+        formMsg = "Error: " + err
+    } else {
+        formMsg = "Downloading official server.jar for " + name + "..."
+    }
+}
+
+method importJar(string name) {
+    if (localJarPath.trim() == "") {
+        formMsg = "Enter a local .jar path in the Import JAR field above first"
+        return
+    }
+    var err = cluster().importJarForGroup(name, localJarPath)
+    if (err != "") {
+        formMsg = "Error: " + err
+    } else {
+        formMsg = "Imported server.jar into templates/" + name
+        localJarPath = ""
+    }
+}
+
+method addPlugin(string name) {
+    if (pluginJarPath.trim() == "") {
+        formMsg = "Enter a local plugin .jar path in the Import Plugin field above first"
+        return
+    }
+    var err = importPluginJar(cluster().templateDir(name), pluginJarPath)
+    if (err != "") {
+        formMsg = "Error: " + err
+    } else {
+        formMsg = "Installed plugin into templates/" + name + "/plugins/"
+        pluginJarPath = ""
+    }
+}
+
+method delPlugin(string groupName, string fileName) {
+    removePluginJar(cluster().templateDir(groupName), fileName)
+    formMsg = "Removed plugin " + fileName + " from " + groupName
+}
+
+method changeMin(string name, integer delta) {
+    if (cluster().groups().has(name)) {
+        var g = cluster().groups()[name]
+        g.minOnline(math.max(0, math.min(g.maxOnline(), g.minOnline() + delta)))
+        cluster().saveConfig()
+    }
+}
+
+method changeMax(string name, integer delta) {
+    if (cluster().groups().has(name)) {
+        var g = cluster().groups()[name]
+        var next = math.max(1, math.min(32, g.maxOnline() + delta))
+        g.maxOnline(next)
+        if (g.minOnline() > next) {
+            g.minOnline(next)
+        }
+        cluster().saveConfig()
+    }
+}
+
+method toggleMaint(string name) {
+    if (cluster().groups().has(name)) {
+        var g = cluster().groups()[name]
+        g.maintenance(g.maintenance() == false)
+        cluster().saveConfig()
+    }
+}
+?>
+<div class="tab-view">
+    <section class="panel">
+        <div class="panel-head">
+            <h3>Create New Service Group &amp; Template</h3>
+            {#if formMsg != ""}
+                <span class="badge info">{formMsg}</span>
+            {/if}
+        </div>
+        <div class="form-grid">
+            <label>
+                <span>Group Name</span>
+                <input class="input" placeholder="e.g. SkyBlock" bind="newName">
+            </label>
+            <label>
+                <span>Type</span>
+                <select class="input" bind="newKind">
+                    <option value="SERVER">Game Server</option>
+                    <option value="PROXY">Proxy (Velocity)</option>
+                </select>
+            </label>
+            <label>
+                <span>Software</span>
+                <select class="input" bind="newSoftware">
+                    <option value="paper">Paper (fill.papermc.io v3)</option>
+                    <option value="leaf">Leaf (dl.leafmc.one v3)</option>
+                    <option value="velocity">Velocity Proxy (fill.papermc.io v3)</option>
+                    <option value="purpur">Purpur (api.purpurmc.org v2)</option>
+                    <option value="folia">Folia (fill.papermc.io v3)</option>
+                    <option value="custom">Custom Local JAR</option>
+                </select>
+            </label>
+            <label>
+                <span>MC Version</span>
+                <input class="input" placeholder="1.21.4 or latest" bind="newVersion">
+            </label>
+            <label>
+                <span>RAM (MB)</span>
+                <input class="input" type="number" bind="newMem">
+            </label>
+            <label>
+                <span>Base Port</span>
+                <input class="input" type="number" bind="newPort">
+            </label>
+            <label>
+                <span>Min Online</span>
+                <input class="input" type="number" bind="newMin">
+            </label>
+            <label>
+                <span>Max Online</span>
+                <input class="input" type="number" bind="newMax">
+            </label>
+            <label>
+                <span>Max Players</span>
+                <input class="input" type="number" bind="newPlayers">
+            </label>
+            <label class="check-label">
+                <input type="checkbox" bind="newStatic">
+                <span>Static (keep world on disk)</span>
+            </label>
+        </div>
+        <div class="form-actions">
+            <button class="btn primary" @click="createNewGroup">Create Group</button>
+        </div>
+    </section>
+
+    {#if editTarget != ""}
+        <section class="panel" style="border-color: #38bdf888;">
+            <div class="panel-head">
+                <h3>Edit Group &mdash; <span class="cyan">{editTarget}</span></h3>
+                <button class="btn xs ghost" @click="cancelEdit">Cancel</button>
+            </div>
+            <div class="form-grid">
+                <label>
+                    <span>Type</span>
+                    <select class="input" bind="editKind">
+                        <option value="SERVER">Game Server</option>
+                        <option value="PROXY">Proxy (Velocity)</option>
+                    </select>
+                </label>
+                <label>
+                    <span>Software</span>
+                    <select class="input" bind="editSoftware">
+                        <option value="paper">Paper (api.papermc.io)</option>
+                        <option value="leaf">Leaf (dl.leafmc.one)</option>
+                        <option value="velocity">Velocity Proxy (api.papermc.io)</option>
+                        <option value="purpur">Purpur (api.purpurmc.org)</option>
+                        <option value="folia">Folia (api.papermc.io)</option>
+                        <option value="custom">Custom Local JAR</option>
+                    </select>
+                </label>
+                <label>
+                    <span>MC Version</span>
+                    <input class="input" placeholder="1.21.4 or latest" bind="editVersion">
+                </label>
+                <label>
+                    <span>RAM (MB)</span>
+                    <input class="input" type="number" bind="editMem">
+                </label>
+                <label>
+                    <span>Base Port</span>
+                    <input class="input" type="number" bind="editPort">
+                </label>
+                <label>
+                    <span>Min Online</span>
+                    <input class="input" type="number" bind="editMin">
+                </label>
+                <label>
+                    <span>Max Online</span>
+                    <input class="input" type="number" bind="editMax">
+                </label>
+                <label>
+                    <span>Max Players</span>
+                    <input class="input" type="number" bind="editPlayers">
+                </label>
+                <label>
+                    <span>Auto-Scale %</span>
+                    <input class="input" type="number" bind="editScalePct">
+                </label>
+                <label class="check-label">
+                    <input type="checkbox" bind="editStatic">
+                    <span>Static (keep world on disk)</span>
+                </label>
+            </div>
+            <div class="field-col" style="margin-bottom: .85rem;">
+                <span class="muted small">JVM Flags</span>
+                <input class="input mono small" placeholder="-XX:+UseG1GC -XX:+ParallelRefProcEnabled" bind="editJvmFlags">
+            </div>
+            <div class="form-actions act-row" style="justify-content: flex-end;">
+                <button class="btn ghost" @click="cancelEdit">Cancel</button>
+                <button class="btn warn-btn" @click="saveEdit(true)">Save &amp; Download JAR</button>
+                <button class="btn primary" @click="saveEdit(false)">Save Changes</button>
+            </div>
+        </section>
+    {/if}
+
+    <section class="panel">
+        <div class="panel-head">
+            <h3>Local JAR &amp; Plugin Importer</h3>
+            <span class="muted small">Enter file paths here, then click Import JAR / + Plugin on any group below</span>
+        </div>
+        <div class="two-col">
+            <label class="field-col">
+                <span class="muted small">Local Server JAR path (e.g. ~/Downloads/paper-1.21.4.jar)</span>
+                <input class="input" placeholder="/path/to/server.jar" bind="localJarPath">
+            </label>
+            <label class="field-col">
+                <span class="muted small">Local Plugin JAR path (e.g. ~/Downloads/LuckPerms.jar)</span>
+                <input class="input" placeholder="/path/to/plugin.jar" bind="pluginJarPath">
+            </label>
+        </div>
+    </section>
+
+    <section class="group-cards">
+        {#for gname in cluster().groups()}
+            <?nv var g = cluster().groups()[gname] ?>
+            <?nv var tpl = cluster().templateDir(gname) ?>
+            <?nv var hasJar = templateHasJar(tpl) ?>
+            <?nv var pJars = listPluginJars(tpl) ?>
+            <article class="panel group-card">
+                <div class="panel-head">
+                    <div>
+                        <h3>
+                            {g.name()}
+                            <span class="badge {pick(g.kind() == "PROXY", "info", "ok")}">{g.kind()}</span>
+                            {#if cluster().isDownloading(gname)}
+                                <span class="badge warn">DOWNLOADING JAR...</span>
+                            {:else if hasJar}
+                                <span class="badge ok">server.jar ({templateJarSizeMb(tpl)} MB)</span>
+                            {:else}
+                                <span class="badge err">NO server.jar</span>
+                            {/if}
+                        </h3>
+                        <div class="muted small mono">{g.software()} {g.mcVersion()} &middot; {g.memoryMb()} MB &middot; Base :{g.basePort()} &middot; {tpl}</div>
+                    </div>
+                    <div class="act-row">
+                        <button class="btn sm ghost" @click="openEdit(gname)">Edit</button>
+                        <button class="btn sm warn-btn" @click="downloadJar(gname)">Download JAR</button>
+                        <button class="btn sm ghost" @click="importJar(gname)">Import JAR</button>
+                        <button class="btn sm primary" @click="launchGroup(gname)">Start Instance</button>
+                        <button class="btn sm ghost" @click="toggleMaint(gname)">{pick(g.maintenance(), "Exit Maint", "Maintenance")}</button>
+                        <button class="btn sm ghost-danger" @click="removeGroup(gname)">Delete</button>
+                    </div>
+                </div>
+
+                <div class="scale-row">
+                    <div class="scale-box">
+                        <span class="muted small">Active</span>
+                        <strong>{cluster().activeInGroup(gname)}</strong>
+                    </div>
+                    <div class="scale-box">
+                        <span class="muted small">Min Online</span>
+                        <div class="stepper">
+                            <button class="btn xs" @click="changeMin(gname, -1)">-</button>
+                            <strong>{g.minOnline()}</strong>
+                            <button class="btn xs" @click="changeMin(gname, 1)">+</button>
+                        </div>
+                    </div>
+                    <div class="scale-box">
+                        <span class="muted small">Max Online</span>
+                        <div class="stepper">
+                            <button class="btn xs" @click="changeMax(gname, -1)">-</button>
+                            <strong>{g.maxOnline()}</strong>
+                            <button class="btn xs" @click="changeMax(gname, 1)">+</button>
+                        </div>
+                    </div>
+                    <div class="scale-box">
+                        <span class="muted small">Storage</span>
+                        <span class="badge {pick(g.isStatic(), "info", "ok")}">{pick(g.isStatic(), "STATIC", "DYNAMIC")}</span>
+                    </div>
+                    <div class="scale-box">
+                        <span class="muted small">Max Players</span>
+                        <strong>{g.maxPlayers()}</strong>
+                    </div>
+                </div>
+
+                <div class="plugin-bar">
+                    <span class="muted small">Installed Plugins ({pJars.length()}):</span>
+                    {#for pj in pJars}
+                        <span class="plugin-chip installed">
+                            {pj["name"]} ({pj["sizeKb"]} KB)
+                            <button class="btn xs ghost-danger" @click='delPlugin(gname, pj["name"])'>&times;</button>
+                        </span>
+                    {/for}
+                    <button class="btn xs ghost" @click="addPlugin(gname)">+ Install Plugin JAR</button>
+                </div>
+            </article>
+        {/for}
+    </section>
+</div>

@@ -1,0 +1,8 @@
+project "mccloud-studio"
+version "1.0.0"
+main "main.nv"
+output "mccloud-studio"
+mode "window"
+title "NovusCloud Studio — Minecraft Cloud Control Panel"
+width "1380"
+height "860"

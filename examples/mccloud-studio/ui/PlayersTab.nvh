@@ -1,0 +1,74 @@
+<?nv
+import core
+
+ref string search = ""
+ref string broadcastText = ""
+
+method sendBroadcast() {
+    if (broadcastText.trim() == "") {
+        return
+    }
+    cluster().broadcastAll(broadcastText)
+    broadcastText = ""
+}
+
+method kick(string serverName, string playerName) {
+    cluster().kickPlayer(serverName, playerName)
+}
+
+method matches(CloudPlayer p): bool {
+    var q = search.trim().toLower()
+    if (q == "") { return true }
+    return p.name().toLower().contains(q) || p.serverName().toLower().contains(q)
+}
+?>
+<div class="tab-view">
+    <section class="panel">
+        <div class="panel-head">
+            <h3>Global Server Broadcast (Real <code>say</code> Command)</h3>
+            <span class="muted small">Sends <code>say &lt;message&gt;</code> via stdin to every online game server</span>
+        </div>
+        <div class="cmd-bar">
+            <input class="input cmd-input" placeholder="Message to broadcast to all online Minecraft servers..." bind="broadcastText" @keydown.enter="sendBroadcast">
+            <button class="btn primary" @click="sendBroadcast">Broadcast</button>
+        </div>
+    </section>
+
+    <section class="panel">
+        <div class="toolbar">
+            <h3>Real Connected Players ({cluster().players().length()})</h3>
+            <input class="input search" placeholder="Search player or server..." bind="search">
+        </div>
+        {#if cluster().players().length() == 0}
+            <div class="empty-box">
+                <p>No real players currently connected.</p>
+                <p class="muted small">Start a Paper / Velocity server and join <code>127.0.0.1:&lt;port&gt;</code> in your Minecraft client &mdash; connected players are discovered live via the Minecraft Server List Ping TCP protocol.</p>
+            </div>
+        {:else}
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Player</th>
+                        <th>UUID</th>
+                        <th>Server</th>
+                        <th>Port</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {#for p in cluster().players()}
+                        {#if matches(p)}
+                            <tr>
+                                <td><strong>{p.name()}</strong></td>
+                                <td class="mono muted small">{p.uuid()}</td>
+                                <td><span class="badge info">{p.serverName()}</span></td>
+                                <td class="mono small">:{p.serverPort()}</td>
+                                <td><button class="btn xs danger-btn" @click="kick(p.serverName(), p.name())">Kick</button></td>
+                            </tr>
+                        {/if}
+                    {/for}
+                </tbody>
+            </table>
+        {/if}
+    </section>
+</div>

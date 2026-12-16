@@ -1,0 +1,12 @@
+<?nv
+ref integer clicks = 0
+
+method inc() {
+    clicks = clicks + 1
+}
+?>
+<main>
+    <h1>Native App</h1>
+    <p>Clicks: {clicks}</p>
+    <button @click="inc">Add</button>
+</main>

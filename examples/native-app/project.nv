@@ -1,0 +1,7 @@
+project "native-app"
+version "0.1.0"
+main "main.nv"
+mode "window"
+title "Novus Hardware Monitor"
+width "1024"
+height "720"

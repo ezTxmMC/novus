@@ -1,5 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#b57bff"/><stop offset="0.55" stop-color="#7c3aed"/><stop offset="1" stop-color="#d946ef"/></linearGradient></defs>
-  <rect width="32" height="32" rx="7" fill="url(#g)"/>
-  <text x="16" y="24" font-family="ui-monospace, monospace" font-size="20" font-weight="bold" fill="white" text-anchor="middle">N</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="28" fill="#0d0a16"/>
+  <g transform="translate(20 20) scale(0.88)">
+    <polygon points="0,19.3 27.8,47.1 27.8,100 16.2,100 0,83.8" fill="#5d12e0"/>
+    <polygon points="0,0 16.2,0 100,84.8 100,100 83.8,100 0,15.2" fill="#7c34f7"/>
+    <polygon points="72.2,0 83.8,0 100,16.2 100,80.7 72.2,52.9" fill="#ab4efa"/>
+  </g>
 </svg>

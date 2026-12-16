@@ -1,0 +1,439 @@
+package core
+
+// Real OS child process manager with non-blocking stdout/stderr pipes,
+// writable stdin pipe, real PID tracking, non-blocking exit polling,
+// and real per-PID RSS memory inspection (POSIX + Windows).
+//
+// Isolated native C boundary (PL-NV-010): all raw descriptors and OS handles
+// live in a fixed static table and are exposed to Novus only as integer IDs.
+
+c {
+#ifndef _WIN32
+#include <sys/wait.h>
+#include <signal.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <errno.h>
+#endif
+
+#define MCC_MAX_PROCS 64
+
+typedef struct MccProc {
+    int used;
+    int alive;
+    int exit_code;
+#ifdef _WIN32
+    HANDLE hProc;
+    HANDLE hStdinW;
+    HANDLE hStdoutR;
+    DWORD pid;
+#else
+    pid_t pid;
+    int stdin_fd;
+    int stdout_fd;
+#endif
+} MccProc;
+
+static MccProc mcc_procs[MCC_MAX_PROCS];
+static char mcc_proc_err[256] = "";
+
+static int mcc_alloc_slot(void) {
+    int i;
+    for (i = 0; i < MCC_MAX_PROCS; i++) {
+        if (!mcc_procs[i].used) {
+            memset(&mcc_procs[i], 0, sizeof(MccProc));
+            mcc_procs[i].used = 1;
+#ifdef _WIN32
+            mcc_procs[i].hProc = NULL;
+            mcc_procs[i].hStdinW = INVALID_HANDLE_VALUE;
+            mcc_procs[i].hStdoutR = INVALID_HANDLE_VALUE;
+#else
+            mcc_procs[i].pid = -1;
+            mcc_procs[i].stdin_fd = -1;
+            mcc_procs[i].stdout_fd = -1;
+#endif
+            return i;
+        }
+    }
+    snprintf(mcc_proc_err, sizeof(mcc_proc_err), "max managed processes (%d) reached", MCC_MAX_PROCS);
+    return -1;
+}
+
+static void mcc_poll_alive(MccProc *p) {
+    if (!p || !p->used || !p->alive) {
+        return;
+    }
+#ifdef _WIN32
+    DWORD code = 0;
+    if (GetExitCodeProcess(p->hProc, &code) && code != STILL_ACTIVE) {
+        p->alive = 0;
+        p->exit_code = (int)code;
+    }
+#else
+    int status = 0;
+    pid_t r = waitpid(p->pid, &status, WNOHANG);
+    if (r == p->pid) {
+        p->alive = 0;
+        if (WIFEXITED(status)) {
+            p->exit_code = WEXITSTATUS(status);
+        } else if (WIFSIGNALED(status)) {
+            p->exit_code = 128 + WTERMSIG(status);
+        } else {
+            p->exit_code = -1;
+        }
+    } else if (r < 0 && errno == ECHILD) {
+        p->alive = 0;
+    }
+#endif
+}
+
+static void mcc_close_slot(int id) {
+    MccProc *p;
+    if (id < 0 || id >= MCC_MAX_PROCS || !mcc_procs[id].used) {
+        return;
+    }
+    p = &mcc_procs[id];
+#ifdef _WIN32
+    if (p->hStdinW != INVALID_HANDLE_VALUE) CloseHandle(p->hStdinW);
+    if (p->hStdoutR != INVALID_HANDLE_VALUE) CloseHandle(p->hStdoutR);
+    if (p->hProc) CloseHandle(p->hProc);
+#else
+    if (p->stdin_fd >= 0) close(p->stdin_fd);
+    if (p->stdout_fd >= 0) close(p->stdout_fd);
+#endif
+    p->used = 0;
+    p->alive = 0;
+}
+
+static void mcc_kill_all_procs(void) {
+    int i;
+    for (i = 0; i < MCC_MAX_PROCS; i++) {
+        if (mcc_procs[i].used && mcc_procs[i].alive) {
+#ifdef _WIN32
+            TerminateProcess(mcc_procs[i].hProc, 1);
+#else
+            kill(mcc_procs[i].pid, SIGTERM);
+#endif
+        }
+    }
+}
+}
+
+method procLastError(): string {
+    var out = ""
+    c {
+        $out = nv_str(mcc_proc_err);
+    }
+    return out
+}
+
+// Spawns a real OS process in `workDir` with argv = [exe, ...args].
+// Stdout + stderr are merged into a non-blocking readable pipe; stdin is writable.
+method procSpawn(string workDir, string exe, array<string> args): integer {
+    var handle = -1
+    c {
+        const char *cwd = nv_display($workDir);
+        const char *bin = nv_display($exe);
+        int nargs = (nv_type_of($args) == NV_ARR) ? $args->a->len : 0;
+        int slot = mcc_alloc_slot();
+        mcc_proc_err[0] = 0;
+        if (slot < 0) {
+            $handle = nv_int(-1);
+        } else {
+#ifdef _WIN32
+            SECURITY_ATTRIBUTES sa;
+            HANDLE inR = NULL, inW = NULL, outR = NULL, outW = NULL;
+            STARTUPINFOA si;
+            PROCESS_INFORMATION pi;
+            NvSb cmd;
+            int i;
+            sa.nLength = sizeof(sa);
+            sa.bInheritHandle = TRUE;
+            sa.lpSecurityDescriptor = NULL;
+            CreatePipe(&inR, &inW, &sa, 0);
+            SetHandleInformation(inW, HANDLE_FLAG_INHERIT, 0);
+            CreatePipe(&outR, &outW, &sa, 0);
+            SetHandleInformation(outR, HANDLE_FLAG_INHERIT, 0);
+            nv_sb_init(&cmd);
+            nv_sb_addc(&cmd, '"'); nv_sb_add(&cmd, bin); nv_sb_addc(&cmd, '"');
+            for (i = 0; i < nargs; i++) {
+                nv_sb_add(&cmd, " \"");
+                nv_sb_add(&cmd, nv_display($args->a->items[i]));
+                nv_sb_addc(&cmd, '"');
+            }
+            memset(&si, 0, sizeof(si));
+            si.cb = sizeof(si);
+            si.dwFlags = STARTF_USESTDHANDLES;
+            si.hStdInput = inR;
+            si.hStdOutput = outW;
+            si.hStdError = outW;
+            memset(&pi, 0, sizeof(pi));
+            if (!CreateProcessA(NULL, nv_sb_finish(&cmd), NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, cwd[0] ? cwd : NULL, &si, &pi)) {
+                snprintf(mcc_proc_err, sizeof(mcc_proc_err), "CreateProcess failed (%lu)", (unsigned long)GetLastError());
+                CloseHandle(inR); CloseHandle(inW); CloseHandle(outR); CloseHandle(outW);
+                mcc_procs[slot].used = 0;
+                $handle = nv_int(-1);
+            } else {
+                CloseHandle(inR); CloseHandle(outW); CloseHandle(pi.hThread);
+                mcc_procs[slot].hProc = pi.hProcess;
+                mcc_procs[slot].hStdinW = inW;
+                mcc_procs[slot].hStdoutR = outR;
+                mcc_procs[slot].pid = pi.dwProcessId;
+                mcc_procs[slot].alive = 1;
+                mcc_procs[slot].exit_code = 0;
+                $handle = nv_int(slot);
+            }
+#else
+            int in_pipe[2], out_pipe[2];
+            if (pipe(in_pipe) != 0 || pipe(out_pipe) != 0) {
+                snprintf(mcc_proc_err, sizeof(mcc_proc_err), "pipe failed: %s", strerror(errno));
+                mcc_procs[slot].used = 0;
+                $handle = nv_int(-1);
+            } else {
+                char **argv = (char **)malloc(sizeof(char *) * (size_t)(nargs + 2));
+                int i;
+                pid_t pid;
+                argv[0] = (char *)bin;
+                for (i = 0; i < nargs; i++) {
+                    argv[i + 1] = (char *)nv_display($args->a->items[i]);
+                }
+                argv[nargs + 1] = NULL;
+                fflush(stdout);
+                fflush(stderr);
+                pid = fork();
+                if (pid == 0) {
+                    close(in_pipe[1]);
+                    close(out_pipe[0]);
+                    dup2(in_pipe[0], STDIN_FILENO);
+                    dup2(out_pipe[1], STDOUT_FILENO);
+                    dup2(out_pipe[1], STDERR_FILENO);
+                    close(in_pipe[0]);
+                    close(out_pipe[1]);
+                    if (cwd && cwd[0]) {
+                        if (chdir(cwd) != 0) {
+                            fprintf(stderr, "mccloud: chdir('%s') failed: %s\n", cwd, strerror(errno));
+                            _exit(126);
+                        }
+                    }
+                    execvp(bin, argv);
+                    fprintf(stderr, "mccloud: execvp('%s') failed: %s\n", bin, strerror(errno));
+                    _exit(127);
+                }
+                free(argv);
+                close(in_pipe[0]);
+                close(out_pipe[1]);
+                if (pid < 0) {
+                    snprintf(mcc_proc_err, sizeof(mcc_proc_err), "fork failed: %s", strerror(errno));
+                    close(in_pipe[1]);
+                    close(out_pipe[0]);
+                    mcc_procs[slot].used = 0;
+                    $handle = nv_int(-1);
+                } else {
+                    int flags = fcntl(out_pipe[0], F_GETFL, 0);
+                    fcntl(out_pipe[0], F_SETFL, flags | O_NONBLOCK);
+                    fcntl(in_pipe[1], F_SETFD, FD_CLOEXEC);
+                    fcntl(out_pipe[0], F_SETFD, FD_CLOEXEC);
+                    mcc_procs[slot].pid = pid;
+                    mcc_procs[slot].stdin_fd = in_pipe[1];
+                    mcc_procs[slot].stdout_fd = out_pipe[0];
+                    mcc_procs[slot].alive = 1;
+                    mcc_procs[slot].exit_code = 0;
+                    $handle = nv_int(slot);
+                }
+            }
+#endif
+        }
+    }
+    return handle
+}
+
+method procPid(integer handle): integer {
+    var res = -1
+    c {
+        long long id = nv_as_int($handle);
+        if (id >= 0 && id < MCC_MAX_PROCS && mcc_procs[id].used) {
+            $res = nv_int((long long)mcc_procs[id].pid);
+        }
+    }
+    return res
+}
+
+method procAlive(integer handle): bool {
+    var alive = false
+    c {
+        long long id = nv_as_int($handle);
+        if (id >= 0 && id < MCC_MAX_PROCS && mcc_procs[id].used) {
+            mcc_poll_alive(&mcc_procs[id]);
+            $alive = nv_bool(mcc_procs[id].alive);
+        }
+    }
+    return alive
+}
+
+method procExitCode(integer handle): integer {
+    var code = 0
+    c {
+        long long id = nv_as_int($handle);
+        if (id >= 0 && id < MCC_MAX_PROCS && mcc_procs[id].used) {
+            mcc_poll_alive(&mcc_procs[id]);
+            $code = nv_int((long long)mcc_procs[id].exit_code);
+        }
+    }
+    return code
+}
+
+// Non-blocking drain of all currently available stdout/stderr output.
+method procRead(integer handle): string {
+    var out = ""
+    c {
+        long long id = nv_as_int($handle);
+        if (id >= 0 && id < MCC_MAX_PROCS && mcc_procs[id].used) {
+            MccProc *p = &mcc_procs[id];
+            NvSb sb;
+            char buf[4096];
+            nv_sb_init(&sb);
+#ifdef _WIN32
+            DWORD avail = 0, rd = 0;
+            while (p->hStdoutR != INVALID_HANDLE_VALUE && PeekNamedPipe(p->hStdoutR, NULL, 0, NULL, &avail, NULL) && avail > 0) {
+                DWORD want = avail > sizeof(buf) ? (DWORD)sizeof(buf) : avail;
+                if (!ReadFile(p->hStdoutR, buf, want, &rd, NULL) || rd == 0) break;
+                nv_sb_addn(&sb, buf, (int)rd);
+                if (sb.len > 131072) break;
+            }
+#else
+            if (p->stdout_fd >= 0) {
+                for (;;) {
+                    ssize_t n = read(p->stdout_fd, buf, sizeof(buf));
+                    if (n > 0) {
+                        nv_sb_addn(&sb, buf, (int)n);
+                        if (sb.len > 131072) break;
+                    } else {
+                        break;
+                    }
+                }
+            }
+#endif
+            if (sb.len > 0) {
+                $out = nv_str_own(nv_sb_finish(&sb), sb.len);
+            }
+        }
+    }
+    return out
+}
+
+// Writes `line + "\n"` to the process's stdin pipe.
+method procWriteLine(integer handle, string line): bool {
+    var ok = false
+    c {
+        long long id = nv_as_int($handle);
+        if (id >= 0 && id < MCC_MAX_PROCS && mcc_procs[id].used) {
+            MccProc *p = &mcc_procs[id];
+            mcc_poll_alive(p);
+            if (p->alive) {
+                const char *s = nv_display($line);
+                size_t len = strlen(s);
+                char *buf = (char *)malloc(len + 2);
+                if (buf) {
+                    memcpy(buf, s, len);
+                    buf[len] = '\n';
+                    buf[len + 1] = 0;
+#ifdef _WIN32
+                    DWORD wr = 0;
+                    if (p->hStdinW != INVALID_HANDLE_VALUE && WriteFile(p->hStdinW, buf, (DWORD)(len + 1), &wr, NULL)) {
+                        $ok = nv_bool(1);
+                    }
+#else
+                    if (p->stdin_fd >= 0) {
+                        ssize_t wr = write(p->stdin_fd, buf, len + 1);
+                        if (wr > 0) {
+                            $ok = nv_bool(1);
+                        }
+                    }
+#endif
+                    free(buf);
+                }
+            }
+        }
+    }
+    return ok
+}
+
+method procTerminate(integer handle): bool {
+    var ok = false
+    c {
+        long long id = nv_as_int($handle);
+        if (id >= 0 && id < MCC_MAX_PROCS && mcc_procs[id].used) {
+            MccProc *p = &mcc_procs[id];
+            mcc_poll_alive(p);
+            if (p->alive) {
+#ifdef _WIN32
+                TerminateProcess(p->hProc, 0);
+                $ok = nv_bool(1);
+#else
+                $ok = nv_bool(kill(p->pid, SIGTERM) == 0);
+#endif
+            }
+        }
+    }
+    return ok
+}
+
+method procKill(integer handle): bool {
+    var ok = false
+    c {
+        long long id = nv_as_int($handle);
+        if (id >= 0 && id < MCC_MAX_PROCS && mcc_procs[id].used) {
+            MccProc *p = &mcc_procs[id];
+            mcc_poll_alive(p);
+            if (p->alive) {
+#ifdef _WIN32
+                TerminateProcess(p->hProc, 1);
+                $ok = nv_bool(1);
+#else
+                $ok = nv_bool(kill(p->pid, SIGKILL) == 0);
+#endif
+            }
+        }
+    }
+    return ok
+}
+
+// Reads real resident memory (VmRSS in MB) of the managed process from the OS.
+method procRssMb(integer handle): integer {
+    var mb = 0
+    c {
+        long long id = nv_as_int($handle);
+        if (id >= 0 && id < MCC_MAX_PROCS && mcc_procs[id].used && mcc_procs[id].alive) {
+#ifdef __linux__
+            char path[64];
+            FILE *f;
+            snprintf(path, sizeof(path), "/proc/%d/status", (int)mcc_procs[id].pid);
+            f = fopen(path, "rb");
+            if (f) {
+                char line[256];
+                while (fgets(line, sizeof(line), f)) {
+                    unsigned long long kb = 0;
+                    if (sscanf(line, "VmRSS: %llu kB", &kb) == 1) {
+                        $mb = nv_int((long long)(kb / 1024ULL));
+                        break;
+                    }
+                }
+                fclose(f);
+            }
+#endif
+        }
+    }
+    return mb
+}
+
+method procClose(integer handle) {
+    c {
+        mcc_close_slot((int)nv_as_int($handle));
+    }
+}
+
+method procShutdownAll() {
+    c {
+        mcc_kill_all_procs();
+    }
+}

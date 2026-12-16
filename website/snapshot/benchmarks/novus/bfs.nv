@@ -1,0 +1,51 @@
+package main
+
+// Breadth-first search over a deterministic 150,000-node sparse directed graph.
+
+method main {
+    var n = 150000
+    var dist = []
+    var queue = []
+    var i = 0
+    while (i < n) {
+        dist.append(-1)
+        queue.append(0)
+        i = i + 1
+    }
+    dist[0] = 0
+    queue[0] = 0
+    var head = 0
+    var tail = 1
+    while (head < tail) {
+        var u = queue[head]
+        head = head + 1
+        var d = dist[u] + 1
+        var v1 = (u * 7 + 1) % n
+        if (dist[v1] == -1) {
+            dist[v1] = d
+            queue[tail] = v1
+            tail = tail + 1
+        }
+        var v2 = (u * 13 + 3) % n
+        if (dist[v2] == -1) {
+            dist[v2] = d
+            queue[tail] = v2
+            tail = tail + 1
+        }
+        var v3 = (u * 29 + 5) % n
+        if (dist[v3] == -1) {
+            dist[v3] = d
+            queue[tail] = v3
+            tail = tail + 1
+        }
+    }
+    var total = 0
+    var k = 0
+    while (k < n) {
+        if (dist[k] >= 0) {
+            total = total + dist[k]
+        }
+        k = k + 1
+    }
+    println "" + tail + " " + total
+}

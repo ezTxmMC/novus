@@ -64,7 +64,16 @@ exactly the same C. That fixpoint is verified on every commit - see
 **It compiles to one C file.** `novusc emit` gives you a single, self-contained
 translation unit with the runtime embedded. Any C compiler on any platform
 turns it into a binary, which is also how cross compiling works
-(`--target x86_64-windows-gnu` through `zig cc`).
+(`--target x86_64-windows-gnu`, `aarch64-macos`, `aarch64-linux-android`, or
+`aarch64-ios` through `zig cc`).
+
+**It builds native GUI & hardware apps.** Any `.nvh` component compiles into a
+standalone native desktop or mobile executable (`--window` via WebKitGTK,
+WebView2, WKWebView, or Android JNI) with zero Electron bloat, backed by a
+unified bidirectional [native bridge](/docs/web/native-bridge), real OS and
+virtual [threads](/docs/language/concurrency), and direct
+[native hardware access](/docs/language/hardware) (CPU/GPU/thermal telemetry,
+Serial/GPIO/I2C/SPI, `mmap`/MMIO, clipboard and HID).
 
 **It has no install step.** No LLVM, no VM, no package manager needed up front.
 `cc bootstrap/novusc.c -o novusc` is a working compiler.
@@ -72,10 +81,10 @@ turns it into a binary, which is also how cross compiling works
 ## What it is not
 
 Novus is young and deliberately small. There are no closures, no generics
-beyond `array<T>`/`map<K, V>` annotations, no threads, no exceptions - errors
-are values you check, or the program aborts with a message. Values are
-dynamically typed at run time; type annotations convert and document, they do
-not (yet) reject programs at compile time.
+beyond `array<T>`/`map<K, V>` annotations, and no exceptions - errors are
+values you check, or the program aborts with a message. Values are dynamically
+typed at run time; type annotations convert and document, they do not (yet)
+reject programs at compile time.
 
 <Callout type="note">
 Missing interface or abstract methods, unknown names, unknown modules and
@@ -85,21 +94,23 @@ run time with a file and line.
 
 ## How fast is it
 
-Novus compiles to C, so numeric code runs at native speed: the compiler proves
-which locals are integers or floats and emits plain `long long` and `double`
-arithmetic, while 64-bit offset NaN-boxing keeps every float and 51-bit integer
-immediate without heap allocation. In the [benchmarks](/benchmarks) it matches
-or beats C++, Rust, Go and Crystal across integer loops, primes, mandelbrot,
-sorting, hash maps, string building and small-object allocation - with one of
-the smallest memory footprints of all the languages measured - while tight
-mutable object-field floating-point loops like `n-body` still trail flat C/Rust
-structs.
+Novus compiles to C, so numeric and concurrent code runs at native speed: the
+compiler proves which locals are integers or floats and emits plain `long long`
+and `double` arithmetic, while 64-bit offset NaN-boxing keeps every float and
+51-bit integer immediate without heap allocation. In the
+[categorized benchmarks](/benchmarks) across six categories it matches or beats
+C++, Rust, Go and Crystal across process startup, parallel OS threads, Monte
+Carlo and numeric loops, sorting, hash maps, small-object allocation, HTML
+escaping/SSR, JSON round-trip and FNV-1a hashing - with one of the smallest
+memory footprints of all languages measured.
 
 ## Where to go next
 
 - [Installation](/docs/installation) - three stages, a few seconds
 - [Your first program](/docs/first-program) - from `hello world` to a binary
-- [Language basics](/docs/language/basics) - values, variables, operators
-- [Examples](/examples) - 258 programs from one-liners to a virtual machine
+- [Native desktop & mobile apps](/docs/web/native-apps) - compile `.nvh` into standalone GUI binaries
+- [Native hardware access](/docs/language/hardware) - telemetry, Serial, GPIO, I2C, SPI, `mmap` and desktop hardware
+- [Benchmarks](/benchmarks) - 27 workloads across 6 categories
+- [Examples](/examples) - programs from one-liners to a virtual machine
 
 </DocLayout>

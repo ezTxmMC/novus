@@ -1,0 +1,166 @@
+<?nv
+import core
+import math
+
+method statusClass(string st): string {
+    if (st == "ONLINE") { return "badge ok" }
+    if (st == "STARTING" || st == "STOPPING") { return "badge warn" }
+    if (st == "CRASHED") { return "badge err" }
+    return "badge muted"
+}
+
+method sevClass(string sev): string {
+    if (sev == "SUCCESS") { return "badge ok" }
+    if (sev == "WARN") { return "badge warn" }
+    if (sev == "ERROR") { return "badge err" }
+    return "badge info"
+}
+
+method pct(integer used, integer total): integer {
+    if (total <= 0) { return 0 }
+    return math.min(100, math.floor((used * 100) / total))
+}
+
+method quickStart(string groupName) {
+    var res = cluster().startService(groupName, "overview-start")
+    if (res["ok"]) {
+        emit("inspect", "" + res["name"])
+    } else {
+        emit("notice", "" + res["error"])
+    }
+}
+
+method quickDownload(string groupName) {
+    var err = cluster().startJarDownload(groupName)
+    if (err != "") {
+        emit("notice", err)
+    } else {
+        emit("notice", "Downloading server.jar for " + groupName + " in background...")
+    }
+}
+
+method openConsole(string name) {
+    emit("inspect", name)
+}
+?>
+<div class="tab-view">
+    <section class="kpi-grid">
+        <article class="kpi-card">
+            <div class="kpi-label">Running Servers</div>
+            <div class="kpi-value emerald">{cluster().onlineServices().length()} <span class="kpi-sub">/ {cluster().activeServices().length()} active</span></div>
+            <div class="kpi-foot">{cluster().groups().length()} template groups on disk</div>
+        </article>
+        <article class="kpi-card">
+            <div class="kpi-label">Real Online Players</div>
+            <div class="kpi-value cyan">{cluster().totalOnlinePlayers()}</div>
+            <div class="kpi-foot">Live via Minecraft TCP SLP ping</div>
+        </article>
+        <article class="kpi-card">
+            <div class="kpi-label">JVM Memory (Real RSS)</div>
+            <div class="kpi-value">{cluster().totalRssRamMb()} <span class="kpi-sub">MB</span></div>
+            <div class="bar"><div class="bar-fill cyan-bg" style="width: {pct(cluster().totalRssRamMb(), math.max(1, cluster().host().ramTotalMb()))}%"></div></div>
+            <div class="kpi-foot">Allocated Xmx: {cluster().totalAllocatedRamMb()} MB / Host: {cluster().host().ramTotalMb()} MB</div>
+        </article>
+        <article class="kpi-card">
+            <div class="kpi-label">Host &amp; Java Runtime</div>
+            <div class="kpi-value {pick(cluster().javaAvailable(), "emerald", "err-txt")}">{pick(cluster().javaAvailable(), "READY", "MISSING")}</div>
+            <div class="kpi-foot">{cluster().javaVersion()}</div>
+        </article>
+    </section>
+
+    <div class="two-col">
+        <section class="panel">
+            <div class="panel-head">
+                <h3>Service Groups &amp; Server JARs</h3>
+                <span class="chip">{pick(cluster().autoScale(), "Auto-Scale ON", "Manual Mode")}</span>
+            </div>
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Group</th>
+                        <th>Software</th>
+                        <th>Template JAR</th>
+                        <th>Active</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {#for gname in cluster().groups()}
+                        <?nv var g = cluster().groups()[gname] ?>
+                        <?nv var tpl = cluster().templateDir(gname) ?>
+                        <?nv var hasJar = templateHasJar(tpl) ?>
+                        <tr>
+                            <td><strong>{g.name()}</strong> <span class="muted small">{g.kind()}</span></td>
+                            <td class="mono small">{g.software()} {g.mcVersion()}</td>
+                            <td>
+                                {#if cluster().isDownloading(gname)}
+                                    <span class="badge warn">DOWNLOADING...</span>
+                                {:else if hasJar}
+                                    <span class="badge ok">READY ({templateJarSizeMb(tpl)} MB)</span>
+                                {:else}
+                                    <span class="badge err">MISSING JAR</span>
+                                {/if}
+                            </td>
+                            <td>{cluster().activeInGroup(gname)} / {g.maxOnline()}</td>
+                            <td class="act-row">
+                                {#if hasJar}
+                                    <button class="btn sm primary" @click="quickStart(gname)">Start</button>
+                                {:else}
+                                    <button class="btn sm warn-btn" @click="quickDownload(gname)">Download JAR</button>
+                                {/if}
+                            </td>
+                        </tr>
+                    {/for}
+                </tbody>
+            </table>
+        </section>
+
+        <section class="panel">
+            <div class="panel-head">
+                <h3>Real Cloud Event Log</h3>
+                <span class="muted small">{cluster().events().length()} events</span>
+            </div>
+            <div class="event-list">
+                {#for ev in cluster().events()}
+                    <div class="event-row">
+                        <span class="mono muted small">{ev.time()}</span>
+                        <span class={sevClass(ev.severity())}>{ev.severity()}</span>
+                        <strong class="ev-src">{ev.source()}</strong>
+                        <span class="ev-msg">{ev.message()}</span>
+                    </div>
+                {/for}
+            </div>
+        </section>
+    </div>
+
+    <section class="panel">
+        <div class="panel-head">
+            <h3>Live Managed JVM Instances</h3>
+            <span class="muted small">Click any instance to open its real stdin/stdout console</span>
+        </div>
+        {#if cluster().services().length() == 0}
+            <div class="empty-box">
+                <p>No Minecraft servers running yet.</p>
+                <p class="muted small">1. Accept the Mojang EULA above (for game servers). 2. Click <strong>Download JAR</strong> on a group (or import a local `.jar` in Groups &amp; Templates). 3. Click <strong>Start</strong> to launch a real JVM process!</p>
+            </div>
+        {:else}
+            <div class="svc-grid">
+                {#for s in cluster().services()}
+                    <div class="svc-card" @click="openConsole(s.name())">
+                        <div class="svc-top">
+                            <strong>{s.name()}</strong>
+                            <span class={statusClass(s.state())}>{s.state()}</span>
+                        </div>
+                        <div class="svc-meta mono">PID {s.pid()} &middot; 127.0.0.1:{s.port()} &middot; {s.detectedVersion()}</div>
+                        <div class="svc-stats">
+                            <span>Players: <strong>{s.playersOnline()}/{s.maxPlayers()}</strong></span>
+                            <span>RSS: <strong>{s.rssMb()}/{s.maxRamMb()}M</strong></span>
+                            <span>Ping: <strong>{s.pingMs()}ms</strong></span>
+                        </div>
+                        <div class="bar"><div class="bar-fill emerald-bg" style="width: {pct(s.rssMb(), s.maxRamMb())}%"></div></div>
+                    </div>
+                {/for}
+            </div>
+        {/if}
+    </section>
+</div>

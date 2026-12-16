@@ -53,6 +53,15 @@ static void nv_sexp_release(void) {}
 #if !defined(NV_MODULAR_RT) || defined(NV_USE_RSA)
 #include "nv_rsa.h"        /* RSA */
 #endif
+#if !defined(NV_MODULAR_RT) || defined(NV_USE_HARDWARE)
+#include "nv_hardware.h"   /* native hardware: telemetry, peripherals, low-level I/O, desktop */
+#endif
+#if !defined(NV_MODULAR_RT) || defined(NV_USE_BRIDGE) || defined(NV_USE_WEBVIEW)
+#include "nv_bridge.h"     /* nv <-> nvh native bridge & cross-thread UI queue */
+#endif
+#if !defined(NV_MODULAR_RT) || defined(NV_USE_WEBVIEW)
+#include "nv_webview.h"    /* cross-platform native WebView window & IPC */
+#endif
 #if !defined(NV_MODULAR_RT) || defined(NV_USE_THREADS)
 #include "nv_threads.h"    /* threads, virtual threads, tasks, locks, channels */
 #else

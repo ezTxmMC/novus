@@ -11,9 +11,9 @@ method printUsage() {
     println "novusc ${VERSION} - the Novus compiler"
     println ""
     println "usage:"
-    println "  novusc run [file.nv] [args...]     compile and run (a .nvh page is served on :8080)"
-    println "  novusc build [file.nv] [options]   compile to a native executable"
-    println "  novusc emit [file.nv] [-o out.c]   write the generated C"
+    println "  novusc run [file.nv|.nvh] [args...]   compile and run (.nvh serves on :8080, --window opens native app)"
+    println "  novusc build [file.nv|.nvh] [options] compile to a native executable"
+    println "  novusc emit [file.nv|.nvh] [-o out.c] write the generated C"
     println "  novusc check [file.nv] [--offline] parse and analyze only (no C compiler needed)"
     println "  novusc nvh <file.nvh>              show the Novus code a .nvh component compiles to"
     println "  novusc init [module-path]          create project.nv + main.nv here"
@@ -39,6 +39,15 @@ method printUsage() {
     println "  --cache           take the executable from the 'run' cache (not with --keep-c, --no-runtime)"
     println "  --offline         do not fetch missing dependencies"
     println "  --no-runtime      #include \"novus_rt.h\" instead of embedding it"
+    println ""
+    println "nvh native app options (run, build, emit):"
+    println "  --window, --app   build/run .nvh as a standalone native desktop/mobile window executable"
+    println "  --serve           force HTTP server mode for .nvh (overrides project.nv mode)"
+    println "  --title <text>    initial window title"
+    println "  --width <px>      initial window width (default: 1024)"
+    println "  --height <px>     initial window height (default: 720)"
+    println "  --devtools        enable WebView developer tools"
+    println "  --fallback        fall back to HTTP server when no graphical display is available"
 }
 
 // Whether `name` is among the arguments from `from` on. `check` looks only
@@ -61,7 +70,7 @@ method optionsFrom(array<string> arguments, integer from): map<string, string> {
     var i = from
     while (i < arguments.length()) {
         var a = arguments[i]
-        if (a == "-o" || a == "--cc" || a == "--cflags" || a == "--target") {
+        if (a == "-o" || a == "--cc" || a == "--cflags" || a == "--target" || a == "--title" || a == "--width" || a == "--height") {
             if (i + 1 >= arguments.length()) {
                 eprintln "novusc: option ${a} needs a value"
                 exit(1)
@@ -70,7 +79,7 @@ method optionsFrom(array<string> arguments, integer from): map<string, string> {
             i = i + 2
             continue
         }
-        if (a == "--keep-c" || a == "--no-runtime" || a == "--cache" || a == "--offline") {
+        if (a == "--keep-c" || a == "--no-runtime" || a == "--cache" || a == "--offline" || a == "--window" || a == "--app" || a == "--serve" || a == "--devtools" || a == "--fallback") {
             options[a] = "true"
             i = i + 1
             continue

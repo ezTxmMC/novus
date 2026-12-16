@@ -35,8 +35,10 @@ build_program() {
         name="$base-${target%%.*}"
         libs="-lm"
         case "$target" in
-            *windows*) name="$name.exe" ;;
-            *) libs="$libs -lpthread" ;;
+            *windows*) name="$name.exe"; libs="$libs -lws2_32" ;;
+            *android*) libs="$libs -ldl -llog" ;;
+            *linux*)   libs="$libs -lpthread -ldl" ;;
+            *)         libs="$libs -lpthread" ;;
         esac
         echo "$target -> dist/$name"
         "$ZIG" cc -target "$target" -O2 -ffp-contract=off -s "$c_file" -o "$DIST/$name" $libs

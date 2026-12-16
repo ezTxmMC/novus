@@ -1,0 +1,896 @@
+package core
+
+import bridge
+import crypto
+import hardware
+import json
+import math
+import os
+import path
+import thread
+import time
+
+// Real NovusCloud Cluster Engine:
+//   - Spawns & manages REAL Java Minecraft servers (Paper / Purpur / Velocity / Folia / Custom)
+//   - Streams real stdout/stderr logs and writes real commands to stdin pipes
+//   - Queries live servers via real Minecraft Server List Ping (SLP) over TCP
+//   - Reads real OS PID memory usage (VmRSS) & real host hardware via std/hardware
+//   - Manages real filesystem templates, plugins, eula.txt, server.properties, velocity.toml
+//   - Downloads official server JARs on background OS threads without blocking the UI
+//   - Persists configuration in <cloudRoot>/cloud.json
+
+var CLUSTER = CloudCluster()
+var clusterReady = false
+
+method cluster(): CloudCluster {
+    if (clusterReady == false) {
+        clusterReady = true
+        CLUSTER.bootstrap()
+    }
+    return CLUSTER
+}
+
+// Background OS thread worker for downloading a server JAR without freezing the GUI.
+method downloadWorker(string groupName, string software, string mcVersion, string cacheDir, string tplDir): bool {
+    var res = downloadGroupJar(software, mcVersion, cacheDir, tplDir)
+    bridge.emit("cloud:downloadDone", {
+        "group": groupName,
+        "ok": res["ok"],
+        "software": software,
+        "version": mcVersion,
+        "result": res
+    })
+    return res["ok"]
+}
+
+define class CloudCluster {
+    private string rootDir: get, set
+    private string javaBin: get, set
+    private bool javaAvailable: get, set
+    private string javaVersion: get, set
+    private bool eulaAccepted: get, set
+    private bool autoScale: get, set
+    private bool proxyMode: get, set
+    private bool desktopAlerts: get, set
+    private string forwardingSecret: get, set
+    private map<string, CloudGroup> groups: get
+    private array<CloudService> services: get
+    private array<CloudPlayer> players: get
+    private array<CloudEvent> events: get
+    private map<string, bool> downloading: get
+    private HostTelemetry host: get
+    private integer tickCount: get, set
+
+    construct() {
+        rootDir = os.envOr("MCCLOUD_HOME", path.join(os.cwd(), "mccloud-data"))
+        javaBin = os.envOr("MCCLOUD_JAVA", "java")
+        javaAvailable = false
+        javaVersion = "Checking..."
+        eulaAccepted = false
+        autoScale = false
+        proxyMode = false
+        desktopAlerts = false
+        forwardingSecret = ""
+        groups = {}
+        services = []
+        players = []
+        events = []
+        downloading = {}
+        host = HostTelemetry()
+        tickCount = 0
+    }
+
+    method stamp(): string {
+        return time.format(os.time(), "%H:%M:%S")
+    }
+
+    method cacheDir(): string {
+        return path.join(rootDir, "cache")
+    }
+
+    method templateDir(string groupName): string {
+        return path.join(rootDir, "templates", groupName)
+    }
+
+    method staticDir(string serviceName): string {
+        return path.join(rootDir, "static", serviceName)
+    }
+
+    method tempDir(string serviceName): string {
+        return path.join(rootDir, "temp", serviceName)
+    }
+
+    method configPath(): string {
+        return path.join(rootDir, "cloud.json")
+    }
+
+    method logEvent(string severity, string source, string message) {
+        var ev = CloudEvent(stamp(), severity, source, message)
+        var next = [ev]
+        var i = 0
+        while (i < events.length() && i < 99) {
+            next.append(events[i])
+            i = i + 1
+        }
+        events = next
+        bridge.emit("cloud:event", {"time": ev.time(), "severity": severity, "source": source, "message": message})
+        if (desktopAlerts && (severity == "ERROR" || severity == "WARN")) {
+            hardware.notify("NovusCloud [" + source + "]", message)
+        }
+    }
+
+    method bootstrap() {
+        os.mkdir(rootDir)
+        os.mkdir(cacheDir())
+        os.mkdir(path.join(rootDir, "templates"))
+        os.mkdir(path.join(rootDir, "static"))
+        os.mkdir(path.join(rootDir, "temp"))
+
+        host.refresh(true)
+        var ji = detectJavaInfo(javaBin)
+        javaAvailable = ji["available"]
+        javaVersion = "" + ji["version"]
+
+        if (loadConfig() == false) {
+            forwardingSecret = crypto.hex(crypto.random(12))
+            // Default real Minecraft network groups (user downloads or imports JARs per group)
+            groups["Proxy"] = CloudGroup("Proxy", "PROXY", "velocity", "latest", 512, 1, 2, 500, 25565, false)
+            groups["Lobby"] = CloudGroup("Lobby", "SERVER", "paper", "1.21.4", 1024, 1, 4, 40, 30000, false)
+            groups["Survival"] = CloudGroup("Survival", "SERVER", "paper", "1.21.4", 2048, 1, 2, 100, 31000, true)
+            groups["BedWars"] = CloudGroup("BedWars", "SERVER", "paper", "1.21.4", 1536, 1, 6, 16, 32000, false)
+            for (gname in groups) {
+                os.mkdir(path.join(templateDir(gname), "plugins"))
+            }
+            saveConfig()
+        }
+
+        if (javaAvailable) {
+            logEvent("SUCCESS", "System", "Java ready: " + javaVersion)
+        } else {
+            logEvent("ERROR", "System", "Java not found in PATH! Install Java 21+ to start real Minecraft servers.")
+        }
+        logEvent("INFO", "Cluster", "Cloud directory: " + rootDir)
+        syncBridgeState()
+    }
+
+    // --- Persistent Config (cloud.json) --------------------------------------
+
+    method saveConfig() {
+        os.mkdir(rootDir)
+        var gList = []
+        for (gname in groups) {
+            gList.append(groups[gname].toMap())
+        }
+        var data = {
+            "javaBin": javaBin,
+            "eulaAccepted": eulaAccepted,
+            "autoScale": autoScale,
+            "proxyMode": proxyMode,
+            "desktopAlerts": desktopAlerts,
+            "forwardingSecret": forwardingSecret,
+            "groups": gList
+        }
+        json.save(data, rootDir, "cloud.json")
+    }
+
+    method loadConfig(): bool {
+        if (os.isFile(configPath()) == false) {
+            return false
+        }
+        var parsed = json.parseOr(os.readFile(configPath()), {})
+        if (typeOf(parsed) != "map" || parsed.has("groups") == false) {
+            return false
+        }
+        if (parsed.has("javaBin") && "" + parsed["javaBin"] != "") {
+            javaBin = "" + parsed["javaBin"]
+        }
+        if (parsed.has("eulaAccepted")) { eulaAccepted = parsed["eulaAccepted"] }
+        if (parsed.has("autoScale")) { autoScale = parsed["autoScale"] }
+        if (parsed.has("proxyMode")) { proxyMode = parsed["proxyMode"] }
+        if (parsed.has("desktopAlerts")) { desktopAlerts = parsed["desktopAlerts"] }
+        if (parsed.has("forwardingSecret") && "" + parsed["forwardingSecret"] != "") {
+            forwardingSecret = "" + parsed["forwardingSecret"]
+        } else {
+            forwardingSecret = crypto.hex(crypto.random(12))
+        }
+        groups = {}
+        for (gm in parsed["groups"]) {
+            if (typeOf(gm) != "map" || gm.has("name") == false) {
+                continue
+            }
+            var g = CloudGroup(
+                "" + gm["name"],
+                "" + gm["kind"],
+                "" + gm["software"],
+                "" + gm["mcVersion"],
+                gm["memoryMb"],
+                gm["minOnline"],
+                gm["maxOnline"],
+                gm["maxPlayers"],
+                gm["basePort"],
+                gm["isStatic"]
+            )
+            if (gm.has("scaleUpPercent")) { g.scaleUpPercent(gm["scaleUpPercent"]) }
+            if (gm.has("maintenance")) { g.maintenance(gm["maintenance"]) }
+            if (gm.has("jvmFlags")) { g.jvmFlags("" + gm["jvmFlags"]) }
+            groups[g.name()] = g
+            os.mkdir(path.join(templateDir(g.name()), "plugins"))
+        }
+        return groups.length() > 0
+    }
+
+    method acceptEula() {
+        eulaAccepted = true
+        saveConfig()
+        logEvent("SUCCESS", "EULA", "Minecraft EULA accepted (eula=true will be written on server start)")
+        syncBridgeState()
+    }
+
+    method setJavaBinary(string bin): bool {
+        var ji = detectJavaInfo(bin)
+        javaBin = "" + ji["bin"]
+        javaAvailable = ji["available"]
+        javaVersion = "" + ji["version"]
+        saveConfig()
+        if (javaAvailable) {
+            logEvent("SUCCESS", "Java", "Switched Java runtime to: " + javaVersion)
+        } else {
+            logEvent("ERROR", "Java", "Executable not working: " + javaBin)
+        }
+        return javaAvailable
+    }
+
+    // --- Queries -------------------------------------------------------------
+
+    method hasService(string name): bool {
+        for (s in services) {
+            if (s.name() == name) {
+                return true
+            }
+        }
+        return false
+    }
+
+    method findService(string name): object {
+        for (s in services) {
+            if (s.name() == name) {
+                return s
+            }
+        }
+        var none
+        return none
+    }
+
+    method onlineServices(): array<CloudService> {
+        var out = []
+        for (s in services) {
+            if (s.state() == "ONLINE") {
+                out.append(s)
+            }
+        }
+        return out
+    }
+
+    method activeServices(): array<CloudService> {
+        var out = []
+        for (s in services) {
+            if (s.state() == "STARTING" || s.state() == "ONLINE" || s.state() == "STOPPING") {
+                out.append(s)
+            }
+        }
+        return out
+    }
+
+    method activeInGroup(string groupName): integer {
+        var n = 0
+        for (s in services) {
+            if (s.group() == groupName && (s.state() == "STARTING" || s.state() == "ONLINE")) {
+                n = n + 1
+            }
+        }
+        return n
+    }
+
+    method onlineInGroup(string groupName): integer {
+        var n = 0
+        for (s in services) {
+            if (s.group() == groupName && s.state() == "ONLINE") {
+                n = n + 1
+            }
+        }
+        return n
+    }
+
+    method totalAllocatedRamMb(): integer {
+        var total = 0
+        for (s in services) {
+            if (s.state() == "STARTING" || s.state() == "ONLINE") {
+                total = total + s.maxRamMb()
+            }
+        }
+        return total
+    }
+
+    method totalRssRamMb(): integer {
+        var total = 0
+        for (s in services) {
+            if (s.state() == "STARTING" || s.state() == "ONLINE") {
+                total = total + s.rssMb()
+            }
+        }
+        return total
+    }
+
+    method totalOnlinePlayers(): integer {
+        var n = 0
+        for (s in services) {
+            if (s.state() == "ONLINE" && s.kind() == "SERVER") {
+                n = n + s.playersOnline()
+            }
+        }
+        // If only proxies are running, count proxy players
+        if (n == 0) {
+            for (s in services) {
+                if (s.state() == "ONLINE" && s.kind() == "PROXY") {
+                    n = n + s.playersOnline()
+                }
+            }
+        }
+        return n
+    }
+
+    method nextPortFor(CloudGroup g): integer {
+        var port = g.basePort()
+        while (true) {
+            var used = false
+            for (s in services) {
+                if (s.port() == port && (s.state() == "STARTING" || s.state() == "ONLINE" || s.state() == "STOPPING")) {
+                    used = true
+                    break
+                }
+            }
+            if (used == false) {
+                return port
+            }
+            port = port + 1
+        }
+        return port
+    }
+
+    method nextServiceName(string groupName): string {
+        var idx = 1
+        while (true) {
+            var candidate = groupName + "-" + idx
+            if (hasService(candidate) == false) {
+                return candidate
+            }
+            idx = idx + 1
+        }
+        return groupName + "-1"
+    }
+
+    method backendListForProxy(): array<map<string, object>> {
+        var out = []
+        for (s in services) {
+            if (s.kind() == "SERVER" && (s.state() == "STARTING" || s.state() == "ONLINE")) {
+                out.append({"name": s.name(), "group": s.group(), "port": s.port()})
+            }
+        }
+        return out
+    }
+
+    method isDownloading(string groupName): bool {
+        return downloading.has(groupName) && downloading[groupName]
+    }
+
+    // --- Real JAR Download & Import ------------------------------------------
+
+    method startJarDownload(string groupName): string {
+        if (groups.has(groupName) == false) {
+            return "Unknown group"
+        }
+        if (isDownloading(groupName)) {
+            return "Download already running for " + groupName
+        }
+        var g = groups[groupName]
+        downloading[groupName] = true
+        logEvent("INFO", groupName, "Downloading " + g.software() + " (" + g.mcVersion() + ") in background...")
+        thread downloadWorker(groupName, g.software(), g.mcVersion(), cacheDir(), templateDir(groupName))
+        return ""
+    }
+
+    method finishJarDownload(map<string, object> payload) {
+        var groupName = "" + payload["group"]
+        downloading[groupName] = false
+        var res = payload["result"]
+        if (payload["ok"]) {
+            var tag = "downloaded"
+            if (res.has("cached") && res["cached"]) {
+                tag = "installed from cache"
+            }
+            logEvent("SUCCESS", groupName, "server.jar " + tag + " (" + res["sizeMb"] + " MB, version " + res["version"] + ")")
+        } else {
+            logEvent("ERROR", groupName, "JAR download failed: " + res["error"])
+        }
+        syncBridgeState()
+    }
+
+    method importJarForGroup(string groupName, string jarPath): string {
+        if (groups.has(groupName) == false) {
+            return "Unknown group"
+        }
+        var res = importLocalJar(jarPath, templateDir(groupName))
+        if (res["ok"] == false) {
+            return "" + res["error"]
+        }
+        logEvent("SUCCESS", groupName, "Imported server.jar (" + res["sizeMb"] + " MB) into templates/" + groupName)
+        return ""
+    }
+
+    // --- Real Service Lifecycle (Real OS JVM Processes) ----------------------
+
+    method startService(string groupName, string reason): map<string, object> {
+        if (groups.has(groupName) == false) {
+            return {"ok": false, "error": "Unknown group '" + groupName + "'"}
+        }
+        var g = groups[groupName]
+        if (javaAvailable == false) {
+            logEvent("ERROR", groupName, "Cannot start: Java is not installed (check '" + javaBin + "')")
+            return {"ok": false, "error": "Java not found (" + javaBin + ")"}
+        }
+        var tpl = templateDir(groupName)
+        if (templateHasJar(tpl) == false) {
+            logEvent("WARN", groupName, "Missing templates/" + groupName + "/server.jar — download or import a JAR first")
+            return {"ok": false, "error": "Missing server.jar in templates/" + groupName + " (click Download JAR or Import JAR)"}
+        }
+        if (g.kind() == "SERVER" && eulaAccepted == false) {
+            logEvent("WARN", groupName, "Accept the Minecraft EULA first before starting game servers")
+            return {"ok": false, "error": "Minecraft EULA not accepted yet"}
+        }
+        if (activeInGroup(groupName) >= g.maxOnline()) {
+            logEvent("WARN", groupName, "Max online limit (" + g.maxOnline() + ") reached")
+            return {"ok": false, "error": "Max online limit reached"}
+        }
+
+        var sname = nextServiceName(groupName)
+        var port = nextPortFor(g)
+        var runDir = tempDir(sname)
+        if (g.isStatic()) {
+            runDir = staticDir(sname)
+            os.mkdir(runDir)
+            os.copy(path.join(tpl, "server.jar"), path.join(runDir, "server.jar"))
+            if (os.isDir(path.join(tpl, "plugins"))) {
+                copyTree(path.join(tpl, "plugins"), path.join(runDir, "plugins"))
+            }
+        } else {
+            os.removeAll(runDir)
+            copyTree(tpl, runDir)
+        }
+
+        if (g.kind() == "PROXY") {
+            configureVelocityProxy(runDir, port, g.maxPlayers(), backendListForProxy(), forwardingSecret)
+        } else {
+            configureGameServer(runDir, sname, groupName, port, g.maxPlayers(), eulaAccepted, proxyMode)
+        }
+
+        var argv = []
+        argv.append("-Xms256M")
+        argv.append("-Xmx" + g.memoryMb() + "M")
+        for (fl in g.jvmFlags().split(" ")) {
+            if (fl.trim() != "") {
+                argv.append(fl.trim())
+            }
+        }
+        argv.append("-jar")
+        argv.append("server.jar")
+        if (g.kind() == "SERVER") {
+            argv.append("nogui")
+        }
+
+        var handle = procSpawn(runDir, javaBin, argv)
+        if (handle < 0) {
+            var err = procLastError()
+            logEvent("ERROR", sname, "Process spawn failed: " + err)
+            return {"ok": false, "error": err}
+        }
+        var pid = procPid(handle)
+        var svc = CloudService(sname, groupName, g.kind(), g.software() + " " + g.mcVersion(), port, g.memoryMb(), g.maxPlayers(), g.isStatic(), runDir, handle, pid, os.time())
+        svc.appendLogLine("[NovusCloud] Spawned real JVM process PID=" + pid + " port=" + port + " dir=" + runDir)
+        svc.appendLogLine("[NovusCloud] Command: " + javaBin + " " + argv.join(" "))
+        services.append(svc)
+        logEvent("INFO", sname, "Started real JVM PID " + pid + " on port :" + port + " (" + reason + ")")
+
+        // Refresh velocity.toml on any active proxies when a backend server starts
+        if (g.kind() == "SERVER") {
+            syncProxyConfigs()
+        }
+        syncBridgeState()
+        return {"ok": true, "name": sname, "pid": pid, "port": port}
+    }
+
+    method syncProxyConfigs() {
+        var backends = backendListForProxy()
+        for (s in services) {
+            if (s.kind() == "PROXY" && (s.state() == "STARTING" || s.state() == "ONLINE")) {
+                configureVelocityProxy(s.runDir(), s.port(), s.maxPlayers(), backends, forwardingSecret)
+            }
+        }
+    }
+
+    method stopService(string name): bool {
+        if (hasService(name) == false) {
+            return false
+        }
+        var s = findService(name)
+        if (s.procHandle() < 0 || procAlive(s.procHandle()) == false) {
+            cleanupStoppedService(s)
+            return true
+        }
+        s.state("STOPPING")
+        var stopWord = "stop"
+        if (s.kind() == "PROXY") {
+            stopWord = "end"
+        }
+        s.appendLogLine("[NovusCloud] Sending graceful '" + stopWord + "' command to PID " + s.pid() + "...")
+        procWriteLine(s.procHandle(), stopWord)
+        logEvent("INFO", name, "Sent '" + stopWord + "' to PID " + s.pid())
+        return true
+    }
+
+    method killService(string name): bool {
+        if (hasService(name) == false) {
+            return false
+        }
+        var s = findService(name)
+        if (s.procHandle() >= 0) {
+            procKill(s.procHandle())
+            procClose(s.procHandle())
+            s.procHandle(-1)
+        }
+        s.state("STOPPED")
+        s.rssMb(0)
+        s.playersOnline(0)
+        s.appendLogLine("[NovusCloud] Process force-killed (SIGKILL)")
+        logEvent("WARN", name, "Force-killed PID " + s.pid())
+        cleanupStoppedService(s)
+        syncBridgeState()
+        return true
+    }
+
+    method cleanupStoppedService(CloudService s) {
+        if (s.procHandle() >= 0) {
+            procClose(s.procHandle())
+            s.procHandle(-1)
+        }
+        if (s.isStatic() == false && os.isDir(s.runDir())) {
+            os.removeAll(s.runDir())
+        }
+        removeServiceRecord(s.name())
+    }
+
+    method removeServiceRecord(string name) {
+        var kept = []
+        for (s in services) {
+            if (s.name() != name) {
+                kept.append(s)
+            }
+        }
+        services = kept
+    }
+
+    method sendCommand(string serviceName, string rawCmd): bool {
+        var cmd = rawCmd.trim()
+        if (cmd == "" || hasService(serviceName) == false) {
+            return false
+        }
+        var s = findService(serviceName)
+        if (s.procHandle() < 0 || procAlive(s.procHandle()) == false) {
+            s.appendLogLine("[NovusCloud] Cannot send command: process is not running")
+            return false
+        }
+        s.appendLogLine("> " + cmd)
+        return procWriteLine(s.procHandle(), cmd)
+    }
+
+    method broadcastAll(string message) {
+        var clean = message.trim()
+        if (clean == "") {
+            return
+        }
+        var sent = 0
+        for (s in services) {
+            if (s.state() == "ONLINE" && s.kind() == "SERVER") {
+                sendCommand(s.name(), "say " + clean)
+                sent = sent + 1
+            }
+        }
+        logEvent("INFO", "Broadcast", "Sent 'say " + clean + "' to " + sent + " online server(s)")
+    }
+
+    method kickPlayer(string serverName, string playerName): bool {
+        return sendCommand(serverName, "kick " + playerName + " Kicked from NovusCloud")
+    }
+
+    method shutdownAll() {
+        for (s in services) {
+            if (s.procHandle() >= 0 && procAlive(s.procHandle())) {
+                if (s.kind() == "PROXY") {
+                    procWriteLine(s.procHandle(), "end")
+                } else {
+                    procWriteLine(s.procHandle(), "stop")
+                }
+            }
+        }
+        os.sleep(300)
+        procShutdownAll()
+        for (s in services) {
+            if (s.procHandle() >= 0) {
+                procClose(s.procHandle())
+                s.procHandle(-1)
+            }
+            if (s.isStatic() == false && os.isDir(s.runDir())) {
+                os.removeAll(s.runDir())
+            }
+        }
+    }
+
+    // --- Group Management ----------------------------------------------------
+
+    method createGroup(string name, string kind, string software, string mcVersion, integer memMb, integer minOn, integer maxOn, integer maxPl, integer basePort, bool isStatic): string {
+        var clean = name.trim()
+        if (clean == "") {
+            return "Group name cannot be empty"
+        }
+        if (groups.has(clean)) {
+            return "Group '" + clean + "' already exists"
+        }
+        var port = basePort
+        if (port < 1024) {
+            port = 33000 + groups.length() * 100
+            if (kind == "PROXY") {
+                port = 25565 + groups.length()
+            }
+        }
+        var g = CloudGroup(clean, kind, software, mcVersion, math.max(256, memMb), math.max(0, minOn), math.max(1, maxOn), math.max(1, maxPl), port, isStatic)
+        groups[clean] = g
+        os.mkdir(path.join(templateDir(clean), "plugins"))
+        saveConfig()
+        logEvent("SUCCESS", "Groups", "Created group " + clean + " (" + software + " " + mcVersion + ", " + g.memoryMb() + " MB, port :" + port + ")")
+        syncBridgeState()
+        return ""
+    }
+
+    method updateGroup(string name, string kind, string software, string mcVersion, integer memMb, integer minOn, integer maxOn, integer maxPl, integer basePort, integer scaleUpPct, bool isStatic, string jvmFlags): string {
+        if (groups.has(name) == false) {
+            return "Unknown group '" + name + "'"
+        }
+        var g = groups[name]
+        var maxVal = math.max(1, math.min(64, maxOn))
+        var minVal = math.max(0, math.min(maxVal, minOn))
+        var scaleVal = math.max(10, math.min(100, scaleUpPct))
+        var portVal = math.max(1024, math.min(65535, basePort))
+        g.kind(kind)
+        g.software(software)
+        g.mcVersion(mcVersion.trim())
+        g.memoryMb(math.max(256, memMb))
+        g.minOnline(minVal)
+        g.maxOnline(maxVal)
+        g.maxPlayers(math.max(1, maxPl))
+        g.basePort(portVal)
+        g.scaleUpPercent(scaleVal)
+        g.isStatic(isStatic)
+        g.jvmFlags(jvmFlags.trim())
+        saveConfig()
+        logEvent("SUCCESS", "Groups", "Updated group " + name + " (" + g.software() + " " + g.mcVersion() + ", " + g.memoryMb() + " MB, port :" + g.basePort() + ")")
+        syncBridgeState()
+        return ""
+    }
+
+    method deleteGroup(string name): string {
+        if (groups.has(name) == false) {
+            return "Unknown group"
+        }
+        if (activeInGroup(name) > 0) {
+            return "Stop all running services in '" + name + "' first"
+        }
+        groups.remove(name)
+        saveConfig()
+        logEvent("WARN", "Groups", "Deleted group " + name + " (template files kept in templates/" + name + ")")
+        syncBridgeState()
+        return ""
+    }
+
+    // --- Real Heartbeat Tick (250ms loop: logs, PID health, SLP ping, autoscaler) ---
+
+    method tick() {
+        tickCount = tickCount + 1
+
+        // 1. Refresh native host hardware telemetry every ~1s (full rescan every 10s)
+        if (tickCount % 4 == 0) {
+            host.refresh(tickCount % 40 == 0)
+        }
+
+        // 2. Poll every real OS child process: drain stdout/stderr, check alive, read RSS
+        var finished = []
+        var livePlayers = []
+        for (s in services) {
+            if (s.procHandle() < 0) {
+                continue
+            }
+            var out = procRead(s.procHandle())
+            if (out != "") {
+                s.ingestOutput(out)
+                if (s.state() == "STARTING") {
+                    if (out.contains("Done (") || out.contains("Listening on") || out.contains("For help, type")) {
+                        s.state("ONLINE")
+                        logEvent("SUCCESS", s.name(), "Server booted and is ONLINE on :" + s.port() + " (PID " + s.pid() + ")")
+                    }
+                }
+            }
+            if (procAlive(s.procHandle()) == false) {
+                var code = procExitCode(s.procHandle())
+                s.exitCode(code)
+                var wasStopping = s.state() == "STOPPING"
+                procClose(s.procHandle())
+                s.procHandle(-1)
+                s.rssMb(0)
+                s.playersOnline(0)
+                if (wasStopping || code == 0) {
+                    s.state("STOPPED")
+                    s.appendLogLine("[NovusCloud] Process exited cleanly (exit code " + code + ")")
+                    logEvent("INFO", s.name(), "Stopped (exit code " + code + ")")
+                    if (s.isStatic() == false) {
+                        finished.append(s)
+                    }
+                } else {
+                    s.state("CRASHED")
+                    s.appendLogLine("[NovusCloud] Process exited unexpectedly with code " + code)
+                    logEvent("ERROR", s.name(), "Process CRASHED (exit code " + code + ")")
+                }
+                continue
+            }
+
+            if (tickCount % 4 == 0) {
+                s.rssMb(procRssMb(s.procHandle()))
+            }
+
+            // 3. Real Minecraft Server List Ping (TCP) every ~3 seconds
+            if (tickCount % 12 == 0 && (s.state() == "STARTING" || s.state() == "ONLINE")) {
+                var p = pingMinecraftServer("127.0.0.1", s.port(), 120)
+                if (p["online"]) {
+                    if (s.state() == "STARTING") {
+                        s.state("ONLINE")
+                        logEvent("SUCCESS", s.name(), "Server responding to Minecraft ping on :" + s.port())
+                    }
+                    s.playersOnline(p["playersOnline"])
+                    s.pingMs(p["latencyMs"])
+                    if ("" + p["version"] != "") {
+                        s.detectedVersion("" + p["version"])
+                    }
+                    s.motd("" + p["motd"])
+                    s.playerSample(p["players"])
+                    if (s.playersOnline() == 0) {
+                        s.idleTicks(s.idleTicks() + 1)
+                    } else {
+                        s.idleTicks(0)
+                    }
+                }
+            }
+
+            if (s.state() == "ONLINE") {
+                for (ps in s.playerSample()) {
+                    livePlayers.append(CloudPlayer("" + ps["id"], "" + ps["name"], s.name(), s.port()))
+                }
+            }
+        }
+        for (doneSvc in finished) {
+            cleanupStoppedService(doneSvc)
+        }
+        players = livePlayers
+
+        // 4. Real Auto-Scaler (every ~4s, only for groups with a real server.jar)
+        if (autoScale && tickCount % 16 == 0) {
+            runAutoScaler()
+        }
+
+        if (tickCount % 4 == 0) {
+            syncBridgeState()
+        }
+    }
+
+    method runAutoScaler() {
+        if (javaAvailable == false) {
+            return
+        }
+        for (gname in groups) {
+            var g = groups[gname]
+            if (g.maintenance() || templateHasJar(templateDir(gname)) == false) {
+                continue
+            }
+            if (g.kind() == "SERVER" && eulaAccepted == false) {
+                continue
+            }
+            var cur = activeInGroup(gname)
+            if (cur < g.minOnline()) {
+                startService(gname, "auto-scale minOnline=" + g.minOnline())
+                continue
+            }
+            // Scale up if real online players exceed scaleUpPercent
+            if (g.kind() == "SERVER" && cur < g.maxOnline() && cur > 0) {
+                var pl = 0
+                var cap = 0
+                for (s in services) {
+                    if (s.group() == gname && s.state() == "ONLINE") {
+                        pl = pl + s.playersOnline()
+                        cap = cap + s.maxPlayers()
+                    }
+                }
+                if (cap > 0 && math.floor((pl * 100) / cap) >= g.scaleUpPercent()) {
+                    startService(gname, "auto-scale load " + pl + "/" + cap)
+                    bridge.emit("cloud:scaled", {"group": gname, "players": pl, "cap": cap})
+                }
+            }
+            // Scale down idle dynamic instances above minOnline (idle > ~60s)
+            if (cur > g.minOnline()) {
+                for (s in services) {
+                    if (s.group() == gname && s.state() == "ONLINE" && s.isStatic() == false && s.playersOnline() == 0 && s.idleTicks() >= 20) {
+                        logEvent("INFO", s.name(), "Auto-scaling down idle dynamic instance")
+                        stopService(s.name())
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    // --- Snapshots & Bridge State Sync ---------------------------------------
+
+    method snapshotMap(): map<string, object> {
+        var svcs = []
+        for (s in services) {
+            svcs.append({
+                "name": s.name(), "group": s.group(), "kind": s.kind(),
+                "pid": s.pid(), "port": s.port(), "state": s.state(),
+                "rssMb": s.rssMb(), "maxRamMb": s.maxRamMb(),
+                "playersOnline": s.playersOnline(), "maxPlayers": s.maxPlayers(),
+                "version": s.detectedVersion(), "runDir": s.runDir()
+            })
+        }
+        return {
+            "timestamp": os.time(),
+            "rootDir": rootDir,
+            "java": javaVersion,
+            "eulaAccepted": eulaAccepted,
+            "onlineServices": onlineServices().length(),
+            "activeServices": activeServices().length(),
+            "playersOnline": totalOnlinePlayers(),
+            "allocatedRamMb": totalAllocatedRamMb(),
+            "rssRamMb": totalRssRamMb(),
+            "host": host.toMap(),
+            "services": svcs
+        }
+    }
+
+    method saveSnapshot(): string {
+        var sdir = path.join(rootDir, "snapshots")
+        os.mkdir(sdir)
+        var file = "snapshot-" + os.time() + ".json"
+        json.save(snapshotMap(), sdir, file)
+        var full = path.join(sdir, file)
+        logEvent("SUCCESS", "Storage", "Saved real cloud snapshot to " + full)
+        return full
+    }
+
+    method syncBridgeState() {
+        bridge.patch({
+            "onlineServices": onlineServices().length(),
+            "activeServices": activeServices().length(),
+            "playersOnline": totalOnlinePlayers(),
+            "rssRamMb": totalRssRamMb(),
+            "hostCpuPct": math.round(host.cpuUsagePct() * 10.0) / 10.0,
+            "hostRamPct": math.round(host.ramUsedPct() * 10.0) / 10.0,
+            "autoScale": autoScale,
+            "eulaAccepted": eulaAccepted
+        })
+    }
+}

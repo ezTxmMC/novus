@@ -13,27 +13,43 @@ REPO = ROOT.parent
 BUILD = ROOT / ".build"
 REPEATS = 5
 
+CATEGORIES = [
+    ("runtime", "Runtime & Concurrency", "Process startup time and parallel multi-core OS thread scaling"),
+    ("compute", "Numeric & Compute", "Tight arithmetic loops, recursion, linear algebra, and numerical simulations"),
+    ("memory", "Data Structures & Memory", "Arrays, sorting, hash maps, graphs, and allocation-heavy object workloads"),
+    ("text", "Text & Serialization", "String building, JSON/CSV processing, tokenization, and file word frequency"),
+    ("web", "Web & Templating", "HTML escaping, component rendering, and server-side document assembly"),
+    ("crypto", "Crypto & Hashing", "Cryptographic digests, CRC-32 checksums, and non-cryptographic hashing"),
+]
+
 WORKLOADS = [
-    ("startup", "Process startup", "initialize runtime, print one line, exit"),
-    ("fib", "Recursive Fibonacci", "fib(30) - function call overhead, nothing else"),
-    ("loop", "Integer loop", "10 million iterations of add and modulo"),
-    ("primes", "Primes by trial division", "counting primes below 200,000"),
-    ("sieve", "Sieve of Eratosthenes", "boolean sieve counting primes up to 2,000,000"),
-    ("mandelbrot", "Mandelbrot", "400x400 grid, 50 iterations - floating point"),
-    ("matmul", "Matrix multiplication", "dense 200x200 floating-point matrix product"),
-    ("array", "Dynamic array", "two million appends, then a sum"),
-    ("sort", "Sorting", "300,000 integers through the standard sort"),
-    ("strings", "String building", "200,000 pieces, then split and join"),
-    ("html", "HTML escaping & SSR", "escape and render 50,000 HTML cards into one document"),
-    ("json", "JSON round-trip", "serialize and parse 20,000 JSON records, sum active scores"),
-    ("csv", "CSV aggregation", "generate, parse and aggregate 100,000 CSV rows by department"),
-    ("sha256", "SHA-256 hashing", "compute 50,000 SHA-256 hex digests"),
-    ("map", "Hash map", "300,000 string keys inserted and read back"),
-    ("objects", "Object allocation", "one million small objects, then a field read"),
-    ("bintree", "Binary trees", "allocate, walk and discard binary trees up to depth 15"),
-    ("wordfreq", "Word frequency", "read a file, count words, rank them"),
-    ("nbody", "n-body", "five planets, one million integration steps - floating point on objects"),
-    ("spectral", "Spectral norm", "ten power iterations over an implicit 500x500 matrix"),
+    ("startup", "Process startup", "initialize runtime, print one line, exit", "runtime"),
+    ("threads", "Parallel OS threads", "4 parallel workers summing 100 million arithmetic iterations total", "runtime"),
+    ("fib", "Recursive Fibonacci", "fib(30) - function call overhead, nothing else", "compute"),
+    ("loop", "Integer loop", "10 million iterations of add and modulo", "compute"),
+    ("primes", "Primes by trial division", "counting primes below 200,000", "compute"),
+    ("sieve", "Sieve of Eratosthenes", "boolean sieve counting primes up to 2,000,000", "compute"),
+    ("mandelbrot", "Mandelbrot", "400x400 grid, 50 iterations - floating point", "compute"),
+    ("matmul", "Matrix multiplication", "dense 200x200 floating-point matrix product", "compute"),
+    ("nbody", "n-body", "five planets, one million integration steps - floating point on objects", "compute"),
+    ("spectral", "Spectral norm", "ten power iterations over an implicit 500x500 matrix", "compute"),
+    ("montecarlo", "Monte Carlo pi", "10 million deterministic Park-Miller darts estimating pi", "compute"),
+    ("array", "Dynamic array", "two million appends, then a sum", "memory"),
+    ("sort", "Sorting", "300,000 integers through the standard sort", "memory"),
+    ("map", "Hash map", "300,000 string keys inserted and read back", "memory"),
+    ("objects", "Object allocation", "one million small objects, then a field read", "memory"),
+    ("bintree", "Binary trees", "allocate, walk and discard binary trees up to depth 15", "memory"),
+    ("bfs", "Graph BFS", "breadth-first search over a 150,000-node sparse directed graph", "memory"),
+    ("strings", "String building", "200,000 pieces, then split and join", "text"),
+    ("json", "JSON round-trip", "serialize and parse 20,000 JSON records, sum active scores", "text"),
+    ("csv", "CSV aggregation", "generate, parse and aggregate 100,000 CSV rows by department", "text"),
+    ("wordfreq", "Word frequency", "read a file, count words, rank them", "text"),
+    ("lexer", "Source tokenizer", "tokenize 100,000 lines into identifiers, numbers, strings and operators", "text"),
+    ("html", "HTML escaping & SSR", "escape and render 50,000 HTML cards into one document", "web"),
+    ("ssr_page", "Dashboard SSR", "render a 25,000-row escaped HTML dashboard table with badges and totals", "web"),
+    ("sha256", "SHA-256 hashing", "compute 50,000 SHA-256 hex digests", "crypto"),
+    ("crc32", "CRC-32 checksums", "compute 100,000 IEEE CRC-32 checksums over 128-byte payloads", "crypto"),
+    ("fnv1a", "FNV-1a hashing", "hash 500,000 generated session keys with 64-bit FNV-1a", "crypto"),
 ]
 
 # name -> (extension, how to build, how to run)
@@ -49,11 +65,14 @@ LANGUAGES = {
 }
 
 JAVA_CLASS = {
-    "startup": "Startup", "fib": "Fib", "loop": "Loop", "primes": "Primes", "sieve": "Sieve",
-    "mandelbrot": "Mandelbrot", "matmul": "MatMul", "array": "Arr", "sort": "Sort",
-    "strings": "Str", "html": "Html", "json": "JsonB", "csv": "Csv", "sha256": "Sha256",
-    "map": "MapB", "objects": "Obj", "bintree": "BinTree", "wordfreq": "WordFreq",
-    "nbody": "NBody", "spectral": "SpectralNorm",
+    "startup": "Startup", "threads": "Threads", "fib": "Fib", "loop": "Loop",
+    "primes": "Primes", "sieve": "Sieve", "mandelbrot": "Mandelbrot", "matmul": "MatMul",
+    "nbody": "NBody", "spectral": "SpectralNorm", "montecarlo": "MonteCarlo",
+    "array": "Arr", "sort": "Sort", "map": "MapB", "objects": "Obj",
+    "bintree": "BinTree", "bfs": "Bfs", "strings": "Str", "json": "JsonB",
+    "csv": "Csv", "wordfreq": "WordFreq", "lexer": "Lexer",
+    "html": "Html", "ssr_page": "SsrPage",
+    "sha256": "Sha256", "crc32": "Crc32", "fnv1a": "Fnv1a",
 }
 
 # Older Novus compilers measured next to the current one: name -> novusc path.
@@ -123,7 +142,7 @@ def build(language, workload):
                        check=True, capture_output=True)
         return [str(binary)]
     if language == "cpp":
-        subprocess.run(["g++", "-O2", "-std=c++20", str(source), "-o", str(binary)],
+        subprocess.run(["g++", "-O2", "-std=c++20", "-pthread", str(source), "-o", str(binary)],
                        check=True, capture_output=True)
         return [str(binary)]
     if language == "rust":
@@ -168,7 +187,8 @@ def measure(command, cwd):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--only", help="run a single workload")
+    parser.add_argument("--only", help="run a single workload (or comma-separated list)")
+    parser.add_argument("--category", help="run only workloads in one category")
     parser.add_argument("--langs", help="comma separated subset of languages")
     parser.add_argument("--previous", action="append", default=[],
                         help="NAME=PATH: an older novusc to measure as one more column (repeatable)")
@@ -182,7 +202,12 @@ def main():
     BUILD.mkdir(parents=True, exist_ok=True)
     subprocess.run(["cc", "-O2", str(ROOT / "measure.c"), "-o", str(MEASURE)], check=True)
 
-    workloads = [w for w in WORKLOADS if not args.only or w[0] == args.only]
+    only_set = set(args.only.split(",")) if args.only else None
+    workloads = [
+        w for w in WORKLOADS
+        if (not only_set or w[0] in only_set)
+        and (not args.category or w[3] == args.category)
+    ]
     languages = args.langs.split(",") if args.langs else list(LANGUAGES)
     # an older compiler goes right after the current one
     for name in PREVIOUS:
@@ -193,7 +218,9 @@ def main():
     text = " ".join(words[(i * i + i // 3) % len(words)] for i in range(400_000))
     (ROOT / "input.txt").write_text(text + "\n")
 
-    results = {"languages": {}, "workloads": [], "runs": {}}
+    results = {"languages": {}, "categories": [], "workloads": [], "runs": {}}
+    for cid, ctitle, cdesc in CATEGORIES:
+        results["categories"].append({"id": cid, "title": ctitle, "description": cdesc})
     for language in languages:
         if language.startswith("novus@"):
             results["languages"][language] = {
@@ -206,10 +233,12 @@ def main():
             "label": LANGUAGES[language]["label"],
             "version": version_of(language),
         }
-    for name, title, description in workloads:
-        results["workloads"].append({"name": name, "title": title, "description": description})
+    for name, title, description, category in workloads:
+        results["workloads"].append({
+            "name": name, "title": title, "description": description, "category": category,
+        })
 
-    for name, title, _ in workloads:
+    for name, title, _, _ in workloads:
         print(f"\n{title}")
         expected = None
         for language in languages:

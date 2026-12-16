@@ -24,7 +24,8 @@ ref integer count = 0
 ```
 
 ```bash
-novusc run Counter.nvh          # serves it on http://localhost:8080 (PORT=... to change)
+novusc run Counter.nvh             # serves it on http://localhost:8080 (PORT=... to change)
+novusc run Counter.nvh --window    # opens it in a standalone native OS desktop window
 ```
 
 There is no JavaScript to write and no build step besides `novusc`: the
@@ -242,9 +243,20 @@ it, so a message sent in one window shows up in all of them.
 | --- | --- |
 | `method mount()` | runs once, after props and refs are set, before the first render |
 | `method tick()` | runs every `web.tick()` interval while the page is open |
+| `method onBridge(event, data)` | receives events pushed through the [native bridge](/docs/web/native-bridge) |
+| `callNative(name[, args])` | invokes a command exposed via `bridge.expose()` / `bridge.register()` |
+| `emitNative(event, data)` | emits a bridge event to `.nv` listeners and open views |
+| `bridgeState(key)` | reads a key from `bridge` shared reactive state |
 | `emit(event[, value])` | raises an event for the parent |
 | `navigate(url)` | sends the browser to another URL after the event |
 | `id()` | the component's id in the page |
+
+## Native desktop & mobile executables
+
+The same `.nvh` components compile directly into standalone native desktop and
+mobile binaries without Electron - see
+[Native desktop & mobile apps](/docs/web/native-apps) and the
+[Native bridge (`nv <-> nvh`)](/docs/web/native-bridge).
 
 ## Testing without a browser
 

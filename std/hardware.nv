@@ -1,0 +1,128 @@
+package hardware
+
+// Native hardware access: system telemetry, peripherals (Serial/UART, GPIO,
+// I2C, SPI, PCI/USB), low-level OS primitives (raw devices, ioctl, mmap/MMIO)
+// and desktop user hardware (clipboard, notifications, audio, input/HID).
+//
+// Functions marked `native` are implemented by runtime/nv_hardware.h across
+// Linux, Windows, macOS, Android and iOS (x86_64 and arm64).
+
+// Last hardware error message on this thread ("" when the last call succeeded).
+method lastError(): string native "nv_hw_last_error"
+
+// --- System telemetry --------------------------------------------------------
+
+method arch(): string native "nv_hw_arch"                          // x86_64 | arm64 | x86 | arm | riscv64 | unknown
+method endian(): string native "nv_hw_endian"                      // little | big
+method pageSize(): integer native "nv_hw_page_size"                // OS memory page size in bytes
+method hostname(): string native "nv_hw_hostname"
+method uptime(): float native "nv_hw_uptime"                       // system uptime in seconds
+
+// {model, vendor, arch, cores, physicalCores, freqMHz, load1, load5, load15}
+method cpu(): map<string, object> native "nv_hw_cpu"
+
+// Samples CPU utilization over `sampleMs` milliseconds (0.0..100.0).
+method cpuUsage(integer sampleMs): float native "nv_hw_cpu_usage"
+
+// {total, free, available, used, swapTotal, swapFree, swapUsed, usedPercent}
+method memory(): map<string, object> native "nv_hw_memory"
+
+// [{device, mount, fsType, total, free, available, used, usedPercent}]
+method disks(): array<map<string, object>> native "nv_hw_disks"
+
+// [{name, vendor, vendorId, deviceId, driver, vramBytes}]
+method gpus(): array<map<string, object>> native "nv_hw_gpus"
+
+// {present, charging, status, percent, voltageMv, currentMa, powerMw, cycleCount}
+method battery(): map<string, object> native "nv_hw_battery"
+
+// [{name, label, celsius}]
+method temperatures(): array<map<string, object>> native "nv_hw_temperatures"
+
+// [{name, width, height, refreshHz, primary, connected}]
+method displays(): array<map<string, object>> native "nv_hw_displays"
+
+// [{name, mac, ipv4, ipv6, up, loopback, mtu, rxBytes, txBytes}]
+method netInterfaces(): array<map<string, object>> native "nv_hw_net_interfaces"
+
+// Snapshot of {platform, arch, endian, pageSize, hostname, uptime, cpu, memory, battery}.
+method info(): map<string, object> native "nv_hw_info"
+
+// --- Peripheral & embedded I/O -----------------------------------------------
+
+// [{slot, vendorId, deviceId, classCode, driver, path}]
+method pciDevices(): array<map<string, object>> native "nv_hw_pci_devices"
+
+// [{bus, address, vendorId, productId, manufacturer, product, serial, speed, path}]
+method usbDevices(): array<map<string, object>> native "nv_hw_usb_devices"
+
+// Serial / UART
+method serialPorts(): array<string> native "nv_hw_serial_ports"
+method serialOpen(string port, integer baud): integer native "nv_hw_serial_open"
+method serialConfig(integer handle, integer baud, integer dataBits, string parity, integer stopBits): bool native "nv_hw_serial_config"
+method serialRead(integer handle, integer maxBytes, integer timeoutMs): string native "nv_hw_serial_read"
+method serialWrite(integer handle, string data): integer native "nv_hw_serial_write"
+method serialClose(integer handle): bool native "nv_hw_serial_close"
+
+// GPIO (/dev/gpiochip* on Linux)
+method gpioChips(): array<map<string, object>> native "nv_hw_gpio_chips"
+method gpioOpen(string chip, integer line, string mode): integer native "nv_hw_gpio_open"
+method gpioRead(integer handle): integer native "nv_hw_gpio_read"
+method gpioWrite(integer handle, integer value): bool native "nv_hw_gpio_write"
+method gpioClose(integer handle): bool native "nv_hw_gpio_close"
+
+// I2C (/dev/i2c-* on Linux)
+method i2cBuses(): array<string> native "nv_hw_i2c_buses"
+method i2cOpen(string bus, integer addr): integer native "nv_hw_i2c_open"
+method i2cRead(integer handle, integer count): string native "nv_hw_i2c_read"
+method i2cWrite(integer handle, string data): integer native "nv_hw_i2c_write"
+method i2cWriteRead(integer handle, string writeData, integer readCount): string native "nv_hw_i2c_write_read"
+method i2cClose(integer handle): bool native "nv_hw_i2c_close"
+
+// SPI (/dev/spidev* on Linux)
+method spiDevices(): array<string> native "nv_hw_spi_devices"
+method spiOpen(string device, integer mode, integer speedHz, integer bitsPerWord): integer native "nv_hw_spi_open"
+method spiTransfer(integer handle, string txData): string native "nv_hw_spi_transfer"
+method spiClose(integer handle): bool native "nv_hw_spi_close"
+
+// --- Low-level OS primitives -------------------------------------------------
+
+// Raw device files (flags: "r", "w", "rw", "rw_nonblock", "rw_sync")
+method devOpen(string path, string flags): integer native "nv_hw_dev_open"
+method devRead(integer handle, integer count): string native "nv_hw_dev_read"
+method devWrite(integer handle, string data): integer native "nv_hw_dev_write"
+method devSeek(integer handle, integer offset, integer whence): integer native "nv_hw_dev_seek"
+method devClose(integer handle): bool native "nv_hw_dev_close"
+
+// ioctl / DeviceIoControl
+method ioctlInt(integer handle, integer request, integer arg): integer native "nv_hw_ioctl_int"
+method ioctlBytes(integer handle, integer request, string data): map<string, object> native "nv_hw_ioctl_bytes"
+
+// Memory mapping & volatile MMIO register access (path == "" creates anonymous mapping)
+method mmapOpen(string path, integer offset, integer length, bool writable): integer native "nv_hw_mmap_open"
+method mmapRead(integer handle, integer offset, integer length): string native "nv_hw_mmap_read"
+method mmapWrite(integer handle, integer offset, string data): integer native "nv_hw_mmap_write"
+method mmapReadU8(integer handle, integer offset): integer native "nv_hw_mmap_read_u8"
+method mmapReadU16(integer handle, integer offset): integer native "nv_hw_mmap_read_u16"
+method mmapReadU32(integer handle, integer offset): integer native "nv_hw_mmap_read_u32"
+method mmapReadU64(integer handle, integer offset): integer native "nv_hw_mmap_read_u64"
+method mmapWriteU8(integer handle, integer offset, integer value): bool native "nv_hw_mmap_write_u8"
+method mmapWriteU16(integer handle, integer offset, integer value): bool native "nv_hw_mmap_write_u16"
+method mmapWriteU32(integer handle, integer offset, integer value): bool native "nv_hw_mmap_write_u32"
+method mmapWriteU64(integer handle, integer offset, integer value): bool native "nv_hw_mmap_write_u64"
+method mmapSync(integer handle): bool native "nv_hw_mmap_sync"
+method mmapClose(integer handle): bool native "nv_hw_mmap_close"
+
+// --- Desktop / user hardware -------------------------------------------------
+
+method clipboardGet(): string native "nv_hw_clipboard_get"
+method clipboardSet(string text): bool native "nv_hw_clipboard_set"
+method notify(string title, string body): bool native "nv_hw_notify"
+method audioDevices(): array<map<string, object>> native "nv_hw_audio_devices"
+method beep(integer freqHz, integer durationMs): bool native "nv_hw_beep"
+method inputDevices(): array<map<string, object>> native "nv_hw_input_devices"
+method hidDevices(): array<map<string, object>> native "nv_hw_hid_devices"
+method hidOpen(string path): integer native "nv_hw_hid_open"
+method hidRead(integer handle, integer maxBytes, integer timeoutMs): string native "nv_hw_hid_read"
+method hidWrite(integer handle, string data): integer native "nv_hw_hid_write"
+method hidClose(integer handle): bool native "nv_hw_hid_close"

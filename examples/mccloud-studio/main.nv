@@ -1,0 +1,73 @@
+package main
+
+import core
+import os
+import ui
+import web
+
+// NovusCloud Studio — Real Minecraft Cloud System with Native Graphical UI
+//
+// Features:
+//   - Spawns & manages REAL Java Minecraft servers (Paper, Purpur, Velocity, Folia, Custom JAR)
+//   - Live non-blocking stdout/stderr log streaming + direct stdin command execution
+//   - Official PaperMC & Purpur server JAR downloader (background OS thread, cached) + local JAR import
+//   - Real filesystem templates, plugin JAR management, eula.txt, server.properties, velocity.toml
+//   - Real Minecraft Server List Ping (SLP) TCP protocol for live online status & real connected players
+//   - Real per-PID OS memory usage (VmRSS) & live host hardware telemetry via std/hardware
+//   - Standalone native desktop window (WebKitGTK / WebView2 / WKWebView) + nv <-> nvh bridge
+//
+// Build & Run:
+//   ./build/novusc build examples/mccloud-studio/main.nv -o build/mccloud-studio
+//   ./build/mccloud-studio
+//   ./build/mccloud-studio --serve      (browser mode on http://localhost:8080)
+
+method main(array<string> args) {
+    os.catchInterrupt()
+    core.cluster()
+    core.registerBridge()
+
+    web.page("/", App())
+    web.tick(250)
+
+    var serveOnly = false
+    var devtools = false
+    var selfTest = false
+    for (a in args) {
+        if (a == "--serve") {
+            serveOnly = true
+        } else if (a == "--devtools") {
+            devtools = true
+        } else if (a == "--selftest") {
+            selfTest = true
+        }
+    }
+
+    if (selfTest) {
+        var v = web.view(App())
+        println "rendered overview: " + web.render(v).length()
+        web.trigger(v, "c1", "setTab", ["services"])
+        println "rendered services: " + web.render(v).length()
+        web.trigger(v, "c1", "setTab", ["groups"])
+        println "rendered groups: " + web.render(v).length()
+        web.trigger(v, "c1", "setTab", ["players"])
+        println "rendered players: " + web.render(v).length()
+        web.trigger(v, "c1", "setTab", ["hardware"])
+        println "rendered hardware: " + web.render(v).length()
+        println "java: " + core.cluster().javaAvailable() + " (" + core.cluster().javaVersion() + ")"
+        core.cluster().shutdownAll()
+        return 0
+    }
+
+    if (serveOnly) {
+        web.serve(web.port(8080))
+        core.cluster().shutdownAll()
+        return 0
+    }
+
+    web.window("NovusCloud Studio — Real Minecraft Cloud", 1380, 860, {
+        "devtools": devtools,
+        "fallback": true
+    })
+    core.cluster().shutdownAll()
+    return 0
+}

@@ -135,13 +135,15 @@ static nv nv_hw_serial_ports(void) {
             struct dirent *ent;
             while ((ent = readdir(dir)) != 0) {
                 const char *n = ent->d_name;
+                int match;
 #ifdef __APPLE__
-                if (strncmp(n, "cu.", 3) == 0) {
+                match = (strncmp(n, "cu.", 3) == 0);
 #else
-                if (strncmp(n, "ttyUSB", 6) == 0 || strncmp(n, "ttyACM", 6) == 0 ||
-                    strncmp(n, "ttyAMA", 6) == 0 || strncmp(n, "ttyS", 4) == 0 ||
-                    strncmp(n, "rfcomm", 6) == 0) {
+                match = (strncmp(n, "ttyUSB", 6) == 0 || strncmp(n, "ttyACM", 6) == 0 ||
+                         strncmp(n, "ttyAMA", 6) == 0 || strncmp(n, "ttyS", 4) == 0 ||
+                         strncmp(n, "rfcomm", 6) == 0);
 #endif
+                if (match) {
                     char full[300];
                     snprintf(full, sizeof(full), "/dev/%s", n);
                     nv_arr_push(list->a, nv_str(full));

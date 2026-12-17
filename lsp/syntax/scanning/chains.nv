@@ -79,7 +79,7 @@ define class ScanningChainReader {
             this.crossCascade()
             return before - 2
         }
-        if (this.cursor.isPunct(before, ".")) {
+        if (this.cursor.isPunct(before, ".") || this.cursor.isPunct(before, "?.")) {
             return before - 1
         }
         return -1

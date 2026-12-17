@@ -3,6 +3,7 @@ package semantic
 import base/maybe
 import projects/closure
 import semantics/builtins
+import syntax/lexing
 import syntax/outline
 
 private final SEMANTIC_CORE_BUILTINS = ["readFile", "writeFile", "fileExists", "args", "parseInt", "chr", "ord", "typeOf"]
@@ -129,4 +130,60 @@ define class SemanticCallRules {
         }
         return false
     }
+}
+
+method semanticDepthDelta(Token token): integer {
+    if (token.isPunct("(") || token.isPunct("[") || token.isPunct("{")) {
+        return 1
+    }
+    if (token.isPunct(")") || token.isPunct("]") || token.isPunct("}")) {
+        return -1
+    }
+    return 0
+}
+
+method semanticFindTopPunct(array<Token> tokens, integer first, integer last, string symbol): integer {
+    var depth = 0
+    var i = first
+    while (i <= last) {
+        depth = depth + semanticDepthDelta(tokens[i])
+        if (depth == 0 && tokens[i].isPunct(symbol)) {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+method semanticFindTernaryColon(array<Token> tokens, integer question, integer last): integer {
+    var depth = 0
+    var nested = 0
+    var i = question + 1
+    while (i <= last) {
+        depth = depth + semanticDepthDelta(tokens[i])
+        if (depth == 0 && tokens[i].isPunct("?")) {
+            nested = nested + 1
+        }
+        if (depth == 0 && tokens[i].isPunct(":")) {
+            if (nested == 0) {
+                return i
+            }
+            nested = nested - 1
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+method semanticHasTopRange(array<Token> tokens, integer first, integer last): bool {
+    var depth = 0
+    var i = first
+    while (i < last) {
+        depth = depth + semanticDepthDelta(tokens[i])
+        if (depth == 0 && tokens[i].isPunct(".") && tokens[i + 1].isPunct(".")) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
 }

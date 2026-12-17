@@ -76,12 +76,19 @@ method appOptionsFor(string manifestFile, map<string, string> options): map<stri
     return appOpts
 }
 
+method manifestSearchDir(string source, map<string, string> options): string {
+    if (options.has("--manifest-dir") && options["--manifest-dir"] != "") {
+        return options["--manifest-dir"]
+    }
+    return path.dirname(source)
+}
+
 method generateWithOptions(string source, string mode, map<string, string> options, map<string, string> deps): string {
     if (fileExists(source) == false) {
         eprintln "novusc: cannot open '${source}'"
         exit(1)
     }
-    var manifest = findManifest(path.dirname(source))
+    var manifest = findManifest(manifestSearchDir(source, options))
     if (manifest != "") {
         deps["file:" + path.absolute(manifest)] = "1"
     }
@@ -91,6 +98,20 @@ method generateWithOptions(string source, string mode, map<string, string> optio
         return generateProgram(decls, mode)
     }
     return generateProgram(decls, "embed")
+}
+
+method generateSplitWithOptions(string source, map<string, string> options, map<string, string> deps): map<string, string> {
+    if (fileExists(source) == false) {
+        eprintln "novusc: cannot open '${source}'"
+        exit(1)
+    }
+    var manifest = findManifest(manifestSearchDir(source, options))
+    if (manifest != "") {
+        deps["file:" + path.absolute(manifest)] = "1"
+    }
+    var modules = modulesFor(manifest, options.has("--offline"))
+    var decls = loadProgramApp(source, modules, deps, appOptionsFor(manifest, options))
+    return generateProgramSplit(decls, "embed")
 }
 
 // The manifest of the current directory (or a parent); aborts when none.

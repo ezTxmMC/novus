@@ -1,5 +1,6 @@
 package driver
 
+import crypto
 import os
 import path
 import strings
@@ -85,4 +86,274 @@ method unitMultiplier(string unit): integer {
 
 method isCount(string text): bool {
     return text != "" && text.startsWith("-") == false && strings.isNumeric(text)
+}
+
+method isClangCompiler(string compiler): bool {
+    var base = path.basename(compiler)
+    return base == "clang" || base.startsWith("clang-")
+}
+
+method isPchCapable(string compiler): bool {
+    var cfg = env("NOVUS_PCH").toLower()
+    if (cfg == "0" || cfg == "off" || cfg == "false") {
+        return false
+    }
+    if (compiler == "" || compiler.contains(" ")) {
+        return false
+    }
+    var base = path.basename(compiler)
+    return base == "gcc" || base == "cc" || base == "clang" || base.startsWith("gcc-") || base.startsWith("clang-")
+}
+
+// Scans one C source line for net brace delta and updated block-comment state.
+method scanCBraceDelta(string line, bool inComment): array<integer> {
+    var delta = 0
+    var inStr = false
+    var inChr = false
+    var cmt = inComment
+    var i = 0
+    var n = line.length()
+    while (i < n) {
+        var ch = line.charAt(i)
+        if (cmt) {
+            if (ch == "*" && i + 1 < n && line.charAt(i + 1) == "/") {
+                cmt = false
+                i = i + 2
+                continue
+            }
+            i = i + 1
+            continue
+        }
+        if (inStr) {
+            if (ch == "\\") {
+                i = i + 2
+                continue
+            }
+            if (ch == "\"") {
+                inStr = false
+            }
+            i = i + 1
+            continue
+        }
+        if (inChr) {
+            if (ch == "\\") {
+                i = i + 2
+                continue
+            }
+            if (ch == "'") {
+                inChr = false
+            }
+            i = i + 1
+            continue
+        }
+        if (ch == "/" && i + 1 < n && line.charAt(i + 1) == "/") {
+            break
+        }
+        if (ch == "/" && i + 1 < n && line.charAt(i + 1) == "*") {
+            cmt = true
+            i = i + 2
+            continue
+        }
+        if (ch == "\"") {
+            inStr = true
+        } else if (ch == "'") {
+            inChr = true
+        } else if (ch == "{") {
+            delta = delta + 1
+        } else if (ch == "}") {
+            delta = delta - 1
+        }
+        i = i + 1
+    }
+    var cmtFlag = 0
+    if (cmt) {
+        cmtFlag = 1
+    }
+    return [delta, cmtFlag]
+}
+
+// Splits a self-contained runtime C preamble into a thin header (structs,
+// static inlines, extern declarations) and an implementation translation unit
+// compiled once into a cached `.o` object file.
+method splitRuntimePreamble(string code): map<string, string> {
+    var lines = code.split("\n")
+    var declLines = []
+    var implLines = []
+    var depth = 0
+    var inCmt = false
+    var skipFn = false
+    var skipVar = false
+    for (line in lines) {
+        var trimmed = line.trim()
+        if (trimmed.startsWith("#")) {
+            declLines.append(line)
+            implLines.append(line)
+            continue
+        }
+        var scan = scanCBraceDelta(line, inCmt)
+        var delta = scan[0]
+        var nextCmt = scan[1] == 1
+        if (depth == 0 && inCmt == false && skipFn == false && skipVar == false) {
+            if (line.startsWith("static ") && line.startsWith("static inline ") == false) {
+                var rest = line.substring(7, line.length())
+                var braceAt = line.indexOf("{")
+                var eqAt = line.indexOf("=")
+                var beforeBrace = ""
+                if (braceAt >= 0) {
+                    beforeBrace = line.substring(0, braceAt)
+                }
+                if (delta == 0 && braceAt >= 0 && line.contains("}") && beforeBrace.contains("(") && beforeBrace.contains("=") == false) {
+                    var sig = rest.substring(0, rest.indexOf("{")).trim()
+                    declLines.append("extern " + sig + ";")
+                    implLines.append(rest)
+                    inCmt = nextCmt
+                    continue
+                }
+                if (delta > 0 && braceAt >= 0 && beforeBrace.contains("(") && beforeBrace.contains("=") == false) {
+                    var sig = rest.substring(0, rest.indexOf("{")).trim()
+                    declLines.append("extern " + sig + ";")
+                    implLines.append(rest)
+                    depth = depth + delta
+                    skipFn = true
+                    inCmt = nextCmt
+                    continue
+                }
+                if (delta == 0 && trimmed.endsWith(");") && eqAt < 0) {
+                    declLines.append("extern " + rest)
+                    implLines.append(rest)
+                    inCmt = nextCmt
+                    continue
+                }
+                if (delta == 0 && trimmed.endsWith(";")) {
+                    var lhs = rest.trim()
+                    if (eqAt >= 0) {
+                        lhs = rest.substring(0, rest.indexOf("=")).trim()
+                    } else if (lhs.endsWith(";")) {
+                        lhs = lhs.substring(0, lhs.length() - 1).trim()
+                    }
+                    declLines.append("extern " + lhs + ";")
+                    implLines.append(rest)
+                    inCmt = nextCmt
+                    continue
+                }
+                if (delta > 0 && eqAt >= 0) {
+                    var lhs = rest.substring(0, rest.indexOf("=")).trim()
+                    declLines.append("extern " + lhs + ";")
+                    implLines.append(rest)
+                    depth = depth + delta
+                    skipVar = true
+                    inCmt = nextCmt
+                    continue
+                }
+            }
+            if (trimmed.startsWith("NV_STATIC_MUTEX(")) {
+                implLines.append(line)
+                inCmt = nextCmt
+                continue
+            }
+        }
+        if (skipFn || skipVar) {
+            implLines.append(line)
+            depth = depth + delta
+            if (depth <= 0) {
+                depth = 0
+                skipFn = false
+                skipVar = false
+            }
+            inCmt = nextCmt
+            continue
+        }
+        declLines.append(line)
+        implLines.append(line)
+        depth = depth + delta
+        inCmt = nextCmt
+    }
+    return {"decl": declLines.join("\n") + "\n", "impl": implLines.join("\n") + "\n"}
+}
+
+method ensurePrecompiledRuntime(string preamble, string directory, map<string, string> options): map<string, string> {
+    var compiler = cCompiler(options)
+    var flags = cFlags(options)
+    var rtKey = crypto.hex(crypto.sha256("rt\n" + VERSION + "\n" + platform() + "\n" + compiler + "\n" + compilerIdentity(compiler) + "\n" + flags + "\n\n" + preamble)).substring(0, KEY_LENGTH)
+    var hdr = path.join(directory, "rt-" + rtKey + ".h")
+    var obj = path.join(directory, "rt-" + rtKey + ".o")
+    var isClang = isClangCompiler(compiler)
+    var pch = hdr + ".gch"
+    if (isClang) {
+        pch = hdr + ".pch"
+    }
+    if (os.isFile(hdr) && os.isFile(obj)) {
+        return {"ok": "1", "hdr": hdr, "obj": obj, "pch": pch}
+    }
+    var split = splitRuntimePreamble(preamble)
+    var pid = "" + os.pid()
+    var tmpHdr = path.join(directory, STAGING_PREFIX + pid + "-" + rtKey + ".h")
+    var tmpC = path.join(directory, STAGING_PREFIX + pid + "-" + rtKey + ".c")
+    var tmpO = path.join(directory, STAGING_PREFIX + pid + "-" + rtKey + ".o")
+    if (tryWriteFile(tmpHdr, split["decl"]) == false || tryWriteFile(tmpC, split["impl"]) == false) {
+        os.remove(tmpHdr)
+        os.remove(tmpC)
+        return {"ok": "0"}
+    }
+    if (os.rename(tmpHdr, hdr) == false && os.isFile(hdr) == false) {
+        os.remove(tmpHdr)
+        os.remove(tmpC)
+        return {"ok": "0"}
+    }
+    os.remove(tmpHdr)
+    var nullOut = "/dev/null"
+    if (platform() == "windows") {
+        nullOut = "nul"
+    }
+    var rc = exec(compiler + " " + flags + " -c " + quoted(tmpC) + " -o " + quoted(tmpO) + " 2>" + nullOut)
+    os.remove(tmpC)
+    if (rc != 0) {
+        os.remove(tmpO)
+        return {"ok": "0"}
+    }
+    if (os.rename(tmpO, obj) == false && os.isFile(obj) == false) {
+        os.remove(tmpO)
+        return {"ok": "0"}
+    }
+    os.remove(tmpO)
+    var pchSuffix = ".gch"
+    if (isClang) {
+        pchSuffix = ".pch"
+    }
+    var tmpPch = path.join(directory, STAGING_PREFIX + pid + "-" + rtKey + pchSuffix)
+    if (exec(compiler + " " + flags + " -x c-header " + quoted(hdr) + " -o " + quoted(tmpPch) + " 2>" + nullOut) == 0) {
+        if (os.rename(tmpPch, pch) == false) {
+            os.remove(tmpPch)
+        }
+    } else {
+        os.remove(tmpPch)
+    }
+    return {"ok": "1", "hdr": hdr, "obj": obj, "pch": pch}
+}
+
+method compileWithPrecompiledRuntime(string preamble, string body, string directory, string output, map<string, string> options): bool {
+    var rt = ensurePrecompiledRuntime(preamble, directory, options)
+    if (rt["ok"] != "1") {
+        return false
+    }
+    var cFile = output + ".c"
+    if (output.endsWith(".exe")) {
+        cFile = output.substring(0, output.length() - 4) + ".c"
+    }
+    if (tryWriteFile(cFile, body) == false) {
+        return false
+    }
+    var compiler = cCompiler(options)
+    var incFlag = " -include " + quoted(rt["hdr"])
+    if (isClangCompiler(compiler) && os.isFile(rt["pch"])) {
+        incFlag = " -include-pch " + quoted(rt["pch"])
+    }
+    var nullOut = "/dev/null"
+    if (platform() == "windows") {
+        nullOut = "nul"
+    }
+    var cmd = compiler + " " + cFlags(options) + incFlag + " " + quoted(cFile) + " " + quoted(rt["obj"]) + " -o " + quoted(output) + cLibraries(options) + " 2>" + nullOut
+    var rc = exec(cmd)
+    removeFile(cFile)
+    return rc == 0
 }

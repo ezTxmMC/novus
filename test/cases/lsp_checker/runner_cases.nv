@@ -35,7 +35,7 @@ method runRealTreeCases(string root, string bin) {
     show("error with a line", runner.run(newRequest(writeFake(bin, "fail", "echo \"error: $2:2: unknown variable 'y'\"\nexit 1\n"), root, 10)), root)
     show("error on stderr", runner.run(newRequest(writeFake(bin, "stderr", "echo \"error: $2:4: from stderr\" 1>&2\nexit 1\n"), root, 10)), root)
     show("position-less error is anchored to the entry", runner.run(newRequest(writeFake(bin, "plain", "echo \"error: class X: duplicate definition of 'X'\"\nexit 1\n"), root, 10)), root)
-    show("exactly two arguments", runner.run(newRequest(writeFake(bin, "args", "echo \"error: $2:1: first=$1 count=$#\"\nexit 1\n"), root, 10)), root)
+    show("exactly three arguments", runner.run(newRequest(writeFake(bin, "args", "echo \"error: $2:1: first=$1 third=$3 count=$#\"\nexit 1\n"), root, 10)), root)
     show("stdin is closed", runner.run(newRequest(writeFake(bin, "stdin", "cat > /dev/null\necho \"ok: $2\"\n"), root, 10)), root)
     show("failure without a message", runner.run(newRequest(writeFake(bin, "silent", "exit 3\n"), root, 10)), root)
     show("failure with foreign text", runner.run(newRequest(writeFake(bin, "foreign", "echo \"segmentation trouble\"\nexit 139\n"), root, 10)), root)

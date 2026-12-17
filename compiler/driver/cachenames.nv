@@ -41,7 +41,7 @@ method isHexKey(string text): bool {
 }
 
 // A leftover of a compile that was killed: "tmp-<pid>-<key>" with ".exe" or
-// the generated ".c". Anything else that starts with "tmp-" is not ours.
+// the generated ".c" or runtime cache artifacts. Anything else is not ours.
 method isStagingName(string name): bool {
     if (name.startsWith(STAGING_PREFIX) == false) {
         return false
@@ -50,5 +50,13 @@ method isStagingName(string name): bool {
     if (parts.length() != 3 || strings.isNumeric(parts[1]) == false) {
         return false
     }
-    return isKey(withoutSuffix(parts[2], [EXE_SUFFIX, C_SUFFIX, RUN_META_SUFFIX]))
+    return isKey(withoutSuffix(parts[2], [EXE_SUFFIX, C_SUFFIX, RUN_META_SUFFIX, ".h", ".o", ".gch", ".pch"]))
+}
+
+method isRuntimeCacheName(string name): bool {
+    if (name.startsWith("rt-") == false) {
+        return false
+    }
+    var rest = name.substring(3, name.length())
+    return isKey(withoutSuffix(rest, [".h.gch", ".h.pch", ".h", ".o"]))
 }

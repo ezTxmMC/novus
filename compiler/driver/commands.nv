@@ -93,3 +93,66 @@ method emitCommand(string source, map<string, string> options): integer {
     println "wrote ${target}"
     return 0
 }
+
+method findLspBinary(): string {
+    var envPath = env("NOVUS_LSP")
+    if (envPath != "" && os.isFile(envPath)) {
+        return envPath
+    }
+    var suffix = ""
+    if (platform() == "windows") {
+        suffix = ".exe"
+    }
+    var local = path.join("build", "novus-lsp" + suffix)
+    if (os.isFile(local)) {
+        return local
+    }
+    if (os.hasCommand("novus-lsp")) {
+        return "novus-lsp"
+    }
+    return ""
+}
+
+method runLspTool(string modeFlag, array<string> arguments): integer {
+    var lspBin = findLspBinary()
+    if (lspBin == "") {
+        eprintln "novusc: novus-lsp not found (build with 'make lsp' or put novus-lsp on PATH)"
+        return 1
+    }
+    var cmd = quoted(lspBin) + " " + modeFlag
+    var i = 1
+    while (i < arguments.length()) {
+        cmd = cmd + " " + quoted(arguments[i])
+        i = i + 1
+    }
+    return exec(cmd)
+}
+
+// novusc fmt [--check] [paths...]
+method fmtCommand(array<string> arguments): integer {
+    var checkOnly = false
+    var rest = []
+    var i = 1
+    while (i < arguments.length()) {
+        if (arguments[i] == "--check") {
+            checkOnly = true
+        } else {
+            rest.append(arguments[i])
+        }
+        i = i + 1
+    }
+    var flag = "--fmt"
+    if (checkOnly) {
+        flag = "--fmt-check"
+    }
+    var forwarded = [arguments[0]]
+    for (p in rest) {
+        forwarded.append(p)
+    }
+    return runLspTool(flag, forwarded)
+}
+
+// novusc lint [paths...]
+method lintCommand(array<string> arguments): integer {
+    return runLspTool("--lint", arguments)
+}

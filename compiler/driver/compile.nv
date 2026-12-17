@@ -278,24 +278,32 @@ method evalCommand(array<string> arguments): integer {
     }
     var key = crypto.hex(crypto.sha256(snippet)).substring(0, KEY_LENGTH)
     var directory = cacheDirectory()
+    var extra = {"--manifest-dir": os.cwd()}
     if (directory != "") {
         os.mkdir(directory)
         if (os.isDir(directory)) {
             var cachedSrc = path.join(directory, "eval-" + key + ".nv")
             if (os.isFile(cachedSrc) || tryWriteFile(cachedSrc, snippet)) {
-                return runCommandAt(cachedSrc, arguments, 2)
+                return runCommandWithOptions(cachedSrc, arguments, 2, extra)
             }
         }
     }
     var tempFile = path.join(os.temp(), "novus-eval-" + os.pid() + "-" + key + ".nv")
     writeFile(tempFile, snippet)
-    var rc = runCommandAt(tempFile, arguments, 2)
+    var rc = runCommandWithOptions(tempFile, arguments, 2, extra)
     removeFile(tempFile)
     return rc
 }
 
 method runCommandAt(string source, array<string> arguments, integer argStart): integer {
+    return runCommandWithOptions(source, arguments, argStart, {})
+}
+
+method runCommandWithOptions(string source, array<string> arguments, integer argStart, map<string, string> extraOptions): integer {
     var options = {}
+    for (k in extraOptions) {
+        options[k] = extraOptions[k]
+    }
     options["--opt"] = runOptimization()
     if (fileExists(source) == false) {
         eprintln "novusc: cannot open '${source}'"
@@ -329,18 +337,19 @@ method runCommandAt(string source, array<string> arguments, integer argStart): i
     var temporary = false
     if (exe == "") {
         var deps = {}
-        var code = generateWithOptions(source, "embed", options, deps)
-        exe = cachedExecutable(code, options)
+        var gen = generateSplitWithOptions(source, options, deps)
+        exe = cachedExecutableSplit(gen, options)
         temporary = exe == "" || isStagingFile(exe)
         if (exe != "" && temporary == false) {
             writeFastMeta(source, exe, deps, options)
         }
         if (exe == "") {
             exe = temporaryProgram(source, options)
-            compileProgram(code, exe, options)
+            compileProgram(gen["full"], exe, options)
         }
     }
-    var rc = execProgram(exe, runArgs, temporary == false)
+    var replaceProcess = temporary == false && options.has("--no-exec") == false
+    var rc = execProgram(exe, runArgs, replaceProcess)
     if (rc == -2) {
         var command = quoted(exe)
         for (arg in runArgs) {

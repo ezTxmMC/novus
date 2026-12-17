@@ -1,0 +1,113 @@
+package wiring
+
+import base/model
+import base/platform
+import base/text
+import bytes
+import services/format
+import services/pureline
+import syntax/lexing
+import syntax/parsing
+
+private final WIRING_TOOL_FMT = "--fmt"
+private final WIRING_TOOL_FMT_CHECK = "--fmt-check"
+private final WIRING_TOOL_LINT = "--lint"
+private final WIRING_TOOL_MAX_DEPTH = 20
+private final WIRING_TOOL_EXTENSIONS = [".nv"]
+private final WIRING_TOOL_DEFAULT_ROOT = "."
+private final WIRING_TOOL_LANGUAGE = "novus"
+
+method wiringIsToolCommand(array<string> arguments): bool {
+    if (arguments.length() == 0) {
+        return false
+    }
+    var first = arguments[0]
+    return first == WIRING_TOOL_FMT || first == WIRING_TOOL_FMT_CHECK || first == WIRING_TOOL_LINT
+}
+
+method wiringRunTool(array<string> arguments): integer {
+    var command = arguments[0]
+    var files = wiringCollectTargetFiles(arguments)
+    if (command == WIRING_TOOL_FMT) {
+        return wiringFormatFiles(files, false)
+    }
+    if (command == WIRING_TOOL_FMT_CHECK) {
+        return wiringFormatFiles(files, true)
+    }
+    return wiringLintFiles(files)
+}
+
+method wiringCollectTargetFiles(array<string> arguments): array<string> {
+    var source = DiskTextSource()
+    var targets = []
+    var i = 1
+    while (i < arguments.length()) {
+        targets.append(arguments[i])
+        i = i + 1
+    }
+    if (targets.length() == 0) {
+        targets.append(WIRING_TOOL_DEFAULT_ROOT)
+    }
+    var files = []
+    for (target in targets) {
+        wiringAppendTarget(source, target, files)
+    }
+    return files
+}
+
+method wiringAppendTarget(TextSource source, string target, array<string> files) {
+    if (source.isDirectory(target)) {
+        for (found in walkSourceFiles(source, target, WIRING_TOOL_EXTENSIONS, WIRING_TOOL_MAX_DEPTH)) {
+            files.append(found)
+        }
+        return
+    }
+    if (source.exists(target)) {
+        files.append(target)
+        return
+    }
+    stderrWriteLine("novus-lsp: path not found: " + target)
+}
+
+method wiringFormatFiles(array<string> files, bool checkOnly): integer {
+    var formatter = Formatter(FormatSettings())
+    var changed = 0
+    for (filePath in files) {
+        var text = readTextFile(filePath)
+        var formatted = formatter.formatText(text, lexText(text))
+        if (bytes.equal(text, formatted)) {
+            continue
+        }
+        changed = changed + 1
+        if (checkOnly) {
+            stdoutWriteText(filePath + "\n")
+            continue
+        }
+        writeTextFile(filePath, formatted)
+    }
+    if (checkOnly && changed > 0) {
+        return 1
+    }
+    return 0
+}
+
+method wiringLintFiles(array<string> files): integer {
+    var source = DiskTextSource()
+    var linter = PurelineLinter(PurelineSettings())
+    var total = 0
+    for (filePath in files) {
+        var text = readTextFile(filePath)
+        var document = Document(filePathToUri(filePath), WIRING_TOOL_LANGUAGE, 1, text)
+        var syntax = parseSourceText(filePath, text, editorParseOptions())
+        var findings = linter.lint(document, syntax, source)
+        for (finding in findings) {
+            var lineNumber = document.lines.lineOf(finding.span.start) + 1
+            stdoutWriteText(filePath + ":" + lineNumber + ": [" + finding.code + "] " + finding.message + "\n")
+            total = total + 1
+        }
+    }
+    if (total > 0) {
+        return 1
+    }
+    return 0
+}

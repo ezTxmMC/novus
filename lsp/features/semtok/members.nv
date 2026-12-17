@@ -50,7 +50,7 @@ define class SemtokMembers {
     // may not import (2.4), so only the single name in front of the dot is looked at.
     method receiverOf(SemtokStream stream, integer index): Token {
         var receiver = stream.tokenAt(stream.beforePrevious(index))
-        if (isNone(receiver) || receiver.kind != TokenKind.Ident || stream.isPunct(stream.beforeReceiver(index), ".")) {
+        if (isNone(receiver) || receiver.kind != TokenKind.Ident || stream.isPunct(stream.beforeReceiver(index), ".") || stream.isPunct(stream.beforeReceiver(index), "?.")) {
             return nothing()
         }
         return receiver

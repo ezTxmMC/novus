@@ -15,6 +15,7 @@ private final DIAGNOSTICS_FOREIGN_WORDS = { "new": true }
 
 // A variable use reads best in a clean operand position; every other position (a declaration, a type, an object literal
 // key, a generic argument) is left alone, because the rules promise no false positives (5.9, V126).
+private final DIAGNOSTICS_ASSIGN_OPS = { "=": true, "+=": true, "-=": true, "*=": true, "/=": true, "%=": true }
 private final DIAGNOSTICS_NAME_BEFORE = { "(": true, ",": true, "=": true, "+=": true, "-=": true, "*=": true, "/=": true,
     "%=": true, "[": true, "!": true, "+": true, "-": true, "*": true, "/": true, "%": true, "==": true, "!=": true,
     "<=": true, ">=": true, "&&": true, "||": true, "??": true, "?": true, ":": true }
@@ -91,13 +92,13 @@ define class DiagnosticsUseScanner {
         if (DIAGNOSTICS_FOREIGN_WORDS.has(token.text) && before.isKeyword("var") == false && after.isPunct("=") == false) {
             return DiagnosticsUse(DIAGNOSTICS_USE_NAME, token, index, DIAGNOSTICS_NO_ARITY, callable)
         }
-        if (after.isPunct("=") && this.startsStatement(index)) {
+        if (after.kind == TokenKind.Punct && DIAGNOSTICS_ASSIGN_OPS.has(after.value) && this.startsStatement(index)) {
             return DiagnosticsUse(DIAGNOSTICS_USE_NAME, token, index, DIAGNOSTICS_NO_ARITY, callable)
         }
         if (after.isPunct("(")) {
             return DiagnosticsUse(DIAGNOSTICS_USE_CALL, token, index, this.argumentCount(index + 1), callable)
         }
-        if (after.isPunct(".")) {
+        if (after.isPunct(".") || after.isPunct("?.")) {
             return DiagnosticsUse(DIAGNOSTICS_USE_QUALIFIER, token, index, DIAGNOSTICS_NO_ARITY, callable)
         }
         if (this.isOperandBefore(before) && this.isOperandAfter(after)) {

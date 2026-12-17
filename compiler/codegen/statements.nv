@@ -201,8 +201,12 @@ method genCompoundMember(string op, string receiver, string member, string rhs, 
 method genReturnStatement(string node, string indent, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
     var leaveSync = syncUnwind(syncHeld(ctx), "")
     var leaveTrap = trapUnwind(trapHeld(ctx), "")
+    var leaveTrace = ""
+    if (ctx.has("trace")) {
+        leaveTrace = "nv_trace_leave(); "
+    }
     if (deferDepth(ctx) > 0) {
-        return genDeferredReturn(node, indent, leaveTrap, leaveSync, prog, ctx, locals)
+        return genDeferredReturn(node, indent, leaveTrap, leaveSync, leaveTrace, prog, ctx, locals)
     }
     if (nodeCount(node) <= 1) {
         if (ctx.has("rawret") && ctx["rawret"] != "") {
@@ -210,17 +214,17 @@ method genReturnStatement(string node, string indent, map<string, string> prog, 
             if (ctx["rawret"] == KIND_FLOAT) {
                 zero = "0.0"
             }
-            return indent + leaveTrap + leaveSync + "return " + zero + ";" + nl()
+            return indent + leaveTrap + leaveSync + leaveTrace + "return " + zero + ";" + nl()
         }
-        return indent + leaveTrap + leaveSync + "return nv_nil;" + nl()
+        return indent + leaveTrap + leaveSync + leaveTrace + "return nv_nil;" + nl()
     }
     if (ctx.has("rawret") && ctx["rawret"] != "") {
-        return indent + leaveTrap + leaveSync + "return " + genNumberAs(nodeChild(node, 1), ctx["rawret"], prog, ctx, locals) + ";" + nl()
+        return indent + leaveTrap + leaveSync + leaveTrace + "return " + genNumberAs(nodeChild(node, 1), ctx["rawret"], prog, ctx, locals) + ";" + nl()
     }
-    return indent + leaveTrap + leaveSync + "return " + coerceCode(genExpr(nodeChild(node, 1), prog, ctx, locals), ctx["ret"]) + ";" + nl()
+    return indent + leaveTrap + leaveSync + leaveTrace + "return " + coerceCode(genExpr(nodeChild(node, 1), prog, ctx, locals), ctx["ret"]) + ";" + nl()
 }
 
-method genDeferredReturn(string node, string indent, string leaveTrap, string leaveSync, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+method genDeferredReturn(string node, string indent, string leaveTrap, string leaveSync, string leaveTrace, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
     var inner = indent + INDENT_STEP
     var valExpr = "nv_nil"
     if (nodeCount(node) > 1) {
@@ -232,7 +236,7 @@ method genDeferredReturn(string node, string indent, string leaveTrap, string le
         out = out + inner + leaveTrap + nl()
     }
     out = out + deferUnwind(ctx, 0)
-    out = out + inner + leaveSync + "return nv_rv;" + nl()
+    out = out + inner + leaveSync + leaveTrace + "return nv_rv;" + nl()
     return out + indent + "}" + nl()
 }
 

@@ -69,7 +69,8 @@ static inline void nv_sb_free(NvSb *sb) {
 
 #define NV_SB_MAX_BYTES ((size_t)INT_MAX)
 
-static void nv_error(const char *fmt, ...); /* defined below */
+/* defined below */
+static NV_NOINLINE NV_COLD NV_NORETURN void nv_error(const char *fmt, ...);
 
 static void nv_check_text_length(size_t bytes) {
     if (NV_UNLIKELY(bytes > NV_SB_MAX_BYTES - 1)) {
@@ -182,6 +183,43 @@ static void nv_sync_unwind_to(int saved) {
     }
 }
 
+/* Optional runtime call trace enabled via NOVUS_TRACE=1. Zero overhead when off. */
+#define NV_TRACE_MAX 64
+static NV_TLS const char *nv_trace_frames[NV_TRACE_MAX];
+static NV_TLS int nv_trace_depth = 0;
+static int nv_trace_flag = -1;
+
+static inline int nv_trace_on(void) {
+    if (NV_UNLIKELY(nv_trace_flag < 0)) {
+        const char *e = getenv("NOVUS_TRACE");
+        nv_trace_flag = (e && e[0] && strcmp(e, "0") != 0 && strcmp(e, "off") != 0) ? 1 : 0;
+    }
+    return nv_trace_flag;
+}
+
+static inline void nv_trace_enter(const char *loc) {
+    if (NV_UNLIKELY(nv_trace_on())) {
+        if (nv_trace_depth < NV_TRACE_MAX) {
+            nv_trace_frames[nv_trace_depth] = loc;
+        }
+        nv_trace_depth++;
+    }
+}
+
+static inline void nv_trace_leave(void) {
+    if (NV_UNLIKELY(nv_trace_flag > 0 && nv_trace_depth > 0)) {
+        nv_trace_depth--;
+    }
+}
+
+static inline int nv_trace_depth_get(void) { return nv_trace_depth; }
+
+static inline void nv_trace_unwind_to(int saved) {
+    if (NV_UNLIKELY(nv_trace_depth > saved)) {
+        nv_trace_depth = saved;
+    }
+}
+
 static NV_NOINLINE NV_COLD NV_NORETURN void nv_error(const char *fmt, ...) {
     va_list ap;
     if (nv_trap) {
@@ -198,6 +236,14 @@ static NV_NOINLINE NV_COLD NV_NORETURN void nv_error(const char *fmt, ...) {
     vfprintf(stderr, fmt, ap);
     va_end(ap);
     fprintf(stderr, "\n");
+    if (NV_UNLIKELY(nv_trace_on() && nv_trace_depth > 0)) {
+        int top = nv_trace_depth < NV_TRACE_MAX ? nv_trace_depth : NV_TRACE_MAX;
+        int i;
+        fprintf(stderr, "stack trace:\n");
+        for (i = top - 1; i >= 0; i--) {
+            fprintf(stderr, "  at %s\n", nv_trace_frames[i]);
+        }
+    }
     nv_terminate(1);
 }
 

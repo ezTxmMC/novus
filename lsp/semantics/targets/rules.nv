@@ -28,7 +28,7 @@ define class TargetsRules {
 
     method resolve(integer index): IdentifierTarget {
         var tokens = this.tokens
-        if (index > 0 && tokens[index - 1].isPunct(".")) {
+        if (index > 0 && (tokens[index - 1].isPunct(".") || tokens[index - 1].isPunct("?."))) {
             return this.fromMember(index)
         }
         var owner = targetsTypedLiteralOwner(this.resolver, tokens, index)

@@ -33,6 +33,9 @@ method runCommandLine(array<string> arguments): integer {
         stdoutWriteText(WIRING_HELP_LINES.join("\n") + "\n")
         return 0
     }
+    if (wiringIsToolCommand(arguments)) {
+        return wiringRunTool(arguments)
+    }
     wiringConfigureLogging()
     wiringWarnAboutArguments(arguments)
     return buildApplication().run()

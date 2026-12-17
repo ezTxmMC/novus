@@ -35,5 +35,6 @@ if ! cmp -s "$WORK/B.c" "$WORK/C.c"; then
     exit 1
 fi
 cp "$WORK/C.c" bootstrap/novusc.c
-cp "$WORK/novuscB" build/novusc
+cp "$WORK/novuscB" build/novusc.new
+mv -f build/novusc.new build/novusc
 echo "ok: bootstrap/novusc.c updated ($(wc -l < bootstrap/novusc.c) lines), build/novusc refreshed"

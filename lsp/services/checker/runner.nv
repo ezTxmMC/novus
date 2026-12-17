@@ -7,6 +7,7 @@ import base/text
 // (the caller skips projects whose dependencies are not fetched, 5.9). `skipped` means "no verdict": nothing was run, the process
 // did not start, it timed out or it failed without a message of the compiler.
 private final CHECKER_CHECK_ARGUMENT = " check "
+private final CHECKER_OFFLINE_FLAG = " --offline"
 private final CHECKER_MERGE_STDERR = " 2>&1"
 private final CHECKER_DETAIL_MAX_BYTES = 200
 private final CHECKER_TIMEOUT_MIN_SECONDS = 1
@@ -54,7 +55,7 @@ define class NovuscRunner {
             return
         }
         var seconds = checkerClampTimeout(request.timeoutSeconds)
-        var finished = runCommand(program + CHECKER_CHECK_ARGUMENT + target + CHECKER_MERGE_STDERR, seconds)
+        var finished = runCommand(program + CHECKER_CHECK_ARGUMENT + target + CHECKER_OFFLINE_FLAG + CHECKER_MERGE_STDERR, seconds)
         this.interpret(request, finished, workDir, result)
     }
 

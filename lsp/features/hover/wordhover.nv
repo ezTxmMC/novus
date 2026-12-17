@@ -111,7 +111,7 @@ define class WordHover {
     method keywordHover(FileContext context, integer offset): HoverInfo {
         var tokens = context.syntax.tokens
         var index = hoverWordIndex(tokens, offset)
-        if (index < 0 || (index > 0 && tokens[index - 1].isPunct("."))) {
+        if (index < 0 || (index > 0 && (tokens[index - 1].isPunct(".") || tokens[index - 1].isPunct("?.")))) {
             return nothing()
         }
         var word = tokens[index].text

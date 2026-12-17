@@ -135,7 +135,7 @@ method scanningWalkTry(ScanningWalker walker) {
     }
     walker.scopes.push()
     if (errIndex >= 0) {
-        walker.scopes.declare(walker.cursor.tokens[errIndex].text, walker.cursor.spanAt(errIndex), "", "local", Span(-1, -1), closeEnd)
+        walker.scopes.declare(walker.cursor.tokens[errIndex].text, walker.cursor.spanAt(errIndex), "object", "local", Span(-1, -1), closeEnd)
     }
     walker.control.walkBlockBody()
 }

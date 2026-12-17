@@ -145,8 +145,8 @@ define class DiagnosticsImportUsage {
             return
         }
         this.words[token.text] = true
-        var isHead = index == 0 || tokens[index - 1].isPunct(".") == false
-        if (isHead && index + 1 < tokens.length() && tokens[index + 1].isPunct(".")) {
+        var isHead = index == 0 || (tokens[index - 1].isPunct(".") == false && tokens[index - 1].isPunct("?.") == false)
+        if (isHead && index + 1 < tokens.length() && (tokens[index + 1].isPunct(".") || tokens[index + 1].isPunct("?."))) {
             this.qualifiers[token.text] = true
         }
     }

@@ -49,7 +49,7 @@ define class MemberDiagnosticRule based DiagnosticRule {
         if (scanningIsCascadeAt(tokens, index + 1)) {
             return scanningCascadeMembers(tokens, index)
         }
-        if (index + DIAGNOSTICS_MEMBER_OFFSET < tokens.length() && tokens[index + 1].isPunct(".")) {
+        if (index + DIAGNOSTICS_MEMBER_OFFSET < tokens.length() && (tokens[index + 1].isPunct(".") || tokens[index + 1].isPunct("?."))) {
             return [index + DIAGNOSTICS_MEMBER_OFFSET]
         }
         return []

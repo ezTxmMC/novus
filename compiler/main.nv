@@ -44,6 +44,18 @@ method main(array<string> arguments) {
     if (command == "-e" || command == "eval") {
         return evalCommand(arguments)
     }
+    if (command == "fmt") {
+        return fmtCommand(arguments)
+    }
+    if (command == "lint") {
+        return lintCommand(arguments)
+    }
+    if (command == "test") {
+        return testCommand(arguments)
+    }
+    if (command == "watch") {
+        return watchCommand(arguments)
+    }
     return runBuildCommand(command, arguments)
 }
 

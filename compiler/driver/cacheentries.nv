@@ -55,12 +55,28 @@ method evictOldEntries(string directory, string keepKey, integer limit) {
     }
     for (id in entries) {
         if (total <= limit) {
-            return
+            break
         }
         var entry = entries[id]
         if (entry.name().startsWith(keepKey) == false) {
             removeEntry(directory, entry.name())
             total = total - entry.size()
+        }
+    }
+    pruneOrphanMeta(directory)
+}
+
+method pruneOrphanMeta(string directory) {
+    if (os.isDir(directory) == false) {
+        return
+    }
+    for (name in os.listDir(directory)) {
+        if (name.endsWith(RUN_META_SUFFIX) && isKey(withoutSuffix(name, [RUN_META_SUFFIX]))) {
+            var metaFile = path.join(directory, name)
+            var firstLine = os.readFile(metaFile).split("\n")[0]
+            if (firstLine == "" || os.isFile(path.join(directory, firstLine)) == false) {
+                os.remove(metaFile)
+            }
         }
     }
 }

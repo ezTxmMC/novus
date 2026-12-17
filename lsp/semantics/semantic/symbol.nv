@@ -2,6 +2,7 @@ package semantic
 
 import base/maybe
 import projects/closure
+import syntax/lexing
 import syntax/outline
 
 private final SEMANTIC_LOCAL_MODIFIER = "local"
@@ -155,4 +156,36 @@ method semanticWithArity(array<Symbol> symbols, integer arity): array<Symbol> {
         }
     }
     return found
+}
+
+method semanticLoopRoleType(string role, TypeRef iterated): TypeRef {
+    if (role == "key") {
+        if (iterated.isMap()) {
+            return TypeRef(SEMANTIC_TYPE_STRING, "", true)
+        }
+        if (iterated.isArray() || iterated.isString()) {
+            return TypeRef(SEMANTIC_TYPE_INTEGER, "", true)
+        }
+        return unknownType()
+    }
+    if (iterated.isArray() || (role == "value" && iterated.isMap())) {
+        return typeFromText(iterated.element)
+    }
+    if (iterated.isMap() || iterated.isString()) {
+        return TypeRef(SEMANTIC_TYPE_STRING, "", true)
+    }
+    return unknownType()
+}
+
+method semanticClosingParen(array<Token> tokens, integer first): integer {
+    var depth = 1
+    var i = first
+    while (i < tokens.length()) {
+        depth = depth + semanticDepthDelta(tokens[i])
+        if (depth == 0) {
+            return i
+        }
+        i = i + 1
+    }
+    return tokens.length()
 }

@@ -163,7 +163,7 @@ define class OccurrenceScanner {
         if (token.start < local.scope.start || token.start >= local.scope.end || this.declaresAnother(context, local, token)) {
             return false
         }
-        if ((index > 0 && tokens[index - 1].isPunct(".")) || targetsTypedLiteralOwner(context.resolver(), tokens, index) != "") {
+        if ((index > 0 && (tokens[index - 1].isPunct(".") || tokens[index - 1].isPunct("?."))) || targetsTypedLiteralOwner(context.resolver(), tokens, index) != "") {
             return false
         }
         var scope = context.resolver().scopeAt(context.closureFile, token.start)

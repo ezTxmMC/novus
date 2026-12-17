@@ -710,11 +710,7 @@ typedef struct NvOsTask {
     int task;
 } NvOsTask;
 
-#ifdef _WIN32
-static DWORD WINAPI nv_os_task_main(LPVOID arg) {
-#else
-static void *nv_os_task_main(void *arg) {
-#endif
+static void nv_os_task_run(void *arg) {
     volatile char marker = 0;
     NvOsTask *a = (NvOsTask *)arg;
     int task = a->task;
@@ -725,8 +721,19 @@ static void *nv_os_task_main(void *arg) {
     nv_task_complete(task, result); /* the result is in a root block before this stack goes */
     nv_sexp_release();
     nv_gc_thread_detach();
+}
+
+#ifdef _WIN32
+static DWORD WINAPI nv_os_task_main(LPVOID arg) {
+    nv_os_task_run(arg);
     return 0;
 }
+#else
+static void *nv_os_task_main(void *arg) {
+    nv_os_task_run(arg);
+    return 0;
+}
+#endif
 
 /* Everything the runtime builds on first use - the field layout of a class,
  * its fields in name order, its defaults, which constructor a subclass

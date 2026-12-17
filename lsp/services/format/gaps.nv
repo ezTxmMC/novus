@@ -1,5 +1,7 @@
 package format
 
+import syntax/lexing
+
 // The whitespace between two items of the file, read byte by byte so a NUL byte inside it cannot hide anything (NG30).
 // A gap that holds a byte other than space, tab, CR or LF is `foreign` and is copied as it is.
 private final FORMAT_LINE_FEED_BYTE = 10
@@ -55,4 +57,41 @@ method formatTrimTrailingBlanks(string text): string {
 
 method formatIsTrailingBlank(integer code): bool {
     return code == FORMAT_SPACE_BYTE || code == FORMAT_TAB_BYTE
+}
+
+// True when the `:` at `index` belongs to a ternary expression (`cond ? a : b`) rather than a map entry, type or accessor.
+method formatIsTernaryColon(array<Token> tokens, integer index): bool {
+    var depth = 0
+    var colons = 0
+    var pos = index - 1
+    while (pos >= 0) {
+        var token = tokens[pos]
+        if (token.isPunct(")") || token.isPunct("]") || token.isPunct("}")) {
+            depth = depth + 1
+            pos = pos - 1
+            continue
+        }
+        if (token.isPunct("(") || token.isPunct("[") || token.isPunct("{")) {
+            depth = depth - 1
+            if (depth < 0) {
+                return false
+            }
+            pos = pos - 1
+            continue
+        }
+        if (depth == 0 && token.isPunct("?")) {
+            if (colons == 0) {
+                return true
+            }
+            colons = colons - 1
+        }
+        if (depth == 0 && token.isPunct(":")) {
+            colons = colons + 1
+        }
+        if (depth == 0 && (token.isPunct(";") || token.isPunct(","))) {
+            return false
+        }
+        pos = pos - 1
+    }
+    return false
 }

@@ -280,7 +280,7 @@ static nv nv_coerce_numeric_field(NvClass *c, int at, nv v) {
 }
 
 /* Value header + field slots live in one NV_GC_PTRS heap block (no NvObj indirection). */
-static nv nv_new_object_of(NvClass *c);
+static inline nv nv_new_object_of(NvClass *c);
 
 /* Class pointer cached per call site: the name lookup happens once. */
 static inline nv nv_new_object_cached(NvClass **cache, const char *className) {

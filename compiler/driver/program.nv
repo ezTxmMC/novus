@@ -45,3 +45,123 @@ method temporaryProgram(string source, map<string, string> options): string {
     var name = "novusc-" + path.stem(source) + "-" + pathHash(path.absolute() + "/" + source) + "-" + os.pid()
     return path.join(path.temp(), name + executableSuffix(options))
 }
+
+method isSkippedToolDir(string name): bool {
+    return name == ".git" || name == "build" || name == "node_modules" || name == ".cache" || name == "bootstrap"
+}
+
+method isTestFileName(string name): bool {
+    if (name.endsWith(".nv") == false) {
+        return false
+    }
+    return name.endsWith("_test.nv") || name.startsWith("test_")
+}
+
+method discoverTests(string target, array<string> out) {
+    if (os.isFile(target)) {
+        if (target.endsWith(".nv")) {
+            out.append(target)
+        }
+        return
+    }
+    if (os.isDir(target) == false) {
+        return
+    }
+    for (entry in os.listDir(target)) {
+        if (isSkippedToolDir(entry)) {
+            continue
+        }
+        var full = path.join(target, entry)
+        if (os.isDir(full)) {
+            discoverTests(full, out)
+            continue
+        }
+        if (isTestFileName(entry)) {
+            out.append(full)
+        }
+    }
+}
+
+// novusc test [paths...]: runs *_test.nv / test_*.nv files and reports summary.
+method testCommand(array<string> arguments): integer {
+    var targets = []
+    var i = 1
+    while (i < arguments.length()) {
+        targets.append(arguments[i])
+        i = i + 1
+    }
+    if (targets.length() == 0) {
+        targets.append(".")
+    }
+    var files = []
+    for (t in targets) {
+        if (os.exists(t) == false) {
+            eprintln "novusc test: path not found: '${t}'"
+            return 1
+        }
+        discoverTests(t, files)
+    }
+    if (files.length() == 0) {
+        println "novusc test: no test files (*_test.nv, test_*.nv) found"
+        return 0
+    }
+    var passed = 0
+    var failed = 0
+    var opts = {"--no-exec": "true"}
+    for (file in files) {
+        var rc = runCommandWithOptions(file, ["run", file], 2, opts)
+        if (rc == 0) {
+            println "PASS ${file}"
+            passed = passed + 1
+        } else {
+            eprintln "FAIL ${file} (exit code ${rc})"
+            failed = failed + 1
+        }
+    }
+    println "${passed} passed, ${failed} failed"
+    if (failed > 0) {
+        return 1
+    }
+    return 0
+}
+
+method watchFingerprint(string source): string {
+    var dir = path.dirname(source)
+    if (dir == "") {
+        dir = "."
+    }
+    var parts = [source + ":" + os.modifiedMillis(source)]
+    if (os.isDir(dir)) {
+        for (entry in os.listDir(dir)) {
+            if (entry.endsWith(".nv") || entry.endsWith(".nvh") || entry == "project.nv") {
+                var full = path.join(dir, entry)
+                parts.append(entry + ":" + os.modifiedMillis(full))
+            }
+        }
+    }
+    return parts.join("|")
+}
+
+// novusc watch <file.nv|.nvh> [args...]: re-runs on file modifications.
+method watchCommand(array<string> arguments): integer {
+    var source = sourceFor(arguments)
+    var argStart = optionStart(arguments)
+    if (fileExists(source) == false) {
+        eprintln "novusc: cannot open '${source}'"
+        return 1
+    }
+    var opts = {"--no-exec": "true"}
+    var stamp = ""
+    while (true) {
+        var nextStamp = watchFingerprint(source)
+        if (nextStamp != stamp) {
+            if (stamp != "") {
+                println "--- change detected, re-running ${source} ---"
+            }
+            stamp = nextStamp
+            runCommandWithOptions(source, arguments, argStart, opts)
+        }
+        os.sleep(250)
+    }
+    return 0
+}

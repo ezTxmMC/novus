@@ -165,6 +165,54 @@ method cachedExecutable(string code, map<string, string> options): string {
     return compileIntoCache(code, directory, key, limit, options)
 }
 
+// The cached executable of a split-generated program, using a precompiled
+// runtime object + PCH in `$NOVUS_CACHE` when supported by the C compiler.
+method cachedExecutableSplit(map<string, string> gen, map<string, string> options): string {
+    var directory = cacheDirectory()
+    if (directory == "") {
+        return ""
+    }
+    var limit = cacheLimitBytes()
+    os.mkdir(directory)
+    if (os.isDir(directory) == false) {
+        return ""
+    }
+    var code = gen["full"]
+    var key = cacheKey(code, options)
+    var executable = path.join(directory, key + executableSuffix(options))
+    if (os.isFile(executable)) {
+        markUsed(executable)
+        return executable
+    }
+    return compileIntoCacheSplit(gen, directory, key, limit, options)
+}
+
+method compileIntoCacheSplit(map<string, string> gen, string directory, string key, integer limit, map<string, string> options): string {
+    var staging = path.join(directory, stagingName(key, options))
+    if (tryWriteFile(staging, "") == false) {
+        return ""
+    }
+    var compiledFast = false
+    if (gen["canPch"] == "1" && isPchCapable(cCompiler(options))) {
+        compiledFast = compileWithPrecompiledRuntime(gen["preamble"], gen["body"], directory, staging, options)
+    }
+    if (compiledFast == false) {
+        compileProgram(gen["full"], staging, options)
+    }
+    var executable = path.join(directory, key + executableSuffix(options))
+    if (os.rename(staging, executable)) {
+        markUsed(executable)
+        evictOldEntries(directory, key, limit)
+        return executable
+    }
+    if (os.isFile(executable)) {
+        os.remove(staging)
+        markUsed(executable)
+        return executable
+    }
+    return staging
+}
+
 method compileIntoCache(string code, string directory, string key, integer limit, map<string, string> options): string {
     var staging = path.join(directory, stagingName(key, options))
     if (tryWriteFile(staging, "") == false) {
@@ -210,7 +258,8 @@ method fastKey(string source, string manifest, map<string, string> options): str
     if (manifest != "") {
         absManifest = path.absolute(manifest)
     }
-    var identity = [VERSION, platform(), absSource, absManifest, cCompiler(options), cFlags(options), cLibraries(options), appModeFingerprint(options)]
+    var compiler = cCompiler(options)
+    var identity = [VERSION, platform(), absSource, absManifest, compiler, compilerIdentity(compiler), cFlags(options), cLibraries(options), appModeFingerprint(options)]
     var digest = crypto.sha256(identity.join("\n"))
     return crypto.hex(digest).substring(0, KEY_LENGTH)
 }
@@ -229,7 +278,7 @@ method fastCachedExecutable(string source, map<string, string> options): string 
     if (os.isDir(directory) == false) {
         return ""
     }
-    var manifest = findManifest(path.dirname(source))
+    var manifest = findManifest(manifestSearchDir(source, options))
     var metaPath = path.join(directory, fastKey(source, manifest, options) + RUN_META_SUFFIX)
     if (os.isFile(metaPath) == false) {
         return ""
@@ -283,7 +332,7 @@ method writeFastMeta(string source, string executable, map<string, string> deps,
     if (directory == "" || os.isDir(directory) == false) {
         return
     }
-    var manifest = findManifest(path.dirname(source))
+    var manifest = findManifest(manifestSearchDir(source, options))
     var metaPath = path.join(directory, fastKey(source, manifest, options) + RUN_META_SUFFIX)
     var lines = [path.basename(executable)]
     for (key in deps) {

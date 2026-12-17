@@ -310,6 +310,7 @@ method genTryStatement(string node, string indent, map<string, string> prog, map
     out = out + inner + "jmp_buf *" + outerVar + " = nv_trap;" + nl()
     out = out + inner + "int nv_vd" + id + " = nv_visit_depth;" + nl()
     out = out + inner + "int nv_ss" + id + " = nv_sync_depth_get();" + nl()
+    out = out + inner + "int nv_td" + id + " = nv_trace_depth_get();" + nl()
     out = out + inner + "nv_trap = &nv_jb" + id + ";" + nl()
     out = out + inner + "if (setjmp(nv_jb" + id + ") == 0) {" + nl()
     out = out + genBlock(tryBlock, inner + INDENT_STEP, prog, ctx, locals)
@@ -319,6 +320,7 @@ method genTryStatement(string node, string indent, map<string, string> prog, map
     out = out + inner + INDENT_STEP + "nv_trap = " + outerVar + ";" + nl()
     out = out + inner + INDENT_STEP + "nv_visit_depth = nv_vd" + id + ";" + nl()
     out = out + inner + INDENT_STEP + "nv_sync_unwind_to(nv_ss" + id + ");" + nl()
+    out = out + inner + INDENT_STEP + "nv_trace_unwind_to(nv_td" + id + ");" + nl()
     var errIsNew = false
     if (errName != "_") {
         out = out + inner + INDENT_STEP + "nv volatile l_" + errName + " = nv_catch_value();" + nl()

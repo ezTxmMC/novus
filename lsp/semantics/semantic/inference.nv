@@ -81,52 +81,33 @@ define class SemanticLocalTyper {
         return isSome(scope.file) && isSome(scope.file.syntax) && scope.file.syntax.tokens.length() > 0
     }
 
-    // `for (x in expression)`: the element of an array, a map's key (a string) or a string's byte.
+    // `for (x in expr)`, `for (i in a..b)`, and `for (k, v in expr)`.
     method loopVariableType(Scope scope, Local local): TypeRef {
         var tokens = scope.file.syntax.tokens
         var nameIndex = semanticFirstTokenAtOrAfter(tokens, local.nameSpan.start)
+        var role = "single"
         var inIndex = nameIndex + 1
+        if (nameIndex + 3 < tokens.length() && tokens[nameIndex + 1].isPunct(",") && tokens[nameIndex + 3].isWord("in")) {
+            role = "key"
+            inIndex = nameIndex + 3
+        }
+        if (role == "single" && nameIndex > 0 && tokens[nameIndex - 1].isPunct(",")) {
+            role = "value"
+        }
         var first = inIndex + 1
         if (first >= tokens.length() || tokens[inIndex].isWord("in") == false) {
             return unknownType()
         }
-        var close = this.closingParenthesis(tokens, first)
+        var close = semanticClosingParen(tokens, first)
+        if (role == "single" && semanticHasTopRange(tokens, first, close - 1)) {
+            return TypeRef(SEMANTIC_TYPE_INTEGER, "", true)
+        }
         var iterated = this.expressionType(scope, tokens[first].start, first, close - 1)
-        if (iterated.isArray()) {
-            return typeFromText(iterated.element)
-        }
-        if (iterated.isMap() || iterated.isString()) {
-            return TypeRef(SEMANTIC_TYPE_STRING, "", true)
-        }
-        return unknownType()
+        return semanticLoopRoleType(role, iterated)
     }
 
-    // The `)` that closes the `for (` whose header begins before `first`; the token count when it is missing.
-    method closingParenthesis(array<Token> tokens, integer first): integer {
-        var depth = 1
-        var i = first
-        while (i < tokens.length()) {
-            depth = depth + this.depthChange(tokens[i])
-            if (depth == 0) {
-                return i
-            }
-            i = i + 1
-        }
-        return tokens.length()
-    }
-
-    method depthChange(Token token): integer {
-        if (token.isPunct("(") || token.isPunct("[") || token.isPunct("{")) {
-            return 1
-        }
-        if (token.isPunct(")") || token.isPunct("]") || token.isPunct("}")) {
-            return -1
-        }
-        return 0
-    }
-
-    // The type of the expression made of tokens `first` to `last`: a receiver chain that spans it all (a leading `-`
-    // is skipped), a comparison or `!` (bool), a concatenation that starts with a string literal, else unknown.
+    // The type of the expression made of tokens `first` to `last`: ternary, null-coalescing, comparison/! (bool),
+    // receiver chain (with optional leading `-`), or string concatenation; else unknown.
     method expressionType(Scope scope, integer offset, integer first, integer last): TypeRef {
         if (last < first || last >= scope.file.syntax.tokens.length()) {
             return unknownType()
@@ -134,6 +115,25 @@ define class SemanticLocalTyper {
         var tokens = scope.file.syntax.tokens
         if (SEMANTIC_ASYNC_WORDS.contains(tokens[first].text) || tokens[first].kind == TokenKind.EndOfFile) {
             return unknownType()
+        }
+        var question = semanticFindTopPunct(tokens, first, last, "?")
+        if (question > first) {
+            var colon = semanticFindTernaryColon(tokens, question, last)
+            if (colon > question) {
+                var thenType = this.expressionType(scope, tokens[question + 1].start, question + 1, colon - 1)
+                if (thenType.known) {
+                    return thenType
+                }
+                return this.expressionType(scope, tokens[colon + 1].start, colon + 1, last)
+            }
+        }
+        var coalesce = semanticFindTopPunct(tokens, first, last, "??")
+        if (coalesce > first && coalesce < last) {
+            var leftType = this.expressionType(scope, tokens[first].start, first, coalesce - 1)
+            if (leftType.known) {
+                return leftType
+            }
+            return this.expressionType(scope, tokens[coalesce + 1].start, coalesce + 1, last)
         }
         if (tokens[first].isPunct("!") || this.hasComparison(tokens, first, last)) {
             return TypeRef(SEMANTIC_TYPE_BOOL, "", true)
@@ -177,7 +177,7 @@ define class SemanticLocalTyper {
         var depth = 0
         var i = first
         while (i <= last) {
-            depth = depth + this.depthChange(tokens[i])
+            depth = depth + semanticDepthDelta(tokens[i])
             if (depth == 0 && tokens[i].kind == TokenKind.Punct && SEMANTIC_COMPARISON_OPERATORS.contains(tokens[i].value)) {
                 return true
             }

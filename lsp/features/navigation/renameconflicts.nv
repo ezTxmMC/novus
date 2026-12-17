@@ -109,7 +109,7 @@ define class NavigationRenameConflicts {
     }
 
     method isBareUse(array<Token> tokens, integer index): bool {
-        if (index > 0 && tokens[index - 1].isPunct(".")) {
+        if (index > 0 && (tokens[index - 1].isPunct(".") || tokens[index - 1].isPunct("?."))) {
             return false
         }
         return targetsTypedLiteralOwner(this.context.resolver(), tokens, index) == ""
@@ -159,6 +159,6 @@ define class NavigationRenameConflicts {
         if (token.start < local.scope.start || token.start >= local.scope.end) {
             return false
         }
-        return index == 0 || tokens[index - 1].isPunct(".") == false
+        return index == 0 || (tokens[index - 1].isPunct(".") == false && tokens[index - 1].isPunct("?.") == false)
     }
 }

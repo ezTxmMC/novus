@@ -103,7 +103,7 @@ define class SpacingRules {
 
     method hugsPunctuation(Token left, Token right, integer index): bool {
         if (right.kind == TokenKind.Punct && FORMAT_HUG_BEFORE.has(right.text)) {
-            return true
+            return right.text != ":" || formatIsTernaryColon(this.tokens, index) == false
         }
         if (left.kind == TokenKind.Punct && FORMAT_HUG_AFTER.has(left.text)) {
             return true

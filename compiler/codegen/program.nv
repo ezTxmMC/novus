@@ -18,6 +18,12 @@ import runtime
 // Generates the C translation unit. `mode` is "embed" (inline only needed
 // runtime chunks), "include" (#include "novus_rt.h") or "check" (analyze only).
 method generateProgram(array<string> decls, string mode): string {
+    return generateProgramSplit(decls, mode)["full"]
+}
+
+// Same as generateProgram, returning {full, preamble, body, canPch} so the
+// run cache can precompile the runtime preamble once into a cached .o + .gch.
+method generateProgramSplit(array<string> decls, string mode): map<string, string> {
     var prog = {}
     indexProgram(decls, prog)
     checkClasses(prog, decls)
@@ -26,7 +32,7 @@ method generateProgram(array<string> decls, string mode): string {
     for (d in decls) {
         genDeclaration(d, nodeHead(d), prog, parts)
     }
-    return assembleProgram(prog, mode, parts)
+    return assembleProgramSplit(prog, mode, parts)
 }
 
 method newProgramParts(): map<string, object> {
@@ -134,7 +140,7 @@ method genDispatcherUnit(string d, string name, integer arity, integer variants,
     parts["sources"]["f:" + dispatcherName] = dispatcher
 }
 
-method assembleProgram(map<string, string> prog, string mode, map<string, object> parts): string {
+method assembleProgramSplit(map<string, string> prog, string mode, map<string, object> parts): map<string, string> {
     var initCode = genInitFunction(parts["rootsInit"], parts["staticCollInit"], parts["globalUnits"], parts["enumUnits"], parts["sources"])
     var keepAll = parts["cblocks"].length() > 0
     var reachable = {}
@@ -147,9 +153,9 @@ method assembleProgram(map<string, string> prog, string mode, map<string, object
     filterReachableFunctions(parts, keepAll, reachable, keptProtos, keptBodies)
     var userCode = joinUserCode(prog, parts, initCode, keptProtos, keptBodies)
     if (mode == "check") {
-        return userCode
+        return {"full": userCode, "preamble": "", "body": userCode, "canPch": "0"}
     }
-    return wrapWithRuntime(userCode, mode, parts["cblocks"])
+    return wrapWithRuntimeSplit(userCode, mode, parts["cblocks"])
 }
 
 method filterReachableFunctions(map<string, object> parts, bool keepAll, map<string, string> reachable, array<string> keptProtos, array<string> keptBodies) {
@@ -201,24 +207,19 @@ method joinUserCode(map<string, string> prog, map<string, object> parts, string 
     return joinParts(bodyParts)
 }
 
-method wrapWithRuntime(string userCode, string mode, array<string> cblocks): string {
-    var out = ["/* do not edit - snapshot of novusc in c */\n" + nl()]
+method wrapWithRuntimeSplit(string userCode, string mode, array<string> cblocks): map<string, string> {
+    var header = "/* do not edit - snapshot of novusc in c */\n" + nl()
     if (mode == "include") {
-        out.append(runtimeFeatureDefines(userCode, cblocks))
-        out.append("#include " + cstr("novus_rt.h") + nl())
-        out.append(userCode)
-        return joinParts(out)
+        var pre = header + runtimeFeatureDefines(userCode, cblocks) + "#include " + cstr("novus_rt.h") + nl()
+        return {"full": pre + userCode, "preamble": pre, "body": userCode, "canPch": "0"}
     }
     if (cblocks.length() > 0) {
-        out.append(runtimeSource())
-        out.append(userCode)
-        return joinParts(out)
+        var pre = header + runtimeSource()
+        return {"full": pre + userCode, "preamble": pre, "body": userCode, "canPch": "0"}
     }
     var features = requiredFeatures(userCode)
-    out.append(runtimeFeatureDefines(userCode, cblocks))
-    out.append(runtimeFor(features))
-    out.append(userCode)
-    return joinParts(out)
+    var pre = joinParts([header, runtimeFeatureDefines(userCode, cblocks), runtimeFor(features)])
+    return {"full": pre + userCode, "preamble": pre, "body": userCode, "canPch": "1"}
 }
 
 method requiredFeatures(string userCode): map<string, bool> {

@@ -45,6 +45,8 @@ method clearCache(string directory): integer {
                 os.remove(path.join(directory, name))
             } else if (name.startsWith("eval-") && name.endsWith(".nv") && isKey(name.substring(5, name.length() - 3))) {
                 os.remove(path.join(directory, name))
+            } else if (isRuntimeCacheName(name)) {
+                os.remove(path.join(directory, name))
             }
         }
     }

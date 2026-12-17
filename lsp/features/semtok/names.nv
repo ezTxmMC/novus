@@ -42,7 +42,7 @@ define class SemtokNames {
         if (semtokIsNone(local) == false) {
             return local
         }
-        if (stream.isPunct(index - 1, ".")) {
+        if (stream.isPunct(index - 1, ".") || stream.isPunct(index - 1, "?.")) {
             return this.members.classify(stream, index, scope)
         }
         if (stream.isPunct(index + 1, "(")) {
@@ -118,7 +118,7 @@ define class SemtokNames {
 
     method qualifierOrPrimitive(SemtokStream stream, integer index): SemanticSpan {
         var token = stream.tokenAt(index)
-        if (stream.isPunct(index + 1, ".") && this.resolver.isModuleQualifier(token.text)) {
+        if ((stream.isPunct(index + 1, ".") || stream.isPunct(index + 1, "?.")) && this.resolver.isModuleQualifier(token.text)) {
             return SemanticSpan(token.span(), SEMTOK_TYPE_NAMESPACE, this.libraryBit(token.text))
         }
         if (SEMTOK_PRIMITIVE_TYPES.has(token.text)) {

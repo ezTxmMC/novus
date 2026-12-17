@@ -15,7 +15,7 @@ define class MemberContextRule based ContextRule {
 
     method matches(FileContext context, integer offset): CompletionContext {
         var cursor = this.cursors.cursorFor(context, offset)
-        if (cursor.isPunctBack(1, ".") == false) {
+        if (cursor.isPunctBack(1, ".") == false && cursor.isPunctBack(1, "?.") == false) {
             return nothing()
         }
         var receiverEnd = cursor.significantAtOrBefore(cursor.indexBack(1) - 1)

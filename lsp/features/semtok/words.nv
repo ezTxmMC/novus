@@ -33,7 +33,7 @@ define class SemtokWords {
     }
 
     method typeFor(SemtokStream stream, integer index, string word): integer {
-        if (stream.isPunct(index - 1, ".")) {
+        if (stream.isPunct(index - 1, ".") || stream.isPunct(index - 1, "?.")) {
             return SEMTOK_NO_WORD
         }
         if (this.isAnnotationName(stream, index)) {

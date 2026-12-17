@@ -181,7 +181,9 @@ method genFreeMethodBody(string m, string cname, map<string, string> prog): stri
     if (dep != "") {
         out = "static int dep_" + cname + " = 0;" + nl() + out + dep
     }
+    ctx["trace"] = "1"
+    out = out + "    nv_trace_enter(" + cstr(ctx["pos"]) + ");" + nl()
     var body = genBlock(nodeChild(m, 5), "    ", prog, ctx, locals)
     out = out + tempDecls(ctx, "    ") + body
-    return out + "    return " + defaultCode(methodRet(m)) + ";" + nl() + "}" + nl()
+    return out + "    nv_trace_leave();" + nl() + "    return " + defaultCode(methodRet(m)) + ";" + nl() + "}" + nl()
 }

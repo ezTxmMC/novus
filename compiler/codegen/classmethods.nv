@@ -61,9 +61,11 @@ method genClassMethod(string cls, string m, string cname, map<string, string> pr
         out = "static int dep_" + cname + " = 0;" + nl() + out + dep
     }
     out = out + "    (void)n;" + nl()
+    ctx["trace"] = "1"
+    out = out + "    nv_trace_enter(" + cstr(ctx["pos"]) + ");" + nl()
     var body = genBlock(nodeChild(m, 5), "    ", prog, ctx, locals)
     out = out + tempDecls(ctx, "    ") + body
-    return out + "    return " + defaultCode(methodRet(m)) + ";" + nl() + "}" + nl()
+    return out + "    nv_trace_leave();" + nl() + "    return " + defaultCode(methodRet(m)) + ";" + nl() + "}" + nl()
 }
 
 // Arity-0 numeric class method with an unboxed worker `m_<Class>_<name>_0_raw(self)`

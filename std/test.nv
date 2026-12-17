@@ -1,18 +1,37 @@
 package test
 
-// Minimal test helpers: assertions count failures, report() prints a
+import math
+
+// Test helpers: assertions count passes/failures, report() prints a
 // summary and returns the exit code.
 
 var passed = 0
 var failed = 0
+
+method reset() {
+    passed = 0
+    failed = 0
+}
+
+method passedCount(): integer {
+    return passed
+}
+
+method failedCount(): integer {
+    return failed
+}
+
+method fail(string name) {
+    failed = failed + 1
+    eprintln "FAIL " + name
+}
 
 method assert(bool condition, string name) {
     if (condition) {
         passed = passed + 1
         return
     }
-    failed = failed + 1
-    eprintln "FAIL " + name
+    fail(name)
 }
 
 method assertEqual(object actual, object expected, string name) {
@@ -22,6 +41,50 @@ method assertEqual(object actual, object expected, string name) {
     }
     failed = failed + 1
     eprintln "FAIL " + name + ": expected " + expected + " but got " + actual
+}
+
+method assertNotEqual(object actual, object unexpected, string name) {
+    if (actual != unexpected) {
+        passed = passed + 1
+        return
+    }
+    failed = failed + 1
+    eprintln "FAIL " + name + ": expected value different from " + unexpected
+}
+
+method assertContains(string text, string part, string name) {
+    if (text.contains(part)) {
+        passed = passed + 1
+        return
+    }
+    failed = failed + 1
+    eprintln "FAIL " + name + ": expected '" + text + "' to contain '" + part + "'"
+}
+
+method assertNear(float actual, float expected, float epsilon, string name) {
+    var diff = math.abs(actual - expected)
+    if (diff <= epsilon) {
+        passed = passed + 1
+        return
+    }
+    failed = failed + 1
+    eprintln "FAIL " + name + ": expected " + expected + " (±" + epsilon + ") but got " + actual
+}
+
+// Expects `task.run()` to throw an error; passes when it does.
+method assertThrows(object task, string name) {
+    var threw = false
+    try {
+        task.run()
+    } catch (_) {
+        threw = true
+    }
+    if (threw) {
+        passed = passed + 1
+        return
+    }
+    failed = failed + 1
+    eprintln "FAIL " + name + ": expected an error to be thrown"
 }
 
 method report(): integer {

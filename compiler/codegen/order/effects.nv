@@ -22,7 +22,7 @@ final OPERAND_EFFECTS = 2
 // A literal that only contains the text "(call " says yes as well, which
 // merely costs a temporary.
 method mentionsCall(string node): bool {
-    return node.contains("(call ") || node.contains("(mcall ") || node.contains("(await ") || node.contains("(spawn ") || node.contains("(casc ")
+    return node.contains("(call ") || node.contains("(mcall ") || node.contains("(optmcall ") || node.contains("(await ") || node.contains("(spawn ") || node.contains("(casc ")
 }
 
 // `module.name` without parentheses is a call of the parameterless function of
@@ -66,7 +66,7 @@ method canTrap(string node): bool {
 }
 
 method atomClass(string node, map<string, string> locals): integer {
-    if (node == "true" || node == "false" || node == "this" || isNumberAtom(node) || locals.has(node)) {
+    if (node == "true" || node == "false" || node == "null" || node == "this" || isNumberAtom(node) || locals.has(node)) {
         return OPERAND_STABLE
     }
     return OPERAND_READS

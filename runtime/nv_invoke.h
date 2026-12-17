@@ -533,6 +533,78 @@ static NvArr *nv_iter(nv v) {
     return nv_arr_new();
 }
 
+typedef struct NvIterPairs {
+    NvArr *keys;
+    NvArr *vals;
+} NvIterPairs;
+
+static NvIterPairs nv_iter_pairs(nv v) {
+    NvIterPairs out = {0, 0};
+    int i, tt = nv_type_of(v);
+    if (tt == NV_ARR) {
+        int len = v->a->len;
+        NvArr *vals = nv_arr_with_capacity(len);
+        if (len > 0) {
+            memcpy(vals->items, v->a->items, sizeof(nv) * (size_t)len);
+            vals->len = len;
+        }
+        out.vals = vals;
+        return out;
+    }
+    if (tt == NV_MAP) {
+        int len;
+        nv_map_order(v->m);
+        len = v->m->len;
+        NvArr *keys = nv_arr_with_capacity(len);
+        NvArr *vals = nv_arr_with_capacity(len);
+        for (i = 0; i < len; i++) {
+            NvEntry *e = nv_map_nth(v->m, i);
+            keys->items[i] = nv_map_key_view(e->key);
+            vals->items[i] = e->val;
+        }
+        keys->len = len;
+        vals->len = len;
+        out.keys = keys;
+        out.vals = vals;
+        return out;
+    }
+    if (tt == NV_STR) {
+        out.vals = nv_iter(v);
+        return out;
+    }
+    nv_error("cannot iterate over a value of type %s", nv_type_name(v));
+    out.vals = nv_arr_new();
+    return out;
+}
+
+static NV_NOINLINE NV_COLD NV_NORETURN void nv_throw(nv val) {
+    if (nv_trap) {
+        const char *msg = nv_type_of(val) == NV_STR ? val->s : nv_display(val);
+        snprintf(nv_trap_message, sizeof(nv_trap_message), "%s", msg);
+        nv_trap_value = val;
+        nv_trap_has_value = 1;
+        longjmp(*nv_trap, 1);
+    }
+    nv_error("%s", nv_display(val));
+}
+
+static nv nv_catch_value(void) {
+    if (nv_trap_has_value) {
+        nv v = nv_trap_value;
+        nv_trap_value = 0;
+        nv_trap_has_value = 0;
+        return v;
+    }
+    return nv_str(nv_trap_message);
+}
+
+static NV_NOINLINE NV_COLD NV_NORETURN void nv_rethrow(void) {
+    if (nv_trap) {
+        longjmp(*nv_trap, 1);
+    }
+    nv_error("%s", nv_trap_message);
+}
+
 static nv nv_try_run(nv task) {
     jmp_buf here;
     jmp_buf *outer = nv_trap;

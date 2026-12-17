@@ -72,6 +72,10 @@ method loadModuleImport(string rel, string module, string from, map<string, stri
 // Appends declarations, following the imports. `qualifier` is the package
 // the declarations belong to ("" for the main package and std modules).
 method addDecls(array<string> decls, string dir, string root, string qualifier, string from, map<string, string> loaded, array<string> out, map<string, string> modules): integer {
+    return addDeclsFor(decls, dir, root, qualifier, from, loaded, out, modules, false)
+}
+
+method addDeclsFor(array<string> decls, string dir, string root, string qualifier, string from, map<string, string> loaded, array<string> out, map<string, string> modules, bool isEntry): integer {
     for (d in decls) {
         var head = nodeHead(d)
         if (head == "package") {
@@ -79,6 +83,21 @@ method addDecls(array<string> decls, string dir, string root, string qualifier, 
         }
         if (head == "import" || head == "importmod" || head == "importfile") {
             followImport(d, head, root, from, loaded, out, modules)
+            continue
+        }
+        if (head == "topstmt") {
+            if (isEntry && qualifier == "") {
+                out.append(d)
+            }
+            continue
+        }
+        if (head == "topvar") {
+            if (isEntry && qualifier == "") {
+                out.append(d)
+                continue
+            }
+            var gdecl = "(global " + nodeChild(d, 1) + " " + nodeChild(d, 2) + ")"
+            appendDecl(gdecl, "global", qualifier, out)
             continue
         }
         appendDecl(d, head, qualifier, out)
@@ -164,6 +183,13 @@ method loadModuleSource(string name, string source, string label, string from, m
         }
         if (head == "global") {
             decls.append("(global " + name + "." + d.substring(8, d.length()))
+            continue
+        }
+        if (head == "topvar") {
+            decls.append("(global " + name + "." + nodeChild(d, 1) + " " + nodeChild(d, 2) + ")")
+            continue
+        }
+        if (head == "topstmt") {
             continue
         }
         if (head == "class" || head == "enum") {

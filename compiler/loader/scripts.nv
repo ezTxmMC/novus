@@ -1,0 +1,77 @@
+package loader
+
+import ast
+import parser
+
+// Synthesizes `method main(array<string> args)` for scripts that place
+// executable statements at top level without declaring an explicit `main`.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+method finalizeTopLevel(array<string> decls): array<string> {
+    var hasMain = false
+    var hasTopStmt = false
+    var hasLocalMethod = false
+    for (d in decls) {
+        var head = nodeHead(d)
+        if (head == "method") {
+            var name = nodeChild(d, 1)
+            if (name == "main") {
+                hasMain = true
+            }
+            if (name.contains(".") == false) {
+                hasLocalMethod = true
+            }
+        }
+        if (head == "topstmt") {
+            hasTopStmt = true
+        }
+    }
+    if (hasMain || hasTopStmt == false) {
+        return lowerTopVarsAsGlobals(decls)
+    }
+    return wrapScriptMain(decls, hasLocalMethod)
+}
+
+method lowerTopVarsAsGlobals(array<string> decls): array<string> {
+    var out = []
+    for (d in decls) {
+        var head = nodeHead(d)
+        if (head == "topstmt") {
+            continue
+        }
+        if (head == "topvar") {
+            out.append("(global " + nodeChild(d, 1) + " " + nodeChild(d, 2) + ")")
+            continue
+        }
+        out.append(d)
+    }
+    return out
+}
+
+method wrapScriptMain(array<string> decls, bool hasLocalMethod): array<string> {
+    var out = []
+    var stmts = []
+    var seenStmt = false
+    for (d in decls) {
+        var head = nodeHead(d)
+        if (head == "topstmt") {
+            seenStmt = true
+            stmts.append(nodeChild(d, 1))
+            continue
+        }
+        if (head == "topvar") {
+            var exprNode = nodeChild(d, 2)
+            if (hasLocalMethod && seenStmt == false && exprNode.contains("args") == false) {
+                out.append("(global " + nodeChild(d, 1) + " " + exprNode + ")")
+                continue
+            }
+            stmts.append(nodeChild(d, 3))
+            continue
+        }
+        out.append(d)
+    }
+    out.append("(method main void (params (p array<string> args)) (annos) (block " + stmts.join(" ") + "))")
+    return out
+}

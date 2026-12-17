@@ -11,6 +11,8 @@ method printUsage() {
     println "novusc ${VERSION} - the Novus compiler"
     println ""
     println "usage:"
+    println "  novusc <file.nv|.nvh> [args...]       run a script directly (supports #!/usr/bin/env novusc)"
+    println "  novusc -e '<code>' [args...]          compile and run an inline snippet"
     println "  novusc run [file.nv|.nvh] [args...]   compile and run (.nvh serves on :8080, --window opens native app)"
     println "  novusc build [file.nv|.nvh] [options] compile to a native executable"
     println "  novusc emit [file.nv|.nvh] [-o out.c] write the generated C"

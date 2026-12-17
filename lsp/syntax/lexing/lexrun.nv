@@ -14,11 +14,21 @@ define class LexingRun {
     }
 
     method run(): LexResult {
+        this.skipShebang()
         while (this.cursor.pos < this.cursor.limit) {
             this.step()
         }
         this.cursor.addEndOfFile()
         return this.cursor.result()
+    }
+
+    method skipShebang() {
+        if (this.cursor.pos != 0 || this.cursor.limit < 2) {
+            return
+        }
+        if (this.cursor.byteAt(0) == LEXING_HASH_BYTE && this.cursor.byteAt(1) == LEXING_BANG_BYTE) {
+            lexingScanLineComment(this.cursor)
+        }
     }
 
     method step() {

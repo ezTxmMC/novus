@@ -77,6 +77,19 @@ method isTypedDecl(array<string> tokens, integer pos): bool {
     return isIdent(tokens, p) && isSym(tokens, p + 1, "=")
 }
 
+private final COMPOUND_OPS = { "+=": "+", "-=": "-", "*=": "*", "/=": "/", "%=": "%" }
+
+method compoundOpAt(array<string> tokens, integer pos): string {
+    if (atEnd(tokens, pos) || tokKind(tokens[pos]) != "SYM") {
+        return ""
+    }
+    var sym = tokVal(tokens[pos])
+    if (COMPOUND_OPS.has(sym)) {
+        return COMPOUND_OPS[sym]
+    }
+    return ""
+}
+
 method parseStatement(array<string> tokens, integer pos): map<string, string> {
     var t = tokens[pos]
     var kind = tokKind(t)
@@ -97,6 +110,13 @@ method parseStatement(array<string> tokens, integer pos): map<string, string> {
     if (kind == "IDENT" && isSym(tokens, pos + 1, "=")) {
         var assigned = parseExpr(tokens, pos + 2, 0)
         return { "node": "(assign " + val + " " + assigned["node"] + ")", "pos": parseInt(assigned["pos"]) }
+    }
+    if (kind == "IDENT") {
+        var cop = compoundOpAt(tokens, pos + 1)
+        if (cop != "") {
+            var rhs = parseExpr(tokens, pos + 2, 0)
+            return { "node": "(assign " + val + " (" + cop + " " + val + " " + rhs["node"] + "))", "pos": parseInt(rhs["pos"]) }
+        }
     }
     if (isTypedDecl(tokens, pos)) {
         return parseTypedDecl(tokens, pos)
@@ -123,6 +143,16 @@ method parseKeywordStatement(array<string> tokens, integer pos, string val): map
     }
     if (val == "for") {
         return parseFor(tokens, pos)
+    }
+    if (val == "try") {
+        return parseTry(tokens, pos)
+    }
+    if (val == "throw") {
+        var thrown = parseExpr(tokens, pos + 1, 0)
+        return { "node": "(throw " + thrown["node"] + ")", "pos": parseInt(thrown["pos"]) }
+    }
+    if (val == "defer") {
+        return parseDefer(tokens, pos)
     }
     if (val == "break" || val == "continue") {
         return { "node": "(" + val + ")", "pos": pos + 1 }
@@ -174,15 +204,20 @@ method parseTypedDecl(array<string> tokens, integer pos): map<string, string> {
     return { "node": "(tvar " + declType["node"] + " " + name + " " + value["node"] + ")", "pos": parseInt(value["pos"]) }
 }
 
-// An expression, or `target = value` where the target is a member or an element.
+// An expression, or `target = value` / `target += value` where the target is a member or an element.
 method parseExpressionStatement(array<string> tokens, integer pos): map<string, string> {
     var target = parseExpr(tokens, pos, 0)
     var after = parseInt(target["pos"])
-    if (isSym(tokens, after, "=") == false) {
-        return { "node": target["node"], "pos": after }
+    if (isSym(tokens, after, "=")) {
+        var value = parseExpr(tokens, after + 1, 0)
+        return { "node": "(setexpr " + target["node"] + " " + value["node"] + ")", "pos": parseInt(value["pos"]) }
     }
-    var value = parseExpr(tokens, after + 1, 0)
-    return { "node": "(setexpr " + target["node"] + " " + value["node"] + ")", "pos": parseInt(value["pos"]) }
+    var cop = compoundOpAt(tokens, after)
+    if (cop != "") {
+        var value = parseExpr(tokens, after + 1, 0)
+        return { "node": "(compound " + cop + " " + target["node"] + " " + value["node"] + ")", "pos": parseInt(value["pos"]) }
+    }
+    return { "node": target["node"], "pos": after }
 }
 
 // `c { ... }`: the raw text, kept as it is, and where it is (see lexer/cblock.nv).

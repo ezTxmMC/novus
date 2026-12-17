@@ -1,0 +1,40 @@
+package main
+
+import os
+import path
+
+// Scripting DX: shebang #!, direct `novusc script.nv`, `-e` inline eval, and top-level scripts.
+
+method runNovusc(string compiler, string extraArgs): string {
+    var cmd = os.shellQuote(compiler) + " " + extraArgs + " 2>&1"
+    var res = os.run(cmd)
+    return ("" + res["code"]) + "|" + ("" + res["output"]).trim()
+}
+
+method main() {
+    var compiler = env("NOVUSC")
+    if (compiler == "") {
+        compiler = "build/novusc"
+    }
+    var dir = path.join(os.temp(), "novus-script-dx-" + os.pid())
+    os.mkdir(dir)
+
+    // 1. Shebang + top-level statements + args + direct `novusc file.nv`
+    var script1 = path.join(dir, "greet.nv")
+    os.writeFile(script1, "#!/usr/bin/env novusc\nvar name = args.length() > 0 ? args[0] : \"world\"\nvar count = args.length() > 1 ? parseInt(args[1]) : 1\nvar out = []\nfor (i in 0..count) {\n    out.append(name + i)\n}\nprintln out.join(\",\")\n")
+    println "direct1:" + runNovusc(compiler, os.shellQuote(script1) + " hi 3")
+    println "direct2:" + runNovusc(compiler, os.shellQuote(script1))
+
+    // 2. Top-level script combined with helper method and final constant
+    var script2 = path.join(dir, "helpers.nv")
+    os.writeFile(script2, "final FACTOR = 7\nmethod scale(integer n): integer {\n    return n * FACTOR\n}\nprintln scale(6)\n")
+    println "helper:" + runNovusc(compiler, os.shellQuote(script2))
+
+    // 3. Inline eval `-e` (and repeated cached invocation)
+    var expr1 = "var s = 0; for (i in 1..=10) { s += i }; println s"
+    println "eval1:" + runNovusc(compiler, "-e " + os.shellQuote(expr1))
+    println "eval2:" + runNovusc(compiler, "-e " + os.shellQuote(expr1))
+    println "evalArgs:" + runNovusc(compiler, "-e " + os.shellQuote("println args.join(\":\")") + " a b c")
+
+    os.removeAll(dir)
+}

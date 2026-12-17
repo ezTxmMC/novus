@@ -136,6 +136,9 @@ method kindOf(string node, map<string, string> prog, map<string, string> ctx, ma
     if (head == "neg") {
         return kindOf(nodeChild(node, 1), prog, ctx, locals)
     }
+    if (head == "tern") {
+        return ternaryKind(node, prog, ctx, locals)
+    }
     if (head == "rawi") {
         return KIND_INT
     }
@@ -153,6 +156,18 @@ method kindOf(string node, map<string, string> prog, map<string, string> ctx, ma
     }
     if (head == "idx" && isTypedContext(ctx) && isList(nodeChild(node, 1)) == false && isBufLocal(locals, nodeChild(node, 1))) {
         return bufValueKind(bufKindOf(locals, nodeChild(node, 1)))
+    }
+    return KIND_NONE
+}
+
+method ternaryKind(string node, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    var tk = valueKind(nodeChild(node, 2), prog, ctx, locals)
+    var ek = valueKind(nodeChild(node, 3), prog, ctx, locals)
+    if (tk == KIND_INT && ek == KIND_INT) {
+        return KIND_INT
+    }
+    if (isNumericKind(tk) && isNumericKind(ek) && (tk == KIND_FLOAT || ek == KIND_FLOAT)) {
+        return KIND_FLOAT
     }
     return KIND_NONE
 }

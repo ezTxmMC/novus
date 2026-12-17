@@ -9,7 +9,7 @@ method runSyntaxCases() {
     println("== the syntax rule: severities of the parser issues")
     var world = DgWorld({
         "/p/project.nv": "project \"p\"\n",
-        "/p/main.nv": "println(\"top\")\n\ndefine class Box {\n    integer size\n\n    construct() {\n        this.size = 1\n    }\n\n    construct(integer size) {\n        this.size = size\n    }\n}\n\nmethod main() {\n    else {\n        return\n    }\n    var x = 1\n    x += 2\n}\n"
+        "/p/main.nv": "println(\"top\")\n\ndefine class Box {\n    integer size\n\n    construct() {\n        this.size = 1\n    }\n\n    construct(integer size) {\n        this.size = size\n    }\n}\n\nmethod main() {\n    else {\n        return\n    }\n    var x = 1\n    x++\n}\n"
     })
     dgShow("main.nv", world.ownOf("/p/main.nv"))
     println("== the same file through SyntaxDiagnosticRule alone")

@@ -1,0 +1,140 @@
+package main
+
+// Ergonomic syntax: compound assignments, null literal, ??, ?., and ternary ?:.
+
+var globalSum = 10
+
+define class Counter {
+    integer value
+
+    construct(integer value) {
+        this.value = value
+    }
+
+    method bump(integer by): integer {
+        this.value += by
+        return this.value
+    }
+
+    method label(): string {
+        return "count=" + this.value
+    }
+}
+
+define class Node {
+    string name
+    object next
+
+    construct(string name, object next) {
+        this.name = name
+        this.next = next
+    }
+}
+
+var evalCount = 0
+
+method pickIndex(): integer {
+    evalCount += 1
+    return 1
+}
+
+method sideEffect(string tag): string {
+    evalCount += 1
+    return tag
+}
+
+method testCompound() {
+    var total = 10
+    total += 5
+    total -= 3
+    total *= 4
+    total /= 6
+    total %= 5
+    println "int:${total}"
+
+    var ratio = 10.0
+    ratio += 2.5
+    ratio /= 5.0
+    println "float:${ratio}"
+
+    var text = "hi"
+    text += " "
+    text += "novus"
+    println "str:${text}"
+
+    globalSum += 32
+    println "global:${globalSum}"
+
+    var c = Counter(5)
+    c.value += 7
+    println "field:${c.bump(3)}"
+
+    // Unboxed local int/float buffers with compound assignment
+    var nums = [10, 20, 30]
+    nums[1] += 5
+    nums[2] -= 10
+    println "buf:${nums[0]},${nums[1]},${nums[2]}"
+
+    var fbuf = [1.5, 2.5]
+    fbuf[0] *= 2.0
+    println "fbuf:${fbuf[0]},${fbuf[1]}"
+
+    // Dynamic array/map with single-evaluation index check
+    evalCount = 0
+    var items = [100, 200, 300]
+    items[pickIndex()] += 50
+    var scores = {"a": 1}
+    scores["a"] += 9
+    var scoreA = scores["a"]
+    println "dyn:${items[1]}:${evalCount}:${scoreA}"
+}
+
+method testNullAndTernary() {
+    var empty = null
+    var neText = empty != "x"
+    println "eq:${empty == null}:${empty != 0}:${empty != false}:${neText}"
+
+    // ?? only falls back on null, never on 0 / false / ""
+    evalCount = 0
+    var c1 = empty ?? "fallback"
+    var c2 = 0 ?? 99
+    var c3 = false ?? true
+    var c4 = "" ?? "nonempty"
+    println "coal:${c1}:${c2}:${c3}:${c4}"
+    var kept = "kept" ?? sideEffect("nope")
+    println "short:${kept}:${evalCount}"
+
+    // Ternary: unboxed int/float, right-associative, short-circuiting
+    var a = 7
+    var b = 12
+    var mx = a > b ? a : b
+    var kind = mx > 20 ? "huge" : mx > 10 ? "big" : "small"
+    var f = a < b ? 1.5 : 2.5
+    evalCount = 0
+    var picked = true ? "yes" : sideEffect("skipped")
+    println "tern:${mx}:${kind}:${f}:${picked}:${evalCount}"
+
+    // Optional chaining: ?.field, ?.method(), ?.[idx], deep chains
+    var deep = Node("root", Node("mid", Node("leaf", null)))
+    var missing = null
+    evalCount = 0
+    println "opt1:${deep?.name}:${deep?.next?.name}:${deep?.next?.next?.name}"
+    var o2a = deep?.next?.next?.next?.name ?? "end"
+    var o2b = missing?.name ?? "nil"
+    println "opt2:${o2a}:${o2b}"
+    var o3 = missing?.bump(sideEffect("x")) ?? "no-call"
+    println "opt3:${o3}:${evalCount}"
+    var list = [10, 20, 30]
+    var o4a = list?.[1]
+    var o4b = missing?.[pickIndex()] ?? -1
+    println "opt4:${o4a}:${o4b}:${evalCount}"
+    var box = Counter(42)
+    var o5a = box?.label()
+    var o5b = missing?.label() ?? "empty"
+    println "opt5:${o5a}:${o5b}"
+}
+
+method main() {
+    testCompound()
+    testNullAndTernary()
+}

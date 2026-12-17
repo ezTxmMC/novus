@@ -29,11 +29,73 @@ method parseGlobal(array<string> tokens, integer pos, array<string> decls): inte
     return parseInt(ge["pos"])
 }
 
-method isGlobalStart(array<string> tokens, integer p): bool {
-    if (isKw(tokens, p, "private") || isKw(tokens, p, "final") || isKw(tokens, p, "var")) {
+// [private] [final] NAME [: type] = expr (immutable / private top-level constant)
+method isConstGlobalStart(array<string> tokens, integer p): bool {
+    return isKw(tokens, p, "private") || isKw(tokens, p, "final")
+}
+
+// Top-level `var name [: type] = expr` or `name = expr`: becomes a global in
+// programs with `method main` or a local statement in a top-level script.
+method parseTopVar(array<string> tokens, integer pos, array<string> decls): integer {
+    var at = posOf(tokens, pos)
+    var isVar = isKw(tokens, pos, "var")
+    var p = pos
+    if (isVar) {
+        p = p + 1
+    }
+    p = expectIdent(tokens, p, "variable name")
+    var name = tokVal(tokens[p - 1])
+    var declType = ""
+    if (isSym(tokens, p, ":")) {
+        var gt = parseType(tokens, p + 1)
+        declType = gt["node"]
+        p = parseInt(gt["pos"])
+    }
+    if (isVar && isSym(tokens, p, "=") == false) {
+        var head = "(var "
+        if (declType != "") {
+            head = "(tvar " + declType + " "
+        }
+        decls.append("(topstmt (at " + at + " " + head + name + ")))")
+        return p
+    }
+    p = expectSym(tokens, p, "=")
+    var ge = parseExpr(tokens, p, 0)
+    var stmt = "(assign " + name + " " + ge["node"] + ")"
+    if (isVar) {
+        var head = "(var "
+        if (declType != "") {
+            head = "(tvar " + declType + " "
+        }
+        stmt = head + name + " " + ge["node"] + ")"
+    }
+    decls.append("(topvar " + name + " " + ge["node"] + " (at " + at + " " + stmt + "))")
+    return parseInt(ge["pos"])
+}
+
+method isTopStmtStart(array<string> tokens, integer p): bool {
+    if (isKw(tokens, p, "println") || isKw(tokens, p, "print") || isKw(tokens, p, "eprintln")) {
         return true
     }
-    return isIdent(tokens, p) && isSym(tokens, p + 1, "=")
+    if (isKw(tokens, p, "if") || isKw(tokens, p, "while") || isKw(tokens, p, "for")) {
+        return true
+    }
+    if (isKw(tokens, p, "try") || isKw(tokens, p, "throw") || isKw(tokens, p, "defer") || isKw(tokens, p, "return")) {
+        return true
+    }
+    if (isTypedDecl(tokens, p)) {
+        return true
+    }
+    if (isIdent(tokens, p) == false) {
+        return false
+    }
+    if (tokVal(tokens[p]) == "sync" && (isSym(tokens, p + 1, "{") || isSym(tokens, p + 1, "("))) {
+        return true
+    }
+    if (compoundOpAt(tokens, p + 1) != "") {
+        return true
+    }
+    return isSym(tokens, p + 1, "(") || isSym(tokens, p + 1, ".") || isSym(tokens, p + 1, "?.") || isSym(tokens, p + 1, "[") || isSym(tokens, p + 1, "..")
 }
 
 // Parses one source file into an array of top-level declaration nodes.
@@ -74,12 +136,20 @@ method parseTopLevel(array<string> tokens, integer p, array<string> decls, array
         annos[0] = NO_ANNOTATIONS
         return parseDefine(tokens, p, decls)
     }
-    if (isGlobalStart(tokens, p)) {
+    if (isConstGlobalStart(tokens, p)) {
         annos[0] = NO_ANNOTATIONS
         return parseGlobal(tokens, p, decls)
     }
-    if (isKw(tokens, p, "println") || isKw(tokens, p, "print") || isKw(tokens, p, "eprintln")) {
-        return parseInt(parseExpr(tokens, p + 1, 0)["pos"])
+    if (isKw(tokens, p, "var") || (isIdent(tokens, p) && isSym(tokens, p + 1, "="))) {
+        annos[0] = NO_ANNOTATIONS
+        return parseTopVar(tokens, p, decls)
+    }
+    if (isTopStmtStart(tokens, p)) {
+        annos[0] = NO_ANNOTATIONS
+        var at = posOf(tokens, p)
+        var s = parseStatement(tokens, p)
+        decls.append("(topstmt (at " + at + " " + s["node"] + "))")
+        return parseInt(s["pos"])
     }
     if (isSym(tokens, p, ";")) {
         return p + 1

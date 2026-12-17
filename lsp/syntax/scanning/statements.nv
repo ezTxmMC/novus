@@ -68,6 +68,14 @@ define class ScanningWalker {
             this.walkReturn()
             return
         }
+        if (word == "try") {
+            scanningWalkTry(this)
+            return
+        }
+        if (word == "defer") {
+            scanningWalkDefer(this)
+            return
+        }
         if (this.control.handles(word)) {
             this.control.walkKeyword(word)
             return
@@ -76,7 +84,7 @@ define class ScanningWalker {
     }
 
     method simpleKeyword(string word) {
-        if (word == "println" || word == "print" || word == "eprintln") {
+        if (word == "println" || word == "print" || word == "eprintln" || word == "throw") {
             this.pos = this.expressionAfter(this.pos + 1, word)
             return
         }
@@ -125,10 +133,11 @@ define class ScanningWalker {
         this.pos = this.expressionAfter(this.pos, "return")
     }
 
-    // `name = value`, `Type name = value`, or an expression statement that may itself be an assignment target.
+    // `name = value`, `name += value`, `Type name = value`, or an expression statement.
     method assignmentOrExpression() {
-        if (this.cursor.isIdent(this.pos) && this.cursor.isPunct(this.pos + 1, "=")) {
-            this.pos = this.expressionAfter(this.pos + 2, "=")
+        if (this.cursor.isIdent(this.pos) && scanningIsAssignPunct(this.cursor, this.pos + 1)) {
+            var op = this.cursor.tokens[this.pos + 1].text
+            this.pos = this.expressionAfter(this.pos + 2, op)
             return
         }
         var nameIndex = this.declarations.typedDeclarationName()
@@ -147,8 +156,9 @@ define class ScanningWalker {
             return
         }
         this.pos = end
-        if (this.cursor.isPunct(this.pos, "=")) {
-            this.pos = this.expressionAfter(this.pos + 1, "=")
+        if (scanningIsAssignPunct(this.cursor, this.pos)) {
+            var op = this.cursor.tokens[this.pos].text
+            this.pos = this.expressionAfter(this.pos + 1, op)
         }
     }
 }

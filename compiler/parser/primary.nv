@@ -57,7 +57,7 @@ method parseSymbolPrimary(array<string> tokens, integer pos, string val): map<st
 }
 
 method parseKeywordPrimary(array<string> tokens, integer pos, string val): map<string, string> {
-    if (val == "true" || val == "false") {
+    if (val == "true" || val == "false" || val == "null") {
         return { "node": val, "pos": pos + 1 }
     }
     fail("unexpected keyword '" + val + "' in expression", posOf(tokens, pos))

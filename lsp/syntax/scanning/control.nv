@@ -187,9 +187,12 @@ define class ScanningControl {
             return
         }
         walker.scopes.push()
+        var second = scanningForSecondVar(walker, variable)
         if (variable >= 0) {
-            var name = walker.cursor.tokens[variable].text
-            walker.scopes.declare(name, walker.cursor.spanAt(variable), "", "loop", Span(-1, -1), walker.cursor.tokens[close].end)
+            walker.scopes.declare(walker.cursor.tokens[variable].text, walker.cursor.spanAt(variable), "", "loop", Span(-1, -1), walker.cursor.tokens[close].end)
+        }
+        if (second >= 0) {
+            walker.scopes.declare(walker.cursor.tokens[second].text, walker.cursor.spanAt(second), "", "loop", Span(-1, -1), walker.cursor.tokens[close].end)
         }
         this.walkBlockBody()
     }

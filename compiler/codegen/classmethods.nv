@@ -51,6 +51,9 @@ method genClassMethod(string cls, string m, string cname, map<string, string> pr
         return genRawClassMethod(m, cname, prog[rawKey], prog, ctx, locals)
     }
     var out = "static nv " + cname + "(nv self, nv *args, int n) {" + nl()
+    if (hasTryOrDefer(nodeChild(m, 5))) {
+        locals["volatile:"] = "1"
+    }
     out = out + bindArrayParams(m, "    ", locals)
     markLocalKinds(nodeChild(m, 5), paramsNode(m), false, prog, ctx, locals, [])
     var dep = deprecationCode(m, "    ", "dep_" + cname)
@@ -95,6 +98,11 @@ method genCtor(string cls, string ctor, map<string, string> prog): string {
     var ctx = {"class": cls, "pkg": classPackage(prog, cls), "func": "construct", "ret": "void", "pos": "constructor of " + cls}
     var locals = {}
     var out = "static nv c_" + cls + "(nv self, nv *args, int n) {" + nl()
+    var qual = ""
+    if (hasTryOrDefer(nodeChild(ctor, 2))) {
+        locals["volatile:"] = "1"
+        qual = "volatile "
+    }
     var params = nodeChild(ctor, 1)
     var i = 1
     var paramsCount = nodeCount(params)
@@ -102,7 +110,7 @@ method genCtor(string cls, string ctor, map<string, string> prog): string {
         var p = nodeChild(params, i)
         var pname = nodeChild(p, 2)
         var src = "(n > " + (i - 1) + " ? args[" + (i - 1) + "] : nv_nil)"
-        out = out + "    nv l_" + pname + " = " + coerceCode(src, nodeChild(p, 1)) + ";" + nl()
+        out = out + "    nv " + qual + "l_" + pname + " = " + coerceCode(src, nodeChild(p, 1)) + ";" + nl()
         locals[pname] = "l_" + pname
         i = i + 1
     }

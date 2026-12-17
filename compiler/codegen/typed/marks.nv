@@ -67,10 +67,44 @@ method collectAssignments(string node, array<string> names, array<string> values
         return
     }
     if (head == "forin") {
-        flags[FLAG_LOOP + nodeChild(node, 1)] = "1"     // holds arbitrary elements
-        loops.append(nodeChild(node, 1))
+        var loopVar = nodeChild(node, 1)
+        flags[FLAG_LOOP + loopVar] = "1"
+        flags["forin:" + loopVar] = "1"
+        loops.append(loopVar)
         loops.append(nodeChild(node, 2))
         collectAssignments(nodeChild(node, 3), names, values, flags, loops, returns)
+        return
+    }
+    if (head == "forin2") {
+        var keyVar = nodeChild(node, 1)
+        var valVar = nodeChild(node, 2)
+        flags[FLAG_LOOP + keyVar] = "1"
+        flags["forin:" + keyVar] = "1"
+        flags[FLAG_LOOP + valVar] = "1"
+        flags["forin:" + valVar] = "1"
+        loops.append(valVar)
+        loops.append(nodeChild(node, 3))
+        collectAssignments(nodeChild(node, 4), names, values, flags, loops, returns)
+        return
+    }
+    if (head == "forrange") {
+        var rangeVar = nodeChild(node, 1)
+        flags[FLAG_LOOP + rangeVar] = "1"
+        flags["range:" + rangeVar] = "1"
+        collectAssignments(nodeChild(node, 5), names, values, flags, loops, returns)
+        return
+    }
+    if (head == "try") {
+        collectAssignments(nodeChild(node, 1), names, values, flags, loops, returns)
+        var errName = nodeChild(node, 2)
+        if (errName != "_") {
+            flags[FLAG_LOOP + errName] = "1"
+        }
+        collectAssignments(nodeChild(node, 3), names, values, flags, loops, returns)
+        return
+    }
+    if (head == "defer") {
+        collectAssignments(nodeChild(node, 1), names, values, flags, loops, returns)
         return
     }
     if (head == "return") {
@@ -162,10 +196,40 @@ method collectArrayUsage(string node, array<string> appends, map<string, string>
         var loopBody = nodeChild(node, 3)
         if (isList(iter)) {
             markEscapedExpr(iter, escaped)
-        } else if (loopBody.contains("(mcall " + iter + " ") || loopBody.contains("(setexpr (idx " + iter + " ") || loopBody.contains("(assign " + iter + " ")) {
+        } else if (loopBody.contains("(mcall " + iter + " ") || loopBody.contains("(setexpr (idx " + iter + " ") || loopBody.contains("(compound ") || loopBody.contains("(assign " + iter + " ")) {
             escaped[iter] = "1"
         }
         collectArrayUsage(loopBody, appends, escaped)
+        return
+    }
+    if (head == "forin2") {
+        var iter = nodeChild(node, 3)
+        var loopBody = nodeChild(node, 4)
+        if (isList(iter)) {
+            markEscapedExpr(iter, escaped)
+        } else if (loopBody.contains("(mcall " + iter + " ") || loopBody.contains("(setexpr (idx " + iter + " ") || loopBody.contains("(compound ") || loopBody.contains("(assign " + iter + " ")) {
+            escaped[iter] = "1"
+        }
+        collectArrayUsage(loopBody, appends, escaped)
+        return
+    }
+    if (head == "forrange") {
+        markEscapedExpr(nodeChild(node, 2), escaped)
+        markEscapedExpr(nodeChild(node, 3), escaped)
+        collectArrayUsage(nodeChild(node, 5), appends, escaped)
+        return
+    }
+    if (head == "try") {
+        collectArrayUsage(nodeChild(node, 1), appends, escaped)
+        collectArrayUsage(nodeChild(node, 3), appends, escaped)
+        return
+    }
+    if (head == "defer") {
+        collectArrayUsage(nodeChild(node, 1), appends, escaped)
+        return
+    }
+    if (head == "throw") {
+        markEscapedExpr(nodeChild(node, 1), escaped)
         return
     }
     if (head == "var" || head == "assign") {
@@ -178,6 +242,21 @@ method collectArrayUsage(string node, array<string> appends, map<string, string>
         if (nodeCount(node) > 3) {
             markEscapedExpr(nodeChild(node, 3), escaped)
         }
+        return
+    }
+    if (head == "compound") {
+        var op = nodeChild(node, 1)
+        var target = nodeChild(node, 2)
+        var value = nodeChild(node, 3)
+        if (nodeHead(target) == "idx" && isList(nodeChild(target, 1)) == false) {
+            var arrName = nodeChild(target, 1)
+            appends.append(arrName)
+            appends.append("(" + op + " " + target + " " + value + ")")
+            markEscapedExpr(nodeChild(target, 2), escaped)
+        } else {
+            markEscapedExpr(target, escaped)
+        }
+        markEscapedExpr(value, escaped)
         return
     }
     if (head == "setexpr") {

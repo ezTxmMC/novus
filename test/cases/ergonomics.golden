@@ -1,0 +1,17 @@
+int:3
+float:2.500000
+str:hi novus
+global:42
+field:15
+buf:10,25,20
+fbuf:3.000000,2.500000
+dyn:250:1:10
+eq:true:true:true:true
+coal:fallback:0:false:
+short:kept:0
+tern:12:big:1.500000:yes:0
+opt1:root:mid:leaf
+opt2:end:nil
+opt3:no-call:0
+opt4:20:-1:0
+opt5:count=42:empty

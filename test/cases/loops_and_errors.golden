@@ -1,0 +1,15 @@
+range:10:15:-2,-1,0,1:0
+pairs:0=zero,1=one,2=two|a:1,b:2,c:3|0:x,1:y|140
+ok:ok
+t0:risky-defer
+t1:plain-error:state=1
+t1d:risky-defer
+t2:404:not found
+t2d:risky-defer
+t3:true:risky-defer
+t4:wrapped:inner
+t5:returned-from-try:caught:boom
+t6:outer-still-works
+dret:20:d2:20,d1:20
+dearly:early:full:always,late,always
+dloop:b0,d0,d1,d2

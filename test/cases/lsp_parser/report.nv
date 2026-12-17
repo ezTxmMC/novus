@@ -3,11 +3,11 @@ package main
 import "novus/lsp/syntax/parsing"
 
 method checkReport() {
-    var text = "println 1\nmethod m() {\n    var s = \"abc\n    i += 1\n}\nmethod\t(\n"
+    var text = "println 1\nmethod m() {\n    var s = \"abc\n    i++\n}\nmethod\t(\n"
     var lines = syntaxReportLines("a.nv", text)
     expectEqual("report/hint-severity-and-format", "a.nv:1:1: hint useless-top-level-print: top-level 'println' is parsed and discarded by the compiler", lines[0])
     expectEqual("report/error-severity", "a.nv:3:13: error unterminated-string: unterminated string literal: closing quote is missing", lines[1])
-    expectEqual("report/compound-assignment", "a.nv:4:7: error compound-assignment: '+=' does not exist: write 'x = x + 1'", lines[2])
+    expectEqual("report/compound-assignment", "a.nv:4:6: error compound-assignment: '++' does not exist: write 'x = x + 1'", lines[2])
     expectEqual("report/expected-token-mirrors-the-compiler", "a.nv:6:8: error expected-token: expected method name but found '('", lines[3])
     expectInt("report/line-count", 4, lines.length())
     var warning = syntaxReportLines("w.nv", "var #x = 1\n")

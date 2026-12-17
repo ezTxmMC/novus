@@ -31,6 +31,15 @@ method genStatement(string node, string indent, map<string, string> prog, map<st
     if (head == "setexpr") {
         return genSetStatement(node, indent, prog, ctx, locals, blockVars)
     }
+    if (head == "compound") {
+        return genCompoundStatement(node, indent, prog, ctx, locals)
+    }
+    if (head == "throw") {
+        return indent + "nv_throw(" + genExpr(nodeChild(node, 1), prog, ctx, locals) + ");" + nl()
+    }
+    if (head == "defer") {
+        return genDeferStatement(indent, ctx)
+    }
     if (head == "return") {
         return genReturnStatement(node, indent, prog, ctx, locals)
     }
@@ -123,17 +132,101 @@ method genSetStatement(string node, string indent, map<string, string> prog, map
     return indent + genSetCode(nodeChild(node, 1), nodeChild(node, 2), prog, ctx, locals) + ";" + nl()
 }
 
+method genDeferStatement(string indent, map<string, string> ctx): string {
+    var depth = deferDepth(ctx) - 1
+    var queue = ctx["defqueue:" + depth].split(" ")
+    var idx = parseInt(ctx["defpos:" + depth])
+    ctx["defpos:" + depth] = intToStr(idx + 1)
+    return indent + queue[idx] + " = 1;" + nl()
+}
+
+private final COMPOUND_RUNTIME_FNS = { "+": "nv_add_fast", "-": "nv_sub_fast", "*": "nv_mul_fast", "/": "nv_div_fast", "%": "nv_mod_fast" }
+
+// `target op= rhs` where target is `a[i]` or `o.f`, evaluating target once.
+method genCompoundStatement(string node, string indent, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    var op = nodeChild(node, 1)
+    var target = nodeChild(node, 2)
+    var rhs = nodeChild(node, 3)
+    var thead = nodeHead(target)
+    if (thead == "idx") {
+        return genCompoundIndex(op, nodeChild(target, 1), nodeChild(target, 2), rhs, indent, prog, ctx, locals)
+    }
+    if (thead != "mget") {
+        fail("invalid compound assignment target", ctx["pos"])
+    }
+    return genCompoundMember(op, nodeChild(target, 1), nodeChild(target, 2), rhs, indent, prog, ctx, locals)
+}
+
+method genCompoundIndex(string op, string arr, string idxNode, string rhs, string indent, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    var inner = indent + INDENT_STEP
+    if (isTypedContext(ctx) && isList(arr) == false && isBufLocal(locals, arr)) {
+        var bk = bufKindOf(locals, arr)
+        var prefix = bufPrefix(bk)
+        var getCur = prefix + "_get(&" + locals[arr] + ", nv_ci)"
+        var computed = genIntOperation(op, getCur, genInt(rhs, prog, ctx, locals))
+        if (bk == BUF_FLOAT) {
+            computed = genFloatArithmetic(op, getCur, genNumberAs(rhs, KIND_FLOAT, prog, ctx, locals))
+        }
+        var out = indent + "{" + nl()
+        out = out + inner + "long long nv_ci = " + genNumberAs(idxNode, KIND_INT, prog, ctx, locals) + ";" + nl()
+        out = out + inner + prefix + "_set(&" + locals[arr] + ", nv_ci, " + computed + ");" + nl()
+        return out + indent + "}" + nl()
+    }
+    var fn = COMPOUND_RUNTIME_FNS[op]
+    var out = indent + "{" + nl()
+    out = out + inner + "nv nv_cr = " + genExpr(arr, prog, ctx, locals) + ";" + nl()
+    out = out + inner + "nv nv_ci = " + genExpr(idxNode, prog, ctx, locals) + ";" + nl()
+    out = out + inner + "nv nv_cv = " + genExpr(rhs, prog, ctx, locals) + ";" + nl()
+    out = out + inner + "nv_index_set(nv_cr, nv_ci, " + fn + "(nv_index(nv_cr, nv_ci), nv_cv));" + nl()
+    return out + indent + "}" + nl()
+}
+
+method genCompoundMember(string op, string receiver, string member, string rhs, string indent, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    var fn = COMPOUND_RUNTIME_FNS[op]
+    var inner = indent + INDENT_STEP
+    if (receiver == "this" && ctx["class"] != "" && fieldSlot(prog, ctx["class"], member) >= 0) {
+        var slot = fieldSlot(prog, ctx["class"], member)
+        var ftype = fieldType(prog, ctx["class"], member)
+        var slotExpr = "nv_obj_fields(self)[" + slot + "]"
+        var updated = coerceFieldCode(fn + "(" + slotExpr + ", " + genExpr(rhs, prog, ctx, locals) + ")", ftype)
+        return indent + slotExpr + " = " + updated + ";" + nl()
+    }
+    var out = indent + "{" + nl()
+    out = out + inner + "nv nv_cr = " + genExpr(receiver, prog, ctx, locals) + ";" + nl()
+    out = out + inner + "nv nv_cv = " + genExpr(rhs, prog, ctx, locals) + ";" + nl()
+    out = out + inner + "nv_set_member(nv_cr, " + cstr(member) + ", " + fn + "(nv_get_member(nv_cr, " + cstr(member) + "), nv_cv));" + nl()
+    return out + indent + "}" + nl()
+}
+
 method genReturnStatement(string node, string indent, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
-    // leaving a method leaves every sync block it is inside
-    var leaveAll = syncUnwind(syncHeld(ctx), "")
+    var leaveSync = syncUnwind(syncHeld(ctx), "")
+    var leaveTrap = trapUnwind(trapHeld(ctx), "")
+    if (deferDepth(ctx) > 0) {
+        return genDeferredReturn(node, indent, leaveTrap, leaveSync, prog, ctx, locals)
+    }
     if (nodeCount(node) <= 1) {
-        return indent + leaveAll + "return nv_nil;" + nl()
+        return indent + leaveTrap + leaveSync + "return nv_nil;" + nl()
     }
     if (ctx.has("rawret") && ctx["rawret"] != "") {
-        // the unboxed worker of a method returns the number itself
-        return indent + leaveAll + "return " + genNumberAs(nodeChild(node, 1), ctx["rawret"], prog, ctx, locals) + ";" + nl()
+        return indent + leaveTrap + leaveSync + "return " + genNumberAs(nodeChild(node, 1), ctx["rawret"], prog, ctx, locals) + ";" + nl()
     }
-    return indent + leaveAll + "return " + coerceCode(genExpr(nodeChild(node, 1), prog, ctx, locals), ctx["ret"]) + ";" + nl()
+    return indent + leaveTrap + leaveSync + "return " + coerceCode(genExpr(nodeChild(node, 1), prog, ctx, locals), ctx["ret"]) + ";" + nl()
+}
+
+method genDeferredReturn(string node, string indent, string leaveTrap, string leaveSync, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    var inner = indent + INDENT_STEP
+    var valExpr = "nv_nil"
+    if (nodeCount(node) > 1) {
+        valExpr = coerceCode(genExpr(nodeChild(node, 1), prog, ctx, locals), ctx["ret"])
+    }
+    var out = indent + "{" + nl()
+    out = out + inner + "nv nv_rv = " + valExpr + ";" + nl()
+    if (leaveTrap != "") {
+        out = out + inner + leaveTrap + nl()
+    }
+    out = out + deferUnwind(ctx, 0)
+    out = out + inner + leaveSync + "return nv_rv;" + nl()
+    return out + indent + "}" + nl()
 }
 
 // The C expression that stores `valueNode` into a member (`o.f`) or an

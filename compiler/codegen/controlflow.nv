@@ -21,9 +21,24 @@ method genControlStatement(string node, string head, string indent, map<string, 
     if (head == "forin") {
         return genForInStatement(node, indent, prog, ctx, locals)
     }
+    if (head == "forin2") {
+        return genForInPairStatement(node, indent, prog, ctx, locals)
+    }
+    if (head == "forrange") {
+        return genForRangeStatement(node, indent, prog, ctx, locals)
+    }
+    if (head == "try") {
+        return genTryStatement(node, indent, prog, ctx, locals)
+    }
     if (head == "break" || head == "continue") {
-        // only the sync blocks entered inside the loop are left behind
-        return indent + syncUnwind(syncHeld(ctx), syncLoopHeld(ctx)) + head + ";" + nl()
+        var leaveTrap = trapUnwind(trapHeld(ctx), trapLoopHeld(ctx))
+        var leaveSync = syncUnwind(syncHeld(ctx), syncLoopHeld(ctx))
+        var leaveDefer = deferUnwind(ctx, deferLoopDepth(ctx))
+        if (leaveDefer != "") {
+            var inner = indent + INDENT_STEP
+            return indent + "{" + nl() + inner + leaveTrap + nl() + leaveDefer + inner + leaveSync + head + ";" + nl() + indent + "}" + nl()
+        }
+        return indent + leaveTrap + leaveSync + head + ";" + nl()
     }
     return genExpressionStatement(node, indent, prog, ctx, locals)
 }
@@ -65,10 +80,16 @@ method genIfStatement(string node, string indent, map<string, string> prog, map<
 
 method genWhileStatement(string node, string indent, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
     var out = indent + "while (" + genCondition(nodeChild(node, 1), prog, ctx, locals) + ") {" + nl()
-    var outer = syncLoopHeld(ctx)
+    var outerSync = syncLoopHeld(ctx)
+    var outerTrap = trapLoopHeld(ctx)
+    var outerDefer = deferLoopDepth(ctx)
     ctx["syncloop"] = syncHeld(ctx)
+    ctx["traploop"] = trapHeld(ctx)
+    ctx["defloop"] = intToStr(deferDepth(ctx))
     out = out + genLoopBlock(nodeChild(node, 2), indent + INDENT_STEP, prog, ctx, locals)
-    ctx["syncloop"] = outer
+    ctx["syncloop"] = outerSync
+    ctx["traploop"] = outerTrap
+    ctx["defloop"] = intToStr(outerDefer)
     return out + indent + "}" + nl()
 }
 
@@ -80,20 +101,212 @@ method genForInStatement(string node, string indent, map<string, string> prog, m
     }
     var iter = genExpr(iterNode, prog, ctx, locals)
     var inner = indent + INDENT_STEP
+    var qual = ""
+    if (locals.has("volatile:")) {
+        qual = "volatile "
+    }
     var out = indent + "{" + nl()
     out = out + inner + "NvArr *it_" + v + " = " + iterCallFor(iterNode, nodeChild(node, 3), iter, prog, locals) + ";" + nl()
     out = out + inner + "int n_" + v + " = it_" + v + "->len;" + nl()
     out = out + inner + "for (int i_" + v + " = 0; i_" + v + " < n_" + v + "; i_" + v + "++) {" + nl()
-    out = out + inner + INDENT_STEP + "nv l_" + v + " = it_" + v + "->items[i_" + v + "];" + nl()
+    out = out + inner + INDENT_STEP + "nv " + qual + "l_" + v + " = it_" + v + "->items[i_" + v + "];" + nl()
     var loopVarIsNew = locals.has(v) == false
     locals[v] = "l_" + v
-    var outer = syncLoopHeld(ctx)
+    var outerSync = syncLoopHeld(ctx)
+    var outerTrap = trapLoopHeld(ctx)
+    var outerDefer = deferLoopDepth(ctx)
     ctx["syncloop"] = syncHeld(ctx)
+    ctx["traploop"] = trapHeld(ctx)
+    ctx["defloop"] = intToStr(deferDepth(ctx))
     out = out + genLoopBlock(nodeChild(node, 3), inner + INDENT_STEP, prog, ctx, locals)
     if (loopVarIsNew) {
         locals.remove(v)
     }
-    ctx["syncloop"] = outer
+    ctx["syncloop"] = outerSync
+    ctx["traploop"] = outerTrap
+    ctx["defloop"] = intToStr(outerDefer)
+    out = out + inner + "}" + nl()
+    return out + indent + "}" + nl()
+}
+
+method genForRangeStatement(string node, string indent, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    var v = nodeChild(node, 1)
+    var startNode = nodeChild(node, 2)
+    var endNode = nodeChild(node, 3)
+    var inclusive = nodeChild(node, 4) == "1"
+    var body = nodeChild(node, 5)
+    var id = nextCtrlId(ctx)
+    var startCode = "nv_as_int(" + genExpr(startNode, prog, ctx, locals) + ")"
+    if (kindOf(startNode, prog, ctx, locals) == KIND_INT) {
+        startCode = genInt(startNode, prog, ctx, locals)
+    }
+    var endCode = "nv_as_int(" + genExpr(endNode, prog, ctx, locals) + ")"
+    if (kindOf(endNode, prog, ctx, locals) == KIND_INT) {
+        endCode = genInt(endNode, prog, ctx, locals)
+    }
+    var cmp = "<"
+    if (inclusive) {
+        cmp = "<="
+    }
+    var unboxed = locals.has("loopkind:" + v) && locals["loopkind:" + v] == KIND_INT
+    var inner = indent + INDENT_STEP
+    var qual = ""
+    if (locals.has("volatile:")) {
+        qual = "volatile "
+    }
+    var out = indent + "{" + nl()
+    out = out + inner + "long long nv_rs" + id + " = " + startCode + ";" + nl()
+    out = out + inner + "long long nv_re" + id + " = " + endCode + ";" + nl()
+    if (unboxed) {
+        out = out + inner + "for (long long l_" + v + " = nv_rs" + id + "; l_" + v + " " + cmp + " nv_re" + id + "; l_" + v + "++) {" + nl()
+    } else {
+        out = out + inner + "for (long long nv_ri" + id + " = nv_rs" + id + "; nv_ri" + id + " " + cmp + " nv_re" + id + "; nv_ri" + id + "++) {" + nl()
+        out = out + inner + INDENT_STEP + "nv " + qual + "l_" + v + " = nv_int(nv_ri" + id + ");" + nl()
+    }
+    var loopVarIsNew = locals.has(v) == false
+    locals[v] = "l_" + v
+    if (unboxed) {
+        markInt(locals, v)
+    }
+    var outerSync = syncLoopHeld(ctx)
+    var outerTrap = trapLoopHeld(ctx)
+    var outerDefer = deferLoopDepth(ctx)
+    ctx["syncloop"] = syncHeld(ctx)
+    ctx["traploop"] = trapHeld(ctx)
+    ctx["defloop"] = intToStr(deferDepth(ctx))
+    out = out + genLoopBlock(body, inner + INDENT_STEP, prog, ctx, locals)
+    if (loopVarIsNew) {
+        locals.remove(v)
+    }
+    if (unboxed) {
+        locals.remove("int:" + v)
+    }
+    ctx["syncloop"] = outerSync
+    ctx["traploop"] = outerTrap
+    ctx["defloop"] = intToStr(outerDefer)
+    out = out + inner + "}" + nl()
+    return out + indent + "}" + nl()
+}
+
+method genForInPairStatement(string node, string indent, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    var keyVar = nodeChild(node, 1)
+    var valVar = nodeChild(node, 2)
+    var iterNode = nodeChild(node, 3)
+    var body = nodeChild(node, 4)
+    var id = nextCtrlId(ctx)
+    var inner = indent + INDENT_STEP
+    var qual = ""
+    if (locals.has("volatile:")) {
+        qual = "volatile "
+    }
+    var out = indent + "{" + nl()
+    var vkind = ""
+    if (locals.has("loopkind:" + valVar)) {
+        vkind = locals["loopkind:" + valVar]
+    }
+    if (isList(iterNode) == false && isBufLocal(locals, iterNode)) {
+        var bk = bufKindOf(locals, iterNode)
+        var cname = locals[iterNode]
+        var itemExpr = cname + ".items[nv_pi" + id + "]"
+        var vdecl = "nv " + qual + "l_" + valVar + " = nv_int(" + itemExpr + ");"
+        if (bk == BUF_FLOAT) {
+            vdecl = "nv " + qual + "l_" + valVar + " = nv_float(" + itemExpr + ");"
+        }
+        if (vkind == KIND_INT) {
+            vdecl = "long long l_" + valVar + " = (long long)" + itemExpr + ";"
+        }
+        if (vkind == KIND_FLOAT) {
+            vdecl = "double l_" + valVar + " = " + itemExpr + ";"
+        }
+        out = out + inner + "int nv_pn" + id + " = " + cname + ".len;" + nl()
+        out = out + inner + "for (int nv_pi" + id + " = 0; nv_pi" + id + " < nv_pn" + id + "; nv_pi" + id + "++) {" + nl()
+        out = out + inner + INDENT_STEP + "nv " + qual + "l_" + keyVar + " = nv_int(nv_pi" + id + ");" + nl()
+        if (valVar != keyVar) {
+            out = out + inner + INDENT_STEP + vdecl + nl()
+        }
+    } else {
+        vkind = ""
+        out = out + inner + "NvIterPairs nv_ip" + id + " = nv_iter_pairs(" + genExpr(iterNode, prog, ctx, locals) + ");" + nl()
+        out = out + inner + "int nv_pn" + id + " = nv_ip" + id + ".vals->len;" + nl()
+        out = out + inner + "for (int nv_pi" + id + " = 0; nv_pi" + id + " < nv_pn" + id + "; nv_pi" + id + "++) {" + nl()
+        out = out + inner + INDENT_STEP + "nv " + qual + "l_" + keyVar + " = nv_ip" + id + ".keys ? nv_ip" + id + ".keys->items[nv_pi" + id + "] : nv_int(nv_pi" + id + ");" + nl()
+        if (valVar != keyVar) {
+            out = out + inner + INDENT_STEP + "nv " + qual + "l_" + valVar + " = nv_ip" + id + ".vals->items[nv_pi" + id + "];" + nl()
+        }
+    }
+    var kIsNew = locals.has(keyVar) == false
+    var vIsNew = locals.has(valVar) == false
+    locals[keyVar] = "l_" + keyVar
+    locals[valVar] = "l_" + valVar
+    if (vkind == KIND_INT) {
+        markInt(locals, valVar)
+    }
+    if (vkind == KIND_FLOAT) {
+        markFloat(locals, valVar)
+    }
+    var outerSync = syncLoopHeld(ctx)
+    var outerTrap = trapLoopHeld(ctx)
+    var outerDefer = deferLoopDepth(ctx)
+    ctx["syncloop"] = syncHeld(ctx)
+    ctx["traploop"] = trapHeld(ctx)
+    ctx["defloop"] = intToStr(deferDepth(ctx))
+    out = out + genLoopBlock(body, inner + INDENT_STEP, prog, ctx, locals)
+    if (kIsNew) {
+        locals.remove(keyVar)
+    }
+    if (vIsNew) {
+        locals.remove(valVar)
+    }
+    if (vkind == KIND_INT) {
+        locals.remove("int:" + valVar)
+    }
+    if (vkind == KIND_FLOAT) {
+        locals.remove("float:" + valVar)
+    }
+    ctx["syncloop"] = outerSync
+    ctx["traploop"] = outerTrap
+    ctx["defloop"] = intToStr(outerDefer)
+    out = out + inner + "}" + nl()
+    return out + indent + "}" + nl()
+}
+
+method genTryStatement(string node, string indent, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    var tryBlock = nodeChild(node, 1)
+    var errName = nodeChild(node, 2)
+    var catchBlock = nodeChild(node, 3)
+    var id = nextCtrlId(ctx)
+    var inner = indent + INDENT_STEP
+    var outerTraps = trapHeld(ctx)
+    var outerVar = "nv_to" + id
+    if (outerTraps == "") {
+        ctx["traps"] = outerVar
+    } else {
+        ctx["traps"] = outerTraps + " " + outerVar
+    }
+    var out = indent + "{" + nl()
+    out = out + inner + "jmp_buf nv_jb" + id + ";" + nl()
+    out = out + inner + "jmp_buf *" + outerVar + " = nv_trap;" + nl()
+    out = out + inner + "int nv_vd" + id + " = nv_visit_depth;" + nl()
+    out = out + inner + "nv_trap = &nv_jb" + id + ";" + nl()
+    out = out + inner + "if (setjmp(nv_jb" + id + ") == 0) {" + nl()
+    out = out + genBlock(tryBlock, inner + INDENT_STEP, prog, ctx, locals)
+    out = out + inner + INDENT_STEP + "nv_trap = " + outerVar + ";" + nl()
+    ctx["traps"] = outerTraps
+    out = out + inner + "} else {" + nl()
+    out = out + inner + INDENT_STEP + "nv_trap = " + outerVar + ";" + nl()
+    out = out + inner + INDENT_STEP + "nv_visit_depth = nv_vd" + id + ";" + nl()
+    var errIsNew = false
+    if (errName != "_") {
+        out = out + inner + INDENT_STEP + "nv volatile l_" + errName + " = nv_catch_value();" + nl()
+        errIsNew = locals.has(errName) == false
+        locals[errName] = "l_" + errName
+    } else {
+        out = out + inner + INDENT_STEP + "(void)nv_catch_value();" + nl()
+    }
+    out = out + genBlock(catchBlock, inner + INDENT_STEP, prog, ctx, locals)
+    if (errName != "_" && errIsNew) {
+        locals.remove(errName)
+    }
     out = out + inner + "}" + nl()
     return out + indent + "}" + nl()
 }

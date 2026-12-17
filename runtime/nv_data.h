@@ -141,6 +141,8 @@ static NV_TLS jmp_buf *nv_trap = 0;
 #define NV_TRAP_MESSAGE_BYTES 4096
 static NV_TLS char nv_trap_message[NV_TRAP_MESSAGE_BYTES];
 static NV_TLS int nv_trap_failed = 0;
+static NV_TLS nv nv_trap_value = 0;
+static NV_TLS int nv_trap_has_value = 0;
 
 static NV_NOINLINE NV_COLD NV_NORETURN void nv_error(const char *fmt, ...) {
     va_list ap;
@@ -148,6 +150,8 @@ static NV_NOINLINE NV_COLD NV_NORETURN void nv_error(const char *fmt, ...) {
         va_start(ap, fmt);
         vsnprintf(nv_trap_message, sizeof(nv_trap_message), fmt, ap);
         va_end(ap);
+        nv_trap_value = 0;
+        nv_trap_has_value = 0;
         longjmp(*nv_trap, 1);
     }
     fflush(stdout);

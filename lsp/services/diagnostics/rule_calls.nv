@@ -11,8 +11,7 @@ private final DIAGNOSTICS_AMBIGUOUS_CALL = "ambiguous-call"
 private final DIAGNOSTICS_STATUS_UNKNOWN = "unknown"
 private final DIAGNOSTICS_STATUS_AMBIGUOUS = "ambiguous"
 private final DIAGNOSTICS_THIS_WORD = "this"
-private final DIAGNOSTICS_FOREIGN_HINTS = { "null": "Novus has no 'null': a method without a value returns nothing, test it with isNone()",
-    "new": "Novus has no 'new': call the class like a function, Circle(2.0)" }
+private final DIAGNOSTICS_FOREIGN_HINTS = { "new": "Novus has no 'new': call the class like a function, Circle(2.0)" }
 
 // The call family (5.9): a name that nothing in the program declares, and a call that two packages claim. Both stay
 // silent while the program is incomplete and inside a class whose base type is not in the program.

@@ -3,13 +3,13 @@ main.nv
   1:1 hint useless-top-level-print: top-level 'println' is parsed and discarded by the compiler
   6:5 warning duplicate-constructor: only the last 'construct' of a class is used
   16:5 error else-without-if: 'else' needs an 'if' block right before it
-  20:7 error compound-assignment: '+=' does not exist: write 'x = x + 1'
+  20:6 error compound-assignment: '++' does not exist: write 'x = x + 1'
 == the same file through SyntaxDiagnosticRule alone
 rule
   1:1 hint useless-top-level-print: top-level 'println' is parsed and discarded by the compiler
   6:5 warning duplicate-constructor: only the last 'construct' of a class is used
   16:5 error else-without-if: 'else' needs an 'if' block right before it
-  20:7 error compound-assignment: '+=' does not exist: write 'x = x + 1'
+  20:6 error compound-assignment: '++' does not exist: write 'x = x + 1'
 == a component keeps only the syntax rule
 page.nvh
   1:1 error unterminated-block: unclosed <?nv (missing ?>)
@@ -86,7 +86,6 @@ main.nv
   22:13 warning unknown-name: unknown function 'missingFunction': no function or class of that name is in the program [missingFunction]
   23:13 warning unknown-name: unknown variable 'missingVariable': nothing of that name is declared here [missingVariable]
   24:5 warning unknown-name: unknown variable 'missingTarget': nothing of that name is declared here [missingTarget]
-  25:19 warning unknown-name: Novus has no 'null': a method without a value returns nothing, test it with isNone() [null]
   26:16 warning unknown-name: Novus has no 'new': call the class like a function, Circle(2.0) [new]
 == ambiguous-call: a function of several packages, called unqualified
 main.nv

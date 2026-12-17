@@ -41,11 +41,17 @@ method main(array<string> arguments) {
     if (command == "cache") {
         return cacheCommand(arguments)
     }
+    if (command == "-e" || command == "eval") {
+        return evalCommand(arguments)
+    }
     return runBuildCommand(command, arguments)
 }
 
 // The commands that work on a source file.
 method runBuildCommand(string command, array<string> arguments): integer {
+    if (isSourceFile(command)) {
+        return runDirectCommand(command, arguments)
+    }
     if (command == "emit") {
         return emitCommand(sourceFor(arguments), optionsFrom(arguments, optionStart(arguments)))
     }

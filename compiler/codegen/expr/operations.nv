@@ -53,3 +53,46 @@ method genBinary(string node, string head, map<string, string> prog, map<string,
     }
     return OPERATOR_FUNCTIONS[head] + "(" + left + ", " + right + ")"
 }
+
+// `left ?? right`: evaluates `left` once; yields `right` only when `left` is null.
+method genCoalesce(string node, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    var temp = newTemp(ctx)
+    var left = genExpr(nodeChild(node, 1), prog, ctx, locals)
+    var right = genExpr(nodeChild(node, 2), prog, ctx, locals)
+    return "(" + temp + " = " + left + ", nv_type_of(" + temp + ") != NV_NULL ? " + temp + " : " + right + ")"
+}
+
+// `cond ? thenExpr : elseExpr`: unboxed when both branches are numeric.
+method genTernary(string node, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    var kind = kindOf(node, prog, ctx, locals)
+    if (kind == KIND_INT) {
+        return "nv_int(" + genInt(node, prog, ctx, locals) + ")"
+    }
+    if (kind == KIND_FLOAT) {
+        return "nv_float(" + genFloat(node, prog, ctx, locals) + ")"
+    }
+    var cond = genCondition(nodeChild(node, 1), prog, ctx, locals)
+    var thenCode = genExpr(nodeChild(node, 2), prog, ctx, locals)
+    var elseCode = genExpr(nodeChild(node, 3), prog, ctx, locals)
+    return "(" + cond + " ? " + thenCode + " : " + elseCode + ")"
+}
+
+// `target?.member`, `target?.method(...)`, `target?.[index]`: short-circuits to null.
+method genOptional(string node, string head, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    var temp = newTemp(ctx)
+    var recv = genExpr(nodeChild(node, 1), prog, ctx, locals)
+    var raw = "(craw " + sexpStr(temp) + ")"
+    var innerHead = "mget"
+    if (head == "optmcall") {
+        innerHead = "mcall"
+    }
+    if (head == "optidx") {
+        innerHead = "idx"
+    }
+    var pieces = ["(" + innerHead, raw]
+    for (child in childrenFrom(node, 2)) {
+        pieces.append(child)
+    }
+    var access = genExpr(pieces.join(" ") + ")", prog, ctx, locals)
+    return "(" + temp + " = " + recv + ", nv_type_of(" + temp + ") == NV_NULL ? nv_nil : " + access + ")"
+}

@@ -10,9 +10,9 @@ import lexer
 
 // C's order: the bitwise operators bind looser than the comparisons,
 // the shifts tighter. Built once, it is asked for every token of an expression.
-private final PRECEDENCES = { "||": 1, "&&": 2, "|": 3, "^": 4, "&": 5, "==": 6, "!=": 6,
-    "<": 7, ">": 7, "<=": 7, ">=": 7, "<<": 8, ">>": 8,
-    "+": 9, "-": 9, "*": 10, "/": 10, "%": 10 }
+private final PRECEDENCES = { "??": 1, "||": 2, "&&": 3, "|": 4, "^": 5, "&": 6,
+    "==": 7, "!=": 7, "<": 8, ">": 8, "<=": 8, ">=": 8, "<<": 9, ">>": 9,
+    "+": 10, "-": 10, "*": 11, "/": 11, "%": 11 }
 
 method precedenceOf(array<string> tokens, integer p): integer {
     if (p >= tokens.length()) {
@@ -70,7 +70,7 @@ method startsExpression(array<string> tokens, integer pos): bool {
     }
     var val = tokVal(tokens[pos])
     if (kind == "KEYWORD") {
-        return val == "true" || val == "false"
+        return val == "true" || val == "false" || val == "null"
     }
     if (kind == "SYM") {
         return val == "(" || val == "[" || val == "{" || val == "-" || val == "!"
@@ -110,6 +110,12 @@ method parsePostfix(array<string> tokens, string node, integer pos): map<string,
             pos = expectSym(tokens, parseInt(idxE["pos"]), "]")
             continue
         }
+        if (isSym(tokens, pos, "?.")) {
+            var opt = parseOptPostfix(tokens, node, pos + 1)
+            node = opt["node"]
+            pos = parseInt(opt["pos"])
+            continue
+        }
         if (isSym(tokens, pos, ".") == false) {
             break
         }
@@ -124,6 +130,20 @@ method parsePostfix(array<string> tokens, string node, integer pos): map<string,
         node = "(mget " + node + " " + name + ")"
     }
     return { "node": node, "pos": pos }
+}
+
+method parseOptPostfix(array<string> tokens, string node, integer pos): map<string, string> {
+    if (isSym(tokens, pos, "[")) {
+        var idxE = parseExpr(tokens, pos + 1, 0)
+        return { "node": "(optidx " + node + " " + idxE["node"] + ")", "pos": expectSym(tokens, parseInt(idxE["pos"]), "]") }
+    }
+    pos = expectIdent(tokens, pos, "member name after '?.'")
+    var name = tokVal(tokens[pos - 1])
+    if (isSym(tokens, pos, "(")) {
+        var args = parseArgs(tokens, pos + 1)
+        return { "node": "(optmcall " + node + " " + name + args["node"] + ")", "pos": parseInt(args["pos"]) }
+    }
+    return { "node": "(optmget " + node + " " + name + ")", "pos": pos }
 }
 
 method parseExpr(array<string> tokens, integer pos, integer minPrec): map<string, string> {
@@ -141,8 +161,18 @@ method parseExprWith(array<string> tokens, integer pos, integer minPrec, bool ca
         }
         var op = tokVal(tokens[p])
         var right = parseExprWith(tokens, p + 1, prec + 1, cascading)
-        node = "(" + op + " " + node + " " + right["node"] + ")"
+        var head = op
+        if (op == "??") {
+            head = "coalesce"
+        }
+        node = "(" + head + " " + node + " " + right["node"] + ")"
         p = parseInt(right["pos"])
+    }
+    if (minPrec == 0 && isSym(tokens, p, "?")) {
+        var thenE = parseExprWith(tokens, p + 1, 0, cascading)
+        var colonPos = expectSym(tokens, parseInt(thenE["pos"]), ":")
+        var elseE = parseExprWith(tokens, colonPos, 0, cascading)
+        return { "node": "(tern " + node + " " + thenE["node"] + " " + elseE["node"] + ")", "pos": parseInt(elseE["pos"]) }
     }
     return { "node": node, "pos": p }
 }

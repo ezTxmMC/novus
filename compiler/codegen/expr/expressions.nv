@@ -59,6 +59,15 @@ method genSpecial(string node, string head, map<string, string> prog, map<string
     if (head == "casc") {
         return genCascade(node, prog, ctx, locals)
     }
+    if (head == "coalesce") {
+        return genCoalesce(node, prog, ctx, locals)
+    }
+    if (head == "tern") {
+        return genTernary(node, prog, ctx, locals)
+    }
+    if (head == "optmget" || head == "optmcall" || head == "optidx") {
+        return genOptional(node, head, prog, ctx, locals)
+    }
     if (head == "await") {
         return "nv_await(" + genExpr(nodeChild(node, 1), prog, ctx, locals) + ")"
     }

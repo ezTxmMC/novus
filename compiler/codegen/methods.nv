@@ -40,6 +40,10 @@ method deprecationCode(string m, string indent, string flagName): string {
 method bindArrayParams(string m, string indent, map<string, string> locals): string {
     var params = paramsNode(m)
     var out = ""
+    var qual = ""
+    if (locals.has("volatile:")) {
+        qual = "volatile "
+    }
     var i = 1
     var paramsCount = nodeCount(params)
     while (i < paramsCount) {
@@ -47,7 +51,7 @@ method bindArrayParams(string m, string indent, map<string, string> locals): str
         var ptype = nodeChild(p, 1)
         var pname = nodeChild(p, 2)
         var src = "(n > " + (i - 1) + " ? args[" + (i - 1) + "] : nv_nil)"
-        out = out + indent + "nv l_" + pname + " = " + coerceCode(src, ptype) + ";" + nl()
+        out = out + indent + "nv " + qual + "l_" + pname + " = " + coerceCode(src, ptype) + ";" + nl()
         locals[pname] = "l_" + pname
         i = i + 1
     }
@@ -149,12 +153,18 @@ method paramPrologue(string param, integer index, map<string, string> locals): s
     if (isFloatLocal(locals, pname)) {
         return "    double l_" + pname + " = nv_as_double(" + arg + ");" + nl()
     }
+    if (locals.has("volatile:")) {
+        return "    nv volatile l_" + pname + " = " + coerceCode(arg, nodeChild(param, 1)) + ";" + nl()
+    }
     return "    nv l_" + pname + " = " + coerceCode(arg, nodeChild(param, 1)) + ";" + nl()
 }
 
 method genFreeMethodBody(string m, string cname, map<string, string> prog): string {
     var ctx = freeMethodContext(m)
     var locals = freeMethodLocals(m, prog, ctx, [])
+    if (hasTryOrDefer(nodeChild(m, 5))) {
+        locals["volatile:"] = "1"
+    }
     var descriptor = rawDescriptor(prog, methodName(m), arityOf(m))
     if (descriptor != "") {
         return genWorkerMethod(m, cname, descriptor, prog, ctx, locals)

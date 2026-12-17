@@ -76,7 +76,8 @@ method loadFile(string path, string root, string importedFrom, map<string, strin
         loaded["userpkg:" + qualifier] = "1"
         out.append("(userpkg " + qualifier + ")")
     }
-    addDecls(decls, dir, root, qualifier, fileLabel(path), loaded, out, modules)
+    var isEntry = loaded.has("main") && loaded["main"] == key
+    addDeclsFor(decls, dir, root, qualifier, fileLabel(path), loaded, out, modules, isEntry)
     return 0
 }
 
@@ -144,6 +145,7 @@ method loadProgramApp(string mainFile, map<string, string> modules, map<string, 
         var entryCode = nvhEntryMain(mainFile, appOpts)
         addDecls(parseFile(entryCode, fileLabel(mainFile) + "#entry"), ".", "", "", "command line", loaded, decls, modules)
     }
+    decls = finalizeTopLevel(decls)
     for (key in loaded) {
         if (key == "main" || key.startsWith("userpkg:") || key.startsWith("std:")) {
             continue

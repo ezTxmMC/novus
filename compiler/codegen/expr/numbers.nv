@@ -35,6 +35,9 @@ method genFloat(string node, map<string, string> prog, map<string, string> ctx, 
     if (head == "neg") {
         return "(-" + genFloat(nodeChild(node, 1), prog, ctx, locals) + ")"
     }
+    if (head == "tern") {
+        return "(" + genCondition(nodeChild(node, 1), prog, ctx, locals) + " ? " + genFloatOperand(nodeChild(node, 2), prog, ctx, locals) + " : " + genFloatOperand(nodeChild(node, 3), prog, ctx, locals) + ")"
+    }
     if (head == "call" || head == "mcall") {
         return genTypedCall(node, KIND_FLOAT, prog, ctx, locals)
     }
@@ -88,6 +91,9 @@ method genInt(string node, map<string, string> prog, map<string, string> ctx, ma
     }
     if (head == "neg") {
         return "nv_ineg(" + genInt(nodeChild(node, 1), prog, ctx, locals) + ")"
+    }
+    if (head == "tern") {
+        return "(" + genCondition(nodeChild(node, 1), prog, ctx, locals) + " ? " + genInt(nodeChild(node, 2), prog, ctx, locals) + " : " + genInt(nodeChild(node, 3), prog, ctx, locals) + ")"
     }
     if (head == "call" || head == "mcall") {
         return genTypedCall(node, KIND_INT, prog, ctx, locals)

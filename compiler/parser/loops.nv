@@ -15,18 +15,79 @@ method parseWhile(array<string> tokens, integer pos): map<string, string> {
     return { "node": "(while " + condition["node"] + " " + body["node"] + ")", "pos": parseInt(body["pos"]) }
 }
 
-// for (name in expr) { ... }
+// for (name in expr), for (k, v in expr), for (i in start..end), for (i in start..=end)
 method parseFor(array<string> tokens, integer pos): map<string, string> {
     var p = expectSym(tokens, pos + 1, "(")
     p = expectIdent(tokens, p, "loop variable name")
     var loopVar = tokVal(tokens[p - 1])
+    if (isSym(tokens, p, ",")) {
+        return parseForPair(tokens, p + 1, loopVar)
+    }
+    if (isKw(tokens, p, "in") == false) {
+        fail("expected 'in' in for loop but found " + describe(tokens, p), posOf(tokens, p))
+    }
+    var firstExpr = parseExprWith(tokens, p + 1, 0, false)
+    var after = parseInt(firstExpr["pos"])
+    if (isSym(tokens, after, "..")) {
+        return parseForRange(tokens, after + 1, loopVar, firstExpr["node"])
+    }
+    p = expectSym(tokens, after, ")")
+    var body = parseBlock(tokens, p)
+    return { "node": "(forin " + loopVar + " " + firstExpr["node"] + " " + body["node"] + ")", "pos": parseInt(body["pos"]) }
+}
+
+method parseForPair(array<string> tokens, integer pos, string keyVar): map<string, string> {
+    var p = expectIdent(tokens, pos, "value variable name")
+    var valVar = tokVal(tokens[p - 1])
     if (isKw(tokens, p, "in") == false) {
         fail("expected 'in' in for loop but found " + describe(tokens, p), posOf(tokens, p))
     }
     var iterable = parseExpr(tokens, p + 1, 0)
     p = expectSym(tokens, parseInt(iterable["pos"]), ")")
     var body = parseBlock(tokens, p)
-    return { "node": "(forin " + loopVar + " " + iterable["node"] + " " + body["node"] + ")", "pos": parseInt(body["pos"]) }
+    return { "node": "(forin2 " + keyVar + " " + valVar + " " + iterable["node"] + " " + body["node"] + ")", "pos": parseInt(body["pos"]) }
+}
+
+method parseForRange(array<string> tokens, integer pos, string loopVar, string startNode): map<string, string> {
+    var inclusive = "0"
+    var p = pos
+    if (isSym(tokens, p, "=")) {
+        inclusive = "1"
+        p = p + 1
+    }
+    var endExpr = parseExpr(tokens, p, 0)
+    p = expectSym(tokens, parseInt(endExpr["pos"]), ")")
+    var body = parseBlock(tokens, p)
+    return { "node": "(forrange " + loopVar + " " + startNode + " " + endExpr["node"] + " " + inclusive + " " + body["node"] + ")", "pos": parseInt(body["pos"]) }
+}
+
+// try { ... } catch [(err)] { ... }
+method parseTry(array<string> tokens, integer pos): map<string, string> {
+    var tryBlock = parseBlock(tokens, pos + 1)
+    var p = parseInt(tryBlock["pos"])
+    if (isKw(tokens, p, "catch") == false) {
+        fail("expected 'catch' after 'try' block but found " + describe(tokens, p), posOf(tokens, p))
+    }
+    p = p + 1
+    var errName = "_"
+    if (isSym(tokens, p, "(")) {
+        p = expectIdent(tokens, p + 1, "catch variable name")
+        errName = tokVal(tokens[p - 1])
+        p = expectSym(tokens, p, ")")
+    }
+    var catchBlock = parseBlock(tokens, p)
+    return { "node": "(try " + tryBlock["node"] + " " + errName + " " + catchBlock["node"] + ")", "pos": parseInt(catchBlock["pos"]) }
+}
+
+// defer { ... } or defer stmt
+method parseDefer(array<string> tokens, integer pos): map<string, string> {
+    if (isSym(tokens, pos + 1, "{")) {
+        var blk = parseBlock(tokens, pos + 1)
+        return { "node": "(defer " + blk["node"] + ")", "pos": parseInt(blk["pos"]) }
+    }
+    var at = posOf(tokens, pos + 1)
+    var stmt = parseStatement(tokens, pos + 1)
+    return { "node": "(defer (block (at " + at + " " + stmt["node"] + ")))", "pos": parseInt(stmt["pos"]) }
 }
 
 private final DEFAULT_LOCK = "-"

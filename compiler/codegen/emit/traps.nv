@@ -1,0 +1,97 @@
+package emit
+
+import ast
+import parser
+
+// Trap (`try`/`catch`) and `defer` unwind bookkeeping for codegen.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+method hasTryOrDefer(string node): bool {
+    return node.contains("(try ") || node.contains("(defer ")
+}
+
+method nextCtrlId(map<string, string> ctx): integer {
+    var count = 0
+    if (ctx.has("ctrlid")) {
+        count = parseInt(ctx["ctrlid"])
+    }
+    ctx["ctrlid"] = intToStr(count + 1)
+    return count
+}
+
+method trapHeld(map<string, string> ctx): string {
+    if (ctx.has("traps")) {
+        return ctx["traps"]
+    }
+    return ""
+}
+
+method trapLoopHeld(map<string, string> ctx): string {
+    if (ctx.has("traploop")) {
+        return ctx["traploop"]
+    }
+    return ""
+}
+
+// Restores `nv_trap` to the trap active at `outer` before a jump (`return`,
+// `break` or `continue`) leaves one or more `try` or `defer` frames.
+method trapUnwind(string held, string outer): string {
+    if (held == "" || held == outer) {
+        return ""
+    }
+    var names = held.split(" ")
+    var keep = 0
+    if (outer != "") {
+        keep = outer.split(" ").length()
+    }
+    if (keep >= names.length()) {
+        return ""
+    }
+    return "nv_trap = " + names[keep] + "; "
+}
+
+method deferDepth(map<string, string> ctx): integer {
+    if (ctx.has("defdepth")) {
+        return parseInt(ctx["defdepth"])
+    }
+    return 0
+}
+
+method deferLoopDepth(map<string, string> ctx): integer {
+    if (ctx.has("defloop")) {
+        return parseInt(ctx["defloop"])
+    }
+    return 0
+}
+
+// Emits active defer cleanups from innermost frame down to `stopDepth` (LIFO).
+method deferUnwind(map<string, string> ctx, integer stopDepth): string {
+    var out = ""
+    var d = deferDepth(ctx) - 1
+    while (d >= stopDepth) {
+        if (ctx.has("defcode:" + d)) {
+            out = out + ctx["defcode:" + d]
+        }
+        d = d - 1
+    }
+    return out
+}
+
+// Does `block` directly contain any `(defer ...)` statement?
+method blockHasDirectDefer(string block): bool {
+    var i = 1
+    var count = nodeCount(block)
+    while (i < count) {
+        var stmt = nodeChild(block, i)
+        if (nodeHead(stmt) == "at") {
+            stmt = nodeChild(stmt, 2)
+        }
+        if (isList(stmt) && nodeHead(stmt) == "defer") {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}

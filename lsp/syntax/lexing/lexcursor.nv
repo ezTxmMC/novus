@@ -9,7 +9,9 @@ private final LEXING_BACKSLASH = "\\"
 private final LEXING_NEWLINE_BYTE = 10
 private final LEXING_CARRIAGE_RETURN_BYTE = 13
 private final LEXING_SPACE_BYTE = 32
+private final LEXING_BANG_BYTE = 33
 private final LEXING_QUOTE_BYTE = 34
+private final LEXING_HASH_BYTE = 35
 private final LEXING_DOLLAR_BYTE = 36
 private final LEXING_STAR_BYTE = 42
 private final LEXING_DOT_BYTE = 46
@@ -35,10 +37,11 @@ private final LEXING_ESCAPE_TAB = 116
 private final LEXING_ESCAPE_RETURN = 114
 private final LEXING_ESCAPE_NUL = 48
 private final LEXING_NON_ASCII_START = 128
-private final LEXING_PUNCT_CHARS = "{}()[]:;,.+-*/%=<>!@&|^"
-private final LEXING_DOUBLE_OP_STARTS = "=!<>&|"
+private final LEXING_PUNCT_CHARS = "{}()[]:;,.+-*/%=<>!@&|^?"
+private final LEXING_DOUBLE_OP_STARTS = "=!<>&|+-*/%?"
 private final LEXING_DOUBLE_OPS = { "==": true, "!=": true, "<=": true, ">=": true, "&&": true, "||": true,
-    "=>": true, "=<": true, "<<": true, ">>": true }
+    "=>": true, "=<": true, "<<": true, ">>": true, "+=": true, "-=": true, "*=": true, "/=": true,
+    "%=": true, "??": true, "?.": true }
 
 method lexingIsDigit(integer code): bool {
     return code >= LEXING_DIGIT_ZERO && code <= LEXING_DIGIT_NINE

@@ -1,0 +1,201 @@
+package main
+
+// Range loops, indexed/key-value loops, try/catch/throw, and defer.
+
+define class AppError {
+    integer code
+    string reason
+
+    construct(integer code, string reason) {
+        this.code = code
+        this.reason = reason
+    }
+}
+
+var trace = []
+
+method testRangesAndPairs() {
+    var sum = 0
+    for (i in 0..5) {
+        sum += i
+    }
+    var inc = 0
+    for (i in 1..=5) {
+        inc += i
+    }
+    var neg = []
+    for (i in -2..=1) {
+        neg.append("" + i)
+    }
+    var emptyCount = 0
+    for (i in 5..3) {
+        emptyCount += 1
+    }
+    var negText = neg.join(",")
+    println "range:${sum}:${inc}:${negText}:${emptyCount}"
+
+    var words = ["zero", "one", "two"]
+    var arrPairs = []
+    for (i, w in words) {
+        arrPairs.append("${i}=${w}")
+    }
+    var dict = {"b": 2, "a": 1, "c": 3}
+    var mapPairs = []
+    for (k, v in dict) {
+        mapPairs.append("${k}:${v}")
+    }
+    var strPairs = []
+    for (i, ch in "xy") {
+        strPairs.append("${i}:${ch}")
+    }
+    // Unboxed local int buffer with for (i, v in buf)
+    var buf = [10, 20, 30]
+    var weighted = 0
+    for (i, v in buf) {
+        weighted += (i + 1) * v
+    }
+    var aText = arrPairs.join(",")
+    var mText = mapPairs.join(",")
+    var sText = strPairs.join(",")
+    println "pairs:${aText}|${mText}|${sText}|${weighted}"
+}
+
+method risky(integer mode): string {
+    defer trace.append("risky-defer")
+    if (mode == 1) {
+        throw "plain-error"
+    }
+    if (mode == 2) {
+        throw AppError(404, "not found")
+    }
+    if (mode == 3) {
+        var xs = [1, 2]
+        return "" + xs[99]
+    }
+    return "ok"
+}
+
+method returnWithDefer(): integer {
+    var x = 10
+    defer {
+        trace.append("d1:" + x)
+        x = 99
+    }
+    defer trace.append("d2:" + x)
+    x = 20
+    return x
+}
+
+method earlyReturnDefer(bool early): string {
+    defer trace.append("always")
+    if (early) {
+        return "early"
+    }
+    defer trace.append("late")
+    return "full"
+}
+
+method tryReturn(bool failNow): string {
+    try {
+        if (failNow) {
+            throw "boom"
+        }
+        return "returned-from-try"
+    } catch (e) {
+        return "caught:" + e
+    }
+}
+
+method testTryCatchAndDefer() {
+    trace = []
+    try {
+        println "ok:${risky(0)}"
+    } catch (e) {
+        println "unexpected:${e}"
+    }
+    var t0 = trace.join(",")
+    println "t0:${t0}"
+
+    trace = []
+    var state = 0
+    try {
+        state = 1
+        risky(1)
+        state = 2
+    } catch (e) {
+        println "t1:${e}:state=${state}"
+    }
+    var t1d = trace.join(",")
+    println "t1d:${t1d}"
+
+    trace = []
+    try {
+        risky(2)
+    } catch (err) {
+        println "t2:${err.code()}:${err.reason()}"
+    }
+    var t2d = trace.join(",")
+    println "t2d:${t2d}"
+
+    // Unnamed catch + runtime out-of-bounds panic
+    trace = []
+    var caughtOob = false
+    try {
+        risky(3)
+    } catch {
+        caughtOob = true
+    }
+    var t3d = trace.join(",")
+    println "t3:${caughtOob}:${t3d}"
+
+    // Nested try/catch with rethrow from catch
+    try {
+        try {
+            throw "inner"
+        } catch (e) {
+            throw "wrapped:" + e
+        }
+    } catch (outer) {
+        println "t4:${outer}"
+    }
+
+    // Returning out of try must restore outer trap
+    try {
+        println "t5:${tryReturn(false)}:${tryReturn(true)}"
+        throw "outer-still-works"
+    } catch (e) {
+        println "t6:${e}"
+    }
+
+    // Defer LIFO, return-value evaluation before defer, early return
+    trace = []
+    var r = returnWithDefer()
+    var dretText = trace.join(",")
+    println "dret:${r}:${dretText}"
+
+    trace = []
+    var e1 = earlyReturnDefer(true)
+    var e2 = earlyReturnDefer(false)
+    var dearlyText = trace.join(",")
+    println "dearly:${e1}:${e2}:${dearlyText}"
+
+    // Loop defer with continue and break
+    var loopLog = []
+    for (i in 0..4) {
+        defer loopLog.append("d" + i)
+        if (i == 1) {
+            continue
+        }
+        if (i == 2) {
+            break
+        }
+        loopLog.append("b" + i)
+    }
+    var dloopText = loopLog.join(",")
+    println "dloop:${dloopText}"
+}
+
+method main() {
+    testRangesAndPairs()
+    testTryCatchAndDefer()
+}

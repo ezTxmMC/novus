@@ -92,3 +92,69 @@ define class ScanningTypes {
         return token.isPunct(")") || token.isPunct("=") || token.isPunct("{") || token.isPunct("}") || token.isPunct(";")
     }
 }
+
+private final SCANNING_ASSIGN_OPS = { "=": true, "+=": true, "-=": true, "*=": true, "/=": true, "%=": true }
+
+method scanningIsAssignPunct(ScanningCursor cursor, integer index): bool {
+    return cursor.isKind(index, TokenKind.Punct) && SCANNING_ASSIGN_OPS.has(cursor.tokens[index].value)
+}
+
+method scanningForSecondVar(ScanningWalker walker, integer first): integer {
+    if (first >= 0 && walker.cursor.isPunct(first + 1, ",") && walker.cursor.isIdent(first + 2)) {
+        return first + 2
+    }
+    return -1
+}
+
+method scanningWalkTry(ScanningWalker walker) {
+    walker.pos = walker.pos + 1
+    walker.control.body("try")
+    if (walker.cursor.isKeyword(walker.pos, "catch") == false) {
+        walker.report(walker.cursor.spanAt(walker.pos), "expected-token", "expected 'catch' after 'try' block")
+        return
+    }
+    walker.pos = walker.pos + 1
+    var errIndex = -1
+    var closeEnd = walker.cursor.tokens[walker.pos - 1].end
+    if (walker.cursor.isPunct(walker.pos, "(")) {
+        var close = walker.cursor.matchingClose(walker.pos)
+        if (close < 0) {
+            walker.report(walker.cursor.spanAt(walker.pos), "unterminated-list", "unterminated '(': the closing bracket is missing")
+            walker.pos = walker.cursor.limit
+            return
+        }
+        if (walker.cursor.isIdent(walker.pos + 1)) {
+            errIndex = walker.pos + 1
+        }
+        closeEnd = walker.cursor.tokens[close].end
+        walker.pos = close + 1
+    }
+    if (walker.cursor.isPunct(walker.pos, "{") == false) {
+        walker.control.body("catch")
+        return
+    }
+    walker.scopes.push()
+    if (errIndex >= 0) {
+        walker.scopes.declare(walker.cursor.tokens[errIndex].text, walker.cursor.spanAt(errIndex), "", "local", Span(-1, -1), closeEnd)
+    }
+    walker.control.walkBlockBody()
+}
+
+method scanningWalkDefer(ScanningWalker walker) {
+    walker.pos = walker.pos + 1
+    if (walker.cursor.isPunct(walker.pos, "{")) {
+        walker.control.walkBlock()
+        return
+    }
+    if (walker.cursor.has(walker.pos)) {
+        walker.control.walkLoneStatement()
+    }
+}
+
+method scanningReportBadMember(ScanningCursor cursor, array<ScanningProblem> problems, integer nameIndex) {
+    if (cursor.isKind(nameIndex, TokenKind.Keyword)) {
+        problems.append(ScanningProblem(cursor.spanAt(nameIndex), "keyword-as-name", "expected member name after '.' but found keyword " + cursor.describeAt(nameIndex), false))
+        return
+    }
+    problems.append(ScanningProblem(cursor.spanAt(nameIndex - 1), "expected-token", "expected member name after '.'", false))
+}

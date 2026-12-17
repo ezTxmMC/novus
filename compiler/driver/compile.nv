@@ -1,5 +1,6 @@
 package driver
 
+import crypto
 import os
 import path
 
@@ -258,6 +259,42 @@ method buildThroughCache(string code, string output, map<string, string> options
 method execProgram(string exe, array<string> args, bool replace): integer native "nv_exec_program"
 
 method runCommand(string source, array<string> arguments): integer {
+    return runCommandAt(source, arguments, optionStart(arguments))
+}
+
+method runDirectCommand(string source, array<string> arguments): integer {
+    return runCommandAt(source, arguments, 1)
+}
+
+// novusc -e '<code>' [args...]: runs an inline snippet through the run cache.
+method evalCommand(array<string> arguments): integer {
+    if (arguments.length() < 2) {
+        eprintln "usage: novusc -e '<code>' [args...]"
+        return 1
+    }
+    var snippet = arguments[1]
+    if (snippet.endsWith("\n") == false) {
+        snippet = snippet + "\n"
+    }
+    var key = crypto.hex(crypto.sha256(snippet)).substring(0, KEY_LENGTH)
+    var directory = cacheDirectory()
+    if (directory != "") {
+        os.mkdir(directory)
+        if (os.isDir(directory)) {
+            var cachedSrc = path.join(directory, "eval-" + key + ".nv")
+            if (os.isFile(cachedSrc) || tryWriteFile(cachedSrc, snippet)) {
+                return runCommandAt(cachedSrc, arguments, 2)
+            }
+        }
+    }
+    var tempFile = path.join(os.temp(), "novus-eval-" + os.pid() + "-" + key + ".nv")
+    writeFile(tempFile, snippet)
+    var rc = runCommandAt(tempFile, arguments, 2)
+    removeFile(tempFile)
+    return rc
+}
+
+method runCommandAt(string source, array<string> arguments, integer argStart): integer {
     var options = {}
     options["--opt"] = runOptimization()
     if (fileExists(source) == false) {
@@ -265,7 +302,7 @@ method runCommand(string source, array<string> arguments): integer {
         exit(1)
     }
     var runArgs = []
-    var i = optionStart(arguments)
+    var i = argStart
     if (isComponentName(source)) {
         while (i < arguments.length()) {
             var a = arguments[i]

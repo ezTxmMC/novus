@@ -35,6 +35,7 @@ method inferIntLocals(array<string> names, array<string> values, map<string, str
             loopInts.remove(lv)
         }
     }
+    var rangeInts = seedRangeVars(flags, names, parameters, prog, ctx, view)
     var changed = true
     var rounds = 0
     while (changed && rounds < MAX_KIND_ROUNDS) {
@@ -55,7 +56,34 @@ method inferIntLocals(array<string> names, array<string> values, map<string, str
     for (lv in loopInts.keys()) {
         loopKinds[lv] = KIND_INT
     }
+    for (rv in rangeInts.keys()) {
+        loopKinds[rv] = KIND_INT
+    }
     return ints
+}
+
+// Marks `for (i in a..b)` loop variables as unboxed integers when never
+// reassigned, shadowed by parameters/forin loops, or bound globally.
+method seedRangeVars(map<string, string> flags, array<string> names, map<string, string> parameters, map<string, string> prog, map<string, string> ctx, map<string, string> view): map<string, string> {
+    var assigned = {}
+    for (name in names) {
+        assigned[name] = "1"
+    }
+    var out = {}
+    for (key in flags.keys()) {
+        if (key.startsWith("range:") == false) {
+            continue
+        }
+        var rv = key.substring(6, key.length())
+        if (assigned.has(rv) || parameters.has(rv) || flags.has("forin:" + rv)) {
+            continue
+        }
+        if (isFreeOfOuterBinding(rv, prog, ctx)) {
+            out[rv] = "1"
+            markInt(view, rv)
+        }
+    }
+    return out
 }
 
 method isFreeOfOuterBinding(string name, map<string, string> prog, map<string, string> ctx): bool {
@@ -207,8 +235,9 @@ method dropNonFloats(array<string> names, array<string> values, map<string, stri
 // `returnKinds` receives the kind of every `return` of the body (a bare return
 // has none), which workers.nv decides the result of an unboxed worker by.
 method markLocalKinds(string body, string params, bool unboxParams, map<string, string> prog, map<string, string> ctx, map<string, string> locals, array<string> returnKinds) {
-    // C written in the method assigns to its variables as values: none is unboxed
-    if (hasCBlock(body)) {
+    // C written in the method assigns to its variables as values; try/defer uses
+    // setjmp/longjmp so locals stay boxed and volatile.
+    if (hasCBlock(body) || hasTryOrDefer(body)) {
         return
     }
     var names = []

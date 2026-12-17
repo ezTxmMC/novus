@@ -11,6 +11,9 @@ method lex(string source, string file): array<string> {
     var n = source.length()
     var line = 1
     var pos = file + ":1"
+    if (twoChars(source, 0) == "#!") {
+        i = skipLineComment(source, 0)
+    }
     while (i < n) {
         var c = source.charAt(i)
         if (c == NEWLINE) {

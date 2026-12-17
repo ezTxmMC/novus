@@ -5,16 +5,16 @@ import "novus/lsp/syntax/lexing"
 
 method checkKeywords() {
     var words = keywordWords()
-    expectInt("keywords/count", 19, words.length())
+    expectInt("keywords/count", 24, words.length())
     var all = true
     for (word in words) {
         all = all && isKeywordWord(word)
     }
     expectTrue("keywords/all-recognised", all)
-    expectEqual("keywords/list", "package import method var println print eprintln private final return if else while for in true false break continue", words.join(" "))
+    expectEqual("keywords/list", "package import method var println print eprintln private final return if else while for in true false null break continue try catch throw defer", words.join(" "))
     words.append("extra")
-    expectInt("keywords/copy-is-detached", 19, keywordWords().length())
-    var contextual = ["define", "class", "enum", "interface", "annotation", "abstract", "construct", "based", "this", "null", "async", "await", "thread", "virtual", "sync", "native", "variadic", "get", "set"]
+    expectInt("keywords/copy-is-detached", 24, keywordWords().length())
+    var contextual = ["define", "class", "enum", "interface", "annotation", "abstract", "construct", "based", "this", "async", "await", "thread", "virtual", "sync", "native", "variadic", "get", "set"]
     var none = true
     for (word in contextual) {
         none = none && isKeywordWord(word) == false
@@ -24,7 +24,7 @@ method checkKeywords() {
 
 method checkWordsAndLiterals() {
     expectEqual("words/keyword-and-ident", "K:var I:x P:= N:1", lex("var x = 1"))
-    expectEqual("words/contextual-are-idents", "I:define I:class K:print K:true I:null I:this", lex("define class print true null this"))
+    expectEqual("words/contextual-are-idents", "I:define I:class K:print K:true K:null I:this", lex("define class print true null this"))
     expectEqual("words/underscore-digits", "I:_a1 I:B2_", lex("_a1 B2_"))
     expectEqual("numbers/hex", "N:0xFF=255 N:0Xff=255 N:0x1f=31", lex("0xFF 0Xff 0x1f"))
     expectEqual("numbers/hex-wraps-like-the-compiler", "N:0xFFFFFFFFFFFFFFFF=-1", lex("0xFFFFFFFFFFFFFFFF"))
@@ -36,9 +36,9 @@ method checkWordsAndLiterals() {
 }
 
 method checkOperators() {
-    expectEqual("operators/two-char", "P:== P:!= P:<= P:>= P:&& P:|| P:<< P:>>", lex("== != <= >= && || << >>"))
+    expectEqual("operators/two-char", "P:== P:!= P:<= P:>= P:&& P:|| P:<< P:>> P:+= P:-= P:*= P:/= P:%= P:?? P:?.", lex("== != <= >= && || << >> += -= *= /= %= ?? ?."))
     expectEqual("operators/arrows-are-comparisons", "P:=>=>= P:=<=<=", lex("=> =<"))
-    expectEqual("operators/single", "P:{ P:} P:( P:) P:[ P:] P:: P:; P:, P:. P:+ P:- P:* P:/ P:% P:= P:< P:> P:! P:@ P:& P:| P:^", lex("{ } ( ) [ ] : ; , . + - * / % = < > ! @ & | ^"))
+    expectEqual("operators/single", "P:{ P:} P:( P:) P:[ P:] P:: P:; P:, P:. P:+ P:- P:* P:/ P:% P:= P:< P:> P:! P:@ P:& P:| P:^ P:?", lex("{ } ( ) [ ] : ; , . + - * / % = < > ! @ & | ^ ?"))
     expectEqual("operators/shifts-win-over-generics", "I:a P:<< I:b I:c P:>> I:d", lex("a<<b c>>d"))
     expectEqual("operators/generic-close-fuses-with-equals", "I:array P:< I:integer P:>= P:[ P:]", lex("array<integer>= []"))
     expectEqual("operators/equals-minus", "I:x P:= P:- N:1", lex("x=-1"))
@@ -46,7 +46,7 @@ method checkOperators() {
 }
 
 method checkUnknownBytes() {
-    expectEqual("unknown/ascii", "I:a U:# I:b U:$ U:? U:' U:~ U:\\ U:`", lex("a#b $?'~\\`"))
+    expectEqual("unknown/ascii", "I:a U:# I:b U:$ U:' U:~ U:\\ U:`", lex("a#b $'~\\`"))
     expectEqual("unknown/non-ascii-run-is-one-token", "K:var U:ä P:= N:3", lex("var ä = 3"))
     expectEqual("unknown/two-runs", "U:éñ I:x U:€", lex("éñ x €"))
     var lexed = lexText("a#é")

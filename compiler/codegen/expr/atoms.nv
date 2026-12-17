@@ -89,6 +89,9 @@ method genAtom(string node, map<string, string> prog, map<string, string> ctx, m
     if (node == "false") {
         return "nv_bool(0)"
     }
+    if (node == "null") {
+        return "nv_nil"
+    }
     if (isNumberAtom(node)) {
         return genNumberLiteral(node)
     }

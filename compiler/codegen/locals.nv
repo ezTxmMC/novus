@@ -20,6 +20,9 @@ final INDENT_STEP = "    "
 // them out again at its end. Copying the whole map for every block made a
 // method with many locals and many blocks quadratic.
 method genBlock(string block, string indent, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    if (blockHasDirectDefer(block)) {
+        return genDeferBlock(block, indent, prog, ctx, locals)
+    }
     var blockVars = {}
     var parts = []
     var i = 1
@@ -38,12 +41,109 @@ method genBlock(string block, string indent, map<string, string> prog, map<strin
     return joinParts(parts)
 }
 
+method predeclareBlockLocals(string block, string indent, map<string, string> locals, map<string, string> blockVars): string {
+    var out = ""
+    var i = 1
+    var count = nodeCount(block)
+    while (i < count) {
+        var stmt = nodeChild(block, i)
+        if (nodeHead(stmt) == "at") {
+            stmt = nodeChild(stmt, 2)
+        }
+        if (isList(stmt)) {
+            var head = nodeHead(stmt)
+            var name = ""
+            if (head == "var" && nodeCount(stmt) > 1) {
+                name = nodeChild(stmt, 1)
+            }
+            if (head == "tvar" && nodeCount(stmt) > 2) {
+                name = nodeChild(stmt, 2)
+            }
+            if (name != "" && blockVars.has(name) == false) {
+                blockVars[name] = LOCAL_SHADOWS
+                if (locals.has(name) == false) {
+                    blockVars[name] = LOCAL_NEW
+                }
+                locals[name] = "l_" + name
+                out = out + indent + "nv volatile l_" + name + " = nv_nil;" + nl()
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+method genDeferBlock(string block, string indent, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    var id = nextCtrlId(ctx)
+    var blockVars = {}
+    var inner = indent + INDENT_STEP
+    var out = indent + "{" + nl()
+    out = out + predeclareBlockLocals(block, inner, locals, blockVars)
+    var defBodies = []
+    var flagNames = []
+    var i = 1
+    var count = nodeCount(block)
+    while (i < count) {
+        var stmt = nodeChild(block, i)
+        if (nodeHead(stmt) == "at") {
+            stmt = nodeChild(stmt, 2)
+        }
+        if (isList(stmt) && nodeHead(stmt) == "defer") {
+            var flag = "nv_df" + nextCtrlId(ctx)
+            flagNames.append(flag)
+            defBodies.append(nodeChild(stmt, 1))
+            out = out + inner + "int volatile " + flag + " = 0;" + nl()
+        }
+        i = i + 1
+    }
+    var cleanupParts = []
+    var k = defBodies.length() - 1
+    while (k >= 0) {
+        var flag = flagNames[k]
+        var dbody = genBlock(defBodies[k], inner + INDENT_STEP, prog, ctx, locals)
+        cleanupParts.append(inner + "if (" + flag + ") {" + nl() + inner + INDENT_STEP + flag + " = 0;" + nl() + dbody + inner + "}" + nl())
+        k = k - 1
+    }
+    var cleanup = joinParts(cleanupParts)
+    var depth = deferDepth(ctx)
+    var outerTraps = trapHeld(ctx)
+    var outerTrapVar = "nv_dto" + id
+    ctx["defdepth"] = intToStr(depth + 1)
+    ctx["defcode:" + depth] = cleanup
+    ctx["defqueue:" + depth] = flagNames.join(" ")
+    ctx["defpos:" + depth] = "0"
+    if (outerTraps == "") {
+        ctx["traps"] = outerTrapVar
+    } else {
+        ctx["traps"] = outerTraps + " " + outerTrapVar
+    }
+    out = out + inner + "jmp_buf nv_djb" + id + ";" + nl()
+    out = out + inner + "jmp_buf *" + outerTrapVar + " = nv_trap;" + nl()
+    out = out + inner + "int nv_dvd" + id + " = nv_visit_depth;" + nl()
+    out = out + inner + "int volatile nv_derr" + id + " = 0;" + nl()
+    out = out + inner + "nv_trap = &nv_djb" + id + ";" + nl()
+    out = out + inner + "if (setjmp(nv_djb" + id + ") == 0) {" + nl()
+    out = out + genBlockSlice(block, 1, inner + INDENT_STEP, prog, ctx, locals, blockVars)
+    out = out + inner + INDENT_STEP + "nv_trap = " + outerTrapVar + ";" + nl()
+    out = out + inner + "} else {" + nl()
+    out = out + inner + INDENT_STEP + "nv_trap = " + outerTrapVar + ";" + nl()
+    out = out + inner + INDENT_STEP + "nv_visit_depth = nv_dvd" + id + ";" + nl()
+    out = out + inner + INDENT_STEP + "nv_derr" + id + " = 1;" + nl()
+    out = out + inner + "}" + nl()
+    ctx["traps"] = outerTraps
+    ctx["defdepth"] = intToStr(depth)
+    out = out + cleanup
+    out = out + inner + "if (nv_derr" + id + ") { nv_rethrow(); }" + nl()
+    forgetBlockLocals(locals, blockVars)
+    return out + indent + "}" + nl()
+}
+
 // Loop-body class-guard specialization: hoists a single `nv_is_obj_of` check
 // for 1..4 class-guessed locals that are accessed at least twice in a leaf
 // loop body, turning repeated field/method accesses into direct slot loads and
 // stores while preserving exact dynamic behavior in the fallback branch.
 method genLoopBlock(string block, string indent, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
-    if (isTypedContext(ctx) == false || hasCBlock(block)) {
+    if (isTypedContext(ctx) == false || hasCBlock(block) || hasTryOrDefer(block)) {
         return genBlock(block, indent, prog, ctx, locals)
     }
     var blockVars = {}
@@ -140,7 +240,7 @@ method tailHasLoop(string block, integer from): bool {
     var count = nodeCount(block)
     while (i < count) {
         var child = nodeChild(block, i)
-        if (child.contains("(while ") || child.contains("(forin ")) {
+        if (child.contains("(while ") || child.contains("(forin ") || child.contains("(forin2 ") || child.contains("(forrange ")) {
             return true
         }
         i = i + 1
@@ -177,7 +277,13 @@ method nodeWritesVar(string node, string name): bool {
     if (head == "str" || head == "craw") {
         return false
     }
-    if ((head == "var" || head == "assign" || head == "forin") && nodeCount(node) > 1 && nodeChild(node, 1) == name) {
+    if ((head == "var" || head == "assign" || head == "forin" || head == "forrange") && nodeCount(node) > 1 && nodeChild(node, 1) == name) {
+        return true
+    }
+    if (head == "forin2" && nodeCount(node) > 2 && (nodeChild(node, 1) == name || nodeChild(node, 2) == name)) {
+        return true
+    }
+    if (head == "try" && nodeCount(node) > 2 && nodeChild(node, 2) == name) {
         return true
     }
     if (head == "tvar" && nodeCount(node) > 2 && nodeChild(node, 2) == name) {
@@ -270,6 +376,9 @@ method forgetBlockLocals(map<string, string> locals, map<string, string> blockVa
 
 method declareLocal(string name, string init, string indent, map<string, string> locals, map<string, string> blockVars): string {
     var type = "nv "
+    if (locals.has("volatile:")) {
+        type = "nv volatile "
+    }
     if (isIntLocal(locals, name)) {
         type = "long long "
     }

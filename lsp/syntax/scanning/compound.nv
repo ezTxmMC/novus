@@ -3,7 +3,7 @@ package scanning
 import base/text
 import syntax/lexing
 
-private final SCANNING_COMPOUND_OPERATORS = "+-*/%&|^"
+private final SCANNING_COMPOUND_OPERATORS = "&|^"
 
 // A problem the scanners found in a body; `parsing` turns it into a SyntaxIssue.
 define class ScanningProblem {
@@ -62,7 +62,7 @@ method scanningStartsOperand(array<Token> tokens, integer index, integer to, int
         return true
     }
     if (token.kind == TokenKind.Keyword) {
-        return token.text == "true" || token.text == "false"
+        return token.text == "true" || token.text == "false" || token.text == "null"
     }
     return token.isPunct("(") || token.isPunct("[") || token.isPunct("{") || token.isPunct("-") || token.isPunct("!")
 }
@@ -87,8 +87,17 @@ method scanningReadForHeader(ScanningWalker walker, integer first, integer close
         walker.report(walker.cursor.spanAt(first), "expected-token", "expected loop variable name but found " + walker.cursor.describeAt(first))
         return -1
     }
-    if (walker.cursor.isKeyword(first + 1, "in") == false) {
-        walker.report(walker.cursor.spanAt(first + 1), "expected-token", "expected 'in' in for loop but found " + walker.cursor.describeAt(first + 1))
+    var inIndex = first + 1
+    if (walker.cursor.isPunct(inIndex, ",")) {
+        var second = first + 2
+        if (walker.cursor.isIdent(second) == false) {
+            walker.report(walker.cursor.spanAt(second), "expected-token", "expected value variable name but found " + walker.cursor.describeAt(second))
+            return -1
+        }
+        inIndex = second + 1
+    }
+    if (walker.cursor.isKeyword(inIndex, "in") == false) {
+        walker.report(walker.cursor.spanAt(inIndex), "expected-token", "expected 'in' in for loop but found " + walker.cursor.describeAt(inIndex))
     }
     return first
 }

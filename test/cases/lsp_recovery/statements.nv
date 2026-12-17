@@ -8,7 +8,7 @@ method wrap(string statements): string {
 method checkForLoops() {
     scenario("for/c-style-with-var", wrap("    for (var i = 0; i < 3; i = i + 1) {\n    }\n"), "method m()", "c-style-for@2/e")
     scenario("for/c-style-without-var", wrap("    for (;;) {\n    }\n"), "method m()", "c-style-for@2/e")
-    scenario("for/index-and-item", wrap("    for (i, x in xs) {\n    }\n"), "method m()", "expected-token@2/e")
+    scenario("for/index-and-item", wrap("    for (i, x in xs) {\n    }\n"), "method m()", "")
     scenario("for/keyword-as-loop-variable", wrap("    for (in in xs) {\n    }\n"), "method m()", "keyword-as-name@2/e")
     scenario("for/missing-in", wrap("    for (x) {\n    }\n"), "method m()", "expected-token@2/e")
     scenario("for/without-parentheses", wrap("    for x in xs {\n    }\n"), "method m()", "missing-parens@2/e")
@@ -17,7 +17,7 @@ method checkForLoops() {
 
 method checkCompoundAssignment() {
     var lines = "    i += 1\n    i -= 1\n    i *= 2\n    i /= 2\n    i %= 2\n    i++\n    i--\n"
-    scenario("compound/every-form", wrap(lines), "method m()", "compound-assignment@2/e compound-assignment@3/e compound-assignment@4/e compound-assignment@5/e compound-assignment@6/e compound-assignment@7/e compound-assignment@8/e")
+    scenario("compound/every-form", wrap(lines), "method m()", "compound-assignment@7/e compound-assignment@8/e")
     scenario("compound/bitwise-forms", wrap("    a &= 1\n    a |= 1\n    a ^= 1\n"), "method m()", "compound-assignment@2/e compound-assignment@3/e compound-assignment@4/e")
     scenario("compound/valid-subtraction-of-a-negation", wrap("    var a = b - -c\n    var d = b--c\n    var e = b - - 1\n"), "method m()", "")
     scenario("compound/valid-comparisons-and-assignments", wrap("    x = a <= b\n    y = a >= b\n    z = a != b\n    w = a == b\n    v = -1\n    u = !x\n"), "method m()", "")

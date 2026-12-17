@@ -15,10 +15,10 @@ import { CLASS_LIKE, NSymbol, describe, mkType, typeToString } from './symbols';
 import { Workspace } from './workspace';
 
 const MODIFIERS = ['private', 'public', 'protected', 'final', 'static', 'abstract'];
-const STATEMENT_KEYWORDS = ['var', 'println', 'print', 'eprintln', 'return', 'if', 'else', 'for', 'while', 'break', 'continue', 'sync', 'await', 'thread', 'virtual'];
-const TOP_LEVEL_KEYWORDS = ['package', 'import', 'method', 'define', 'var', 'println', 'private', 'final'];
+const STATEMENT_KEYWORDS = ['var', 'println', 'print', 'eprintln', 'return', 'if', 'else', 'for', 'while', 'try', 'catch', 'throw', 'defer', 'break', 'continue', 'sync', 'await', 'thread', 'virtual'];
+const TOP_LEVEL_KEYWORDS = ['package', 'import', 'method', 'async', 'define', 'var', 'println', 'eprintln', 'private', 'final'];
 const CLASS_BODY_KEYWORDS = ['method', 'construct', 'define', 'abstract', ...MODIFIERS];
-const EXPRESSION_KEYWORDS = ['this', 'true', 'false', 'null'];
+const EXPRESSION_KEYWORDS = ['this', 'true', 'false', 'null', 'await', 'thread', 'virtual'];
 
 type Context = 'toplevel' | 'class' | 'statement' | 'expression';
 
@@ -42,7 +42,13 @@ const SNIPPETS: Snippet[] = [
   { label: 'if', detail: 'if (…) { }', body: 'if (${1:condition}) {\n\t$0\n}', contexts: ['statement'] },
   { label: 'if else', detail: 'if (…) { } else { }', body: 'if (${1:condition}) {\n\t$2\n} else {\n\t$0\n}', contexts: ['statement'] },
   { label: 'for', detail: 'for (item in items) { }', body: 'for (${1:item} in ${2:items}) {\n\t$0\n}', contexts: ['statement'] },
+  { label: 'forrange', detail: 'for (i in 0..count) { }', body: 'for (${1:i} in 0..${2:count}) {\n\t$0\n}', contexts: ['statement'] },
+  { label: 'forinc', detail: 'for (i in 1..=count) { }', body: 'for (${1:i} in ${2:1}..=${3:count}) {\n\t$0\n}', contexts: ['statement'] },
+  { label: 'itmap', detail: 'for (k, v in map) { }', body: 'for (${1:key}, ${2:value} in ${3:items}) {\n\t$0\n}', contexts: ['statement'] },
   { label: 'while', detail: 'while (…) { }', body: 'while (${1:condition}) {\n\t$0\n}', contexts: ['statement'] },
+  { label: 'try', detail: 'try { } catch (err) { }', body: 'try {\n\t$0\n} catch (${1:err}) {\n\teprintln ${1}\n}', contexts: ['statement'] },
+  { label: 'defer', detail: 'defer { }', body: 'defer {\n\t$0\n}', contexts: ['statement'] },
+  { label: 'test', detail: 'method testName() { }', body: 'method test${1:Case}() {\n\ttest.assertEqual(${2:actual}, ${3:expected}, "${4:case}")\n\t$0\n}', contexts: ['toplevel'] },
   { label: 'var', detail: 'var name = value', body: 'var ${1:name} = ${2:value}', contexts: ['statement', 'toplevel'] },
   { label: 'println', detail: 'println "…"', body: 'println "${1:text}"', contexts: ['statement', 'toplevel'] },
   { label: 'eprintln', detail: 'eprintln "…"', body: 'eprintln "${1:text}"', contexts: ['statement'] },
@@ -72,10 +78,10 @@ export function complete(ws: Workspace, analysis: Analysis, offset: number): Com
   // based X, Y
   if (/\bbased\s+[\w,\s]*$/.test(before)) return typeItems(ws, analysis, offset, 'class');
 
-  // member access: a.b().c.
-  const chain = /((?:[A-Za-z_]\w*(?:\(\))?\.)*[A-Za-z_]\w*(?:\(\))?)\s*\.\s*\w*$/.exec(before);
+  // member access: a.b().c., a?.b., a..b
+  const chain = /((?:[A-Za-z_]\w*(?:\(\))?(?:\?\.|\.\.|\.))*[A-Za-z_]\w*(?:\(\))?)\s*(?:\?\.|\.\.|\.)\s*\w*$/.exec(before);
   if (chain) return memberItems(ws, analysis, scope, chain[1], offset, before);
-  if (/\)\s*\.\s*\w*$/.test(before) || /\]\s*\.\s*\w*$/.test(before)) return memberItemsFromAst(ws, analysis, scope, offset, before);
+  if (/[)\]}]\s*(?:\?\.|\.\.|\.)\s*\w*$/.test(before)) return memberItemsFromAst(ws, analysis, scope, offset, before);
 
   // type positions
   if (/\)\s*:\s*\w*$/.test(before)) return typeItems(ws, analysis, offset, 'all', true);
@@ -104,7 +110,6 @@ export function complete(ws: Workspace, analysis: Analysis, offset: number): Com
     case 'statement':
       STATEMENT_KEYWORDS.forEach(k => items.push(keywordItem(k, '3')));
       EXPRESSION_KEYWORDS.forEach(k => items.push(keywordItem(k, '3')));
-      items.push(...builtinFunctionItems());
       items.push(...builtinFunctionItems());
       items.push(...symbolItems(analysis, ws, offset, scope, { valuesOnly: false }));
       break;
@@ -326,7 +331,7 @@ function withImport(item: CompletionItem, analysis: Analysis, pkg: string): Comp
 }
 
 function memberItems(ws: Workspace, analysis: Analysis, scope: Scope, chainText: string, offset: number, before: string): CompletionItem[] {
-  const segments = chainText.split('.').map(s => ({ name: s.replace(/\(\)$/, ''), call: s.endsWith('()') }));
+  const segments = chainText.split(/\?\.|\.\.|\./).map(s => ({ name: s.replace(/\(\)$/, ''), call: s.endsWith('()') }));
   const first = segments[0];
   let members: NSymbol[] | undefined;
 
@@ -358,7 +363,7 @@ function memberItems(ws: Workspace, analysis: Analysis, scope: Scope, chainText:
 }
 
 function memberItemsFromAst(_ws: Workspace, analysis: Analysis, scope: Scope, offset: number, before: string): CompletionItem[] {
-  // Find the Member node whose name is being typed (parser produces one even for `foo.`).
+  // Find the Member or Cascade node whose name is being typed (parser produces one even for `foo.`).
   const dot = before.lastIndexOf('.');
   if (dot < 0) return [];
   const lineStart = offset - before.length;
@@ -366,7 +371,11 @@ function memberItemsFromAst(_ws: Workspace, analysis: Analysis, scope: Scope, of
   const path = findNodePath(analysis.program, dotOffset);
   for (let i = path.length - 1; i >= 0; i--) {
     const node = path[i];
-    if (node.kind === 'Member' && node.object.end <= dotOffset) {
+    if (node.kind === 'Cascade' && node.receiver.end <= dotOffset) {
+      const type = analysis.typeOf(node.receiver, scope);
+      return memberCompletionItems(analysis.membersOfType(type, scope));
+    }
+    if (node.kind === 'Member' && node.object.kind !== 'CascadeTarget' && node.object.end <= dotOffset) {
       const type = analysis.typeOf(node.object, scope);
       return memberCompletionItems(analysis.membersOfType(type, scope));
     }

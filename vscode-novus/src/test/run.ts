@@ -341,15 +341,80 @@ console.log('formatter');
   }
 }
 
-// --- modern syntax lexing smoke test ----------------------------------------
-console.log('modern syntax lexing');
+// --- modern syntax lexing, parsing, analysis & formatting (alpha.11) ---------
+console.log('modern syntax (alpha.11)');
 {
-  const modern = lex('#!/usr/bin/env novusc\nvar x = 0xFF\nx += 1\nvar v = a?.b ?? null\nfor (i in 0..=10) { try { defer cleanup() } catch (e) { throw e } }\n');
-  check(modern.errors.length === 0, `modern syntax lexes cleanly (${modern.errors.map(e => e.message).join('; ')})`);
-  check(modern.comments.length === 1 && modern.comments[0].text.startsWith('#!'), 'shebang lexed as comment');
-  const values = modern.tokens.map(t => t.value);
+  const modernSrc = [
+    '#!/usr/bin/env novusc',
+    'import regex',
+    'import term',
+    '',
+    'define class Box {',
+    '  integer width',
+    '  method add(integer n) { this.width += n }',
+    '}',
+    '',
+    'method main {',
+    '  var mask = 0xFF << 2 & 0x3FC',
+    '  var box = Box{width=1}..add(2)..width = 5',
+    '  var pairs = {"a": 1, "b": 2}',
+    '  var nested: map<string, array<integer>> = {}',
+    '  var label = box?.width ?? (mask > 0 ? "ok" : "zero")',
+    '  var first = nested?.["a"]?.[0]',
+    '  for (i in 0..=10) {',
+    '    mask += i',
+    '  }',
+    '  for (k, v in pairs) {',
+    '    try {',
+    '      defer println k',
+    '      if (v < 0) { throw "neg" }',
+    '    } catch (err) {',
+    '      eprintln "${err}: ${label} ${first}"',
+    '    }',
+    '  }',
+    '  c { int raw = 1; (void)raw; }',
+    '  println regex.test("[0-9]+", "42")',
+    '  println term.green("ok")',
+    '}',
+    '',
+  ].join('\n');
+
+  const lexed = lex(modernSrc);
+  check(lexed.errors.length === 0, `shebang + strings + c-block lex cleanly (${lexed.errors.map(e => e.message).join('; ')})`);
+  check(lexed.comments.some(c => c.text.startsWith('#!')), 'shebang lexed as comment');
+  check(lexed.comments.some(c => c.text.startsWith('c {')), 'c { ... } block lexed as block comment');
+  const values = lexed.tokens.map(t => t.value);
   check(values.includes('0xFF') && values.includes('+=') && values.includes('?.') && values.includes('??') && values.includes('..'), 'hex and modern operators lexed');
   check(values.includes('try') && values.includes('catch') && values.includes('throw') && values.includes('defer'), 'try/catch/throw/defer lexed');
+
+  const modernWs = new Workspace();
+  check(modernWs.builtins.length >= 34, `34 stdlib modules loaded (got ${modernWs.builtins.length})`);
+  check(!!modernWs.builtinModule('regex') && !!modernWs.builtinModule('term'), 'regex and term stdlib modules loaded');
+
+  const a = modernWs.analyze('file:///modern_alpha11.nv', modernSrc);
+  const errs = errorsOf(a);
+  check(errs.length === 0, `alpha.11 program parses without errors${errs.length ? ': ' + errs.join(' | ') : ''}`);
+  const warns = a.diagnostics.filter(d => d.severity === 'warning');
+  check(warns.length === 0, `alpha.11 program has no warnings${warns.length ? ': ' + warns.map(d => d.message).join(' | ') : ''}`);
+
+  const optItems = complete(modernWs, a, offsetOf(modernSrc, 'box?.width') + 'box?.'.length);
+  check(optItems.some(i => i.label === 'width') && optItems.some(i => i.label === 'add'), 'member completion works after ?.');
+  const cascItems = complete(modernWs, a, offsetOf(modernSrc, '..add(2)') + '..'.length);
+  check(cascItems.some(i => i.label === 'width') && cascItems.some(i => i.label === 'add'), 'member completion works after ..');
+  const regexItems = complete(modernWs, a, offsetOf(modernSrc, 'regex.test') + 'regex.'.length);
+  check(regexItems.some(i => i.label === 'test') && regexItems.some(i => i.label === 'findAll'), 'completion on regex. lists regex methods');
+  const termItems = complete(modernWs, a, offsetOf(modernSrc, 'term.green') + 'term.'.length);
+  check(termItems.some(i => i.label === 'green') && termItems.some(i => i.label === 'stripAnsi'), 'completion on term. lists term methods');
+
+  const manifestSrc = 'project "github.com/user/app"\nversion "0.1.0"\nmode "window"\ntitle "Demo"\nwidth "1200"\nheight "800"\n';
+  const manifestAnalysis = modernWs.analyze('file:///demo/project.nv', manifestSrc);
+  check(manifestAnalysis.diagnostics.length === 0, `project.nv with mode/title/width/height validates cleanly (${manifestAnalysis.diagnostics.map(d => d.message).join('; ')})`);
+
+  const fmtModernIn = 'method m {\nvar x:map<string,array<integer>>={}\nvar v=a?.b??(ok?"y":"n")\nfor(i in 0..=10){\nx+=i\n}\ntry{\ndefer cleanup()\n}catch(e){\neprintln e\n}\n}\n';
+  const fmtModernWant = 'method m {\n  var x: map<string, array<integer>> = {}\n  var v = a?.b ?? (ok ? "y" : "n")\n  for (i in 0..=10) {\n    x += i\n  }\n  try {\n    defer cleanup()\n  } catch (e) {\n    eprintln e\n  }\n}\n';
+  const fmtModernOut = formatNovus(fmtModernIn, DEFAULT_FORMAT_OPTIONS);
+  check(fmtModernOut === fmtModernWant, `formatter handles alpha.11 syntax${fmtModernOut === fmtModernWant ? '' : '\n--- got ---\n' + fmtModernOut + '--- expected ---\n' + fmtModernWant}`);
+  check(formatNovus(fmtModernOut, DEFAULT_FORMAT_OPTIONS) === fmtModernOut, 'alpha.11 formatting is idempotent');
 }
 
 console.log(`\n${checks - failures}/${checks} checks passed`);

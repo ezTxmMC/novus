@@ -3,7 +3,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { LanguageClient, LanguageClientOptions, ServerOptions, TransportKind } from 'vscode-languageclient/node';
 import { locateServer } from './launcher';
-import { executeCurrentFile, runInlineSnippet, runProjectCommand } from './runner';
+import { executeCurrentFile, runInlineSnippet, runProjectCommand, runUpgradeCommand } from './runner';
 
 let client: LanguageClient | undefined;
 // Watchers belong to the client that was created with them: a restart must not leave the old ones running.
@@ -22,8 +22,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand('novus.runWindow', () => executeCurrentFile('runWindow')),
     vscode.commands.registerCommand('novus.buildWindow', () => executeCurrentFile('buildWindow')),
     vscode.commands.registerCommand('novus.checkFile', () => executeCurrentFile('check')),
+    vscode.commands.registerCommand('novus.testFile', () => executeCurrentFile('test')),
+    vscode.commands.registerCommand('novus.testProject', () => runProjectCommand('test')),
+    vscode.commands.registerCommand('novus.watchFile', () => executeCurrentFile('watch')),
+    vscode.commands.registerCommand('novus.fmtFile', () => executeCurrentFile('fmt')),
+    vscode.commands.registerCommand('novus.lintProject', () => runProjectCommand('lint')),
     vscode.commands.registerCommand('novus.runSnippet', () => runInlineSnippet()),
+    vscode.commands.registerCommand('novus.initProject', () => runProjectCommand('init')),
     vscode.commands.registerCommand('novus.depsSync', () => runProjectCommand('deps')),
+    vscode.commands.registerCommand('novus.depsUpdate', () => runProjectCommand('update')),
+    vscode.commands.registerCommand('novus.upgradeNovus', () => runUpgradeCommand()),
     vscode.commands.registerCommand('novus.cacheClear', () => runProjectCommand('cache clear')),
     vscode.commands.registerCommand('novus.restartServer', async () => {
       await restartClient(context);

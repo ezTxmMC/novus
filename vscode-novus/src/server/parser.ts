@@ -59,7 +59,8 @@ export class LineMap {
   }
 }
 
-const STATEMENT_STARTERS = new Set(['var', 'println', 'print', 'eprintln', 'return', 'if', 'for', 'while', 'method', 'define', 'construct', 'package', 'import', 'break', 'continue']);
+const STATEMENT_STARTERS = new Set(['var', 'println', 'print', 'eprintln', 'return', 'if', 'for', 'while', 'try', 'throw', 'defer', 'sync', 'method', 'define', 'construct', 'package', 'import', 'break', 'continue']);
+const COMPOUND_ASSIGN_OPS = new Set(['+=', '-=', '*=', '/=', '%=']);
 
 export function parse(src: string): ParseResult {
   const lexed = lex(src);
@@ -75,6 +76,7 @@ export class Parser {
   private pos = 0;
   readonly errors: ParseError[] = [];
   private lastErrorStart = -1;
+  private pendingCloseAngle = false;
 
   constructor(
     private readonly src: string,
@@ -395,9 +397,9 @@ export class Parser {
       while (i < this.tokens.length) {
         const t = this.tokens[i];
         if (this.isPunct('<', t)) depth++;
-        else if (this.isPunct('>', t)) {
-          depth--;
-          if (depth === 0) {
+        else if (this.isPunct('>', t) || this.isPunct('>>', t)) {
+          depth -= t.value === '>>' ? 2 : 1;
+          if (depth <= 0) {
             i++;
             break;
           }
@@ -552,6 +554,27 @@ export class Parser {
     return { kind: 'Param', type, name: '', nameSpan: { start: type.end, end: type.end }, start, end: type.end };
   }
 
+  private atCloseAngle(): boolean {
+    return this.pendingCloseAngle || this.isPunct('>') || this.isPunct('>>');
+  }
+
+  private expectCloseAngle(context?: string): void {
+    if (this.pendingCloseAngle) {
+      this.pendingCloseAngle = false;
+      return;
+    }
+    if (this.isPunct('>')) {
+      this.advance();
+      return;
+    }
+    if (this.isPunct('>>')) {
+      this.advance();
+      this.pendingCloseAngle = true;
+      return;
+    }
+    this.error(`Expected '>'${context ? ' ' + context : ''}, found ${this.describeToken()}`);
+  }
+
   parseType(): ast.TypeRef {
     if (!this.isIdent()) {
       this.error(`Expected type, found ${this.describeToken()}`);
@@ -570,19 +593,19 @@ export class Parser {
     const args: ast.TypeRef[] = [];
     if (this.isPunct('<') && !this.cur.newlineBefore) {
       this.advance();
-      while (!this.isPunct('>') && !this.atEOF()) {
+      while (!this.atCloseAngle() && !this.atEOF()) {
         const startPos = this.pos;
         args.push(this.parseType());
         if (this.isPunct(',')) {
           this.advance();
           continue;
         }
-        if (!this.isPunct('>')) {
+        if (!this.atCloseAngle()) {
           if (this.pos === startPos) break;
           if (this.cur.newlineBefore) break;
         }
       }
-      this.expectPunct('>', 'to close type arguments');
+      this.expectCloseAngle('to close type arguments');
     }
     return { kind: 'TypeRef', name, nameSpan: { start: first.start, end: nameEnd }, args, start: first.start, end: this.prevEnd() };
   }
@@ -874,6 +897,9 @@ export class Parser {
     if (this.isKw('if')) return this.parseIf();
     if (this.isKw('for')) return this.parseFor();
     if (this.isKw('while')) return this.parseWhile();
+    if (this.isKw('try')) return this.parseTry();
+    if (this.isKw('throw')) return this.parseThrow();
+    if (this.isKw('defer')) return this.parseDefer();
     if (this.isKw('break')) {
       this.advance();
       return { kind: 'Break', start, end: this.prevEnd() };
@@ -909,14 +935,14 @@ export class Parser {
     const expr = this.parseExpression();
     if (!expr) return undefined;
 
-    if (this.isPunct('=')) {
+    if (this.isPunct('=') || (this.cur.kind === TokenKind.Punct && COMPOUND_ASSIGN_OPS.has(this.cur.value))) {
       const op = this.advance();
       const value = this.parseExpression();
-      if (!value) this.error("Expected an expression after '='");
+      if (!value) this.error(`Expected an expression after '${op.value}'`);
       if (expr.kind !== 'Ident' && expr.kind !== 'Member' && expr.kind !== 'Index') {
         this.error('Invalid assignment target', expr);
       }
-      return { kind: 'Assign', target: expr, opSpan: { start: op.start, end: op.end }, value, start, end: this.prevEnd() };
+      return { kind: 'Assign', target: expr, op: op.value, opSpan: { start: op.start, end: op.end }, value, start, end: this.prevEnd() };
     }
 
     if (expr.kind !== 'Call' && expr.kind !== 'StructInit' && expr.kind !== 'Member' && expr.kind !== 'Ident') {
@@ -963,13 +989,33 @@ export class Parser {
     if (hadParen) this.advance();
     else this.error("Expected '(' after 'for'");
 
-    if (this.isIdent() && this.isKw('in', this.peek())) {
+    if (this.isIdent() && this.isPunct(',', this.peek()) && this.isIdent(this.peek(2)) && this.isKw('in', this.peek(3))) {
+      const k = this.advance();
+      this.advance(); // ','
+      const v = this.advance();
+      this.advance(); // 'in'
+      node.varName = k.value;
+      node.varSpan = { start: k.start, end: k.end };
+      node.valName = v.value;
+      node.valSpan = { start: v.start, end: v.end };
+      node.iterable = this.parseExpression();
+      if (!node.iterable) this.error("Expected an expression after 'in'");
+    } else if (this.isIdent() && this.isKw('in', this.peek())) {
       const v = this.advance();
       node.varName = v.value;
       node.varSpan = { start: v.start, end: v.end };
       this.advance(); // in
-      node.iterable = this.parseExpression();
+      node.iterable = this.parseExpression(false);
       if (!node.iterable) this.error("Expected an expression after 'in'");
+      if (this.isPunct('..')) {
+        this.advance();
+        if (this.isPunct('=')) {
+          this.advance();
+          node.inclusive = true;
+        }
+        node.rangeEnd = this.parseExpression();
+        if (!node.rangeEnd) this.error("Expected upper bound after '..'");
+      }
     } else {
       // C-style loop: for (init; cond; update)
       if (!this.isPunct(';')) node.init = this.parseStatement();
@@ -992,30 +1038,85 @@ export class Parser {
     return { kind: 'While', cond, body, start, end: this.prevEnd() };
   }
 
+  private parseTry(): ast.TryStmt {
+    const start = this.advance().start;
+    const tryBlock = this.isPunct('{') ? this.parseBlock() : undefined;
+    if (!tryBlock) this.error("Expected '{' after 'try'");
+    let errName: string | undefined;
+    let errSpan: Span | undefined;
+    let catchBlock: ast.Block | undefined;
+    if (this.isKw('catch')) {
+      this.advance();
+      if (this.isPunct('(')) {
+        this.advance();
+        if (this.isIdent()) {
+          const t = this.advance();
+          errName = t.value;
+          errSpan = { start: t.start, end: t.end };
+        } else {
+          this.error("Expected variable name in 'catch'");
+        }
+        this.expectPunct(')', "to close 'catch' variable");
+      }
+      catchBlock = this.isPunct('{') ? this.parseBlock() : undefined;
+      if (!catchBlock) this.error("Expected '{' after 'catch'");
+    } else {
+      this.error("Expected 'catch' after 'try' block");
+    }
+    return { kind: 'Try', tryBlock, errName, errSpan, catchBlock, start, end: this.prevEnd() };
+  }
+
+  private parseThrow(): ast.ThrowStmt {
+    const kw = this.advance();
+    let value: ast.Expr | undefined;
+    if (this.cur.newlineBefore || this.isPunct('}') || this.isPunct(';') || this.atEOF()) {
+      this.error("Expected a value after 'throw'", kw);
+    } else {
+      value = this.parseExpression();
+      if (!value) this.error("Expected a value after 'throw'", kw);
+    }
+    return { kind: 'Throw', value, start: kw.start, end: this.prevEnd() };
+  }
+
+  private parseDefer(): ast.DeferStmt {
+    const start = this.advance().start;
+    const body = this.isPunct('{') ? this.parseBlock() : this.parseStatement();
+    if (!body) this.error("Expected a block or statement after 'defer'");
+    return { kind: 'Defer', body, start, end: this.prevEnd() };
+  }
+
   // ------------------------------------------------------------- expressions
 
-  parseExpression(): ast.Expr | undefined {
-    return this.parseBinary(0);
+  parseExpression(cascading = true): ast.Expr | undefined {
+    return this.parseBinary(0, cascading);
   }
 
   private static readonly PRECEDENCE: Record<string, number> = {
-    '||': 1,
-    '&&': 2,
-    '==': 3,
-    '!=': 3,
-    '<': 4,
-    '>': 4,
-    '<=': 4,
-    '>=': 4,
-    '+': 5,
-    '-': 5,
-    '*': 6,
-    '/': 6,
-    '%': 6,
+    '??': 1,
+    '||': 2,
+    '&&': 3,
+    '|': 4,
+    '^': 5,
+    '&': 6,
+    '==': 7,
+    '!=': 7,
+    '<': 8,
+    '>': 8,
+    '<=': 8,
+    '>=': 8,
+    '=>': 8,
+    '=<': 8,
+    '<<': 9,
+    '>>': 9,
+    '+': 10,
+    '-': 10,
+    '*': 11,
+    '/': 11,
+    '%': 11,
   };
 
-  private parseBinary(minPrec: number): ast.Expr | undefined {
-    let left = this.parseUnary();
+  private parseBinary(minPrec: number, cascading = true): ast.Expr | undefined {
+    let left = this.parseUnary(cascading);
     if (!left) return undefined;
     for (;;) {
       const t = this.cur;
@@ -1025,9 +1126,18 @@ export class Parser {
       // An operator on a new line starts a new statement (Novus has no semicolons).
       if (t.newlineBefore) break;
       this.advance();
-      const right = this.parseBinary(prec);
+      const right = this.parseBinary(prec, cascading);
       if (!right) this.error(`Expected an expression after '${t.value}'`);
       left = { kind: 'Binary', op: t.value, opSpan: { start: t.start, end: t.end }, left, right, start: left.start, end: this.prevEnd() };
+    }
+    if (minPrec === 0 && this.isPunct('?') && !this.cur.newlineBefore) {
+      this.advance();
+      const thenExpr = this.parseBinary(0, cascading);
+      if (!thenExpr) this.error("Expected an expression after '?'");
+      this.expectPunct(':', 'in ternary expression');
+      const elseExpr = this.parseBinary(0, cascading);
+      if (!elseExpr) this.error("Expected an expression after ':'");
+      return { kind: 'Ternary', cond: left, then: thenExpr, else: elseExpr, start: left.start, end: this.prevEnd() };
     }
     return left;
   }
@@ -1039,38 +1149,91 @@ export class Parser {
     return t.kind === TokenKind.Punct && ['(', '[', '{', '-', '!'].includes(t.value);
   }
 
-  private parseUnary(): ast.Expr | undefined {
+  private parseUnary(cascading = true): ast.Expr | undefined {
     // `await expr` waits for a task, `thread call(...)` and `virtual call(...)`
     // start one. All three are contextual: the word is only the operator when
     // something it can operate on follows it.
     if (this.isKw('await') && this.startsExpression(this.peek())) {
       const t = this.advance();
-      const operand = this.parseUnary();
+      const operand = this.parseUnary(cascading);
       if (!operand) this.error("Expected an expression after 'await'");
       return { kind: 'Unary', op: 'await', operand, start: t.start, end: this.prevEnd() };
     }
     if ((this.isKw('thread') || this.isKw('virtual')) && this.peek().kind === TokenKind.Identifier) {
       const t = this.advance();
-      const operand = this.parseUnary();
+      const operand = this.parseUnary(cascading);
       if (!operand) this.error(`Expected a method call after '${t.value}'`);
       else if (operand.kind !== 'Call') this.error(`'${t.value}' runs a method call: ${t.value} work(...)`, t);
       return { kind: 'Unary', op: t.value, operand, start: t.start, end: this.prevEnd() };
     }
     if (this.isPunct('-') || this.isPunct('!')) {
       const t = this.advance();
-      const operand = this.parseUnary();
+      const operand = this.parseUnary(cascading);
       if (!operand) this.error(`Expected an expression after '${t.value}'`);
       return { kind: 'Unary', op: t.value, operand, start: t.start, end: this.prevEnd() };
     }
-    return this.parsePostfix();
+    return this.parsePostfix(cascading);
   }
 
-  private parsePostfix(): ast.Expr | undefined {
-    let expr = this.parsePrimary();
-    if (!expr) return undefined;
+  private parsePostfix(cascading = true): ast.Expr | undefined {
+    const primary = this.parsePrimary();
+    if (!primary) return undefined;
+    const expr = this.parsePostfixChain(primary);
+    if (!cascading || !this.isPunct('..')) return expr;
+    const sections: (ast.Expr | ast.AssignStmt)[] = [];
+    while (this.isPunct('..')) {
+      sections.push(this.parseCascadeSection());
+    }
+    return { kind: 'Cascade', receiver: expr, sections, start: expr.start, end: this.prevEnd() };
+  }
+
+  private parseCascadeSection(): ast.Expr | ast.AssignStmt {
+    const dots = this.advance();
+    const target: ast.CascadeTargetExpr = { kind: 'CascadeTarget', start: dots.start, end: dots.end };
+    let section: ast.Expr;
+    if (this.isPunct('[')) {
+      this.advance();
+      const index = this.parseExpression();
+      if (!index) this.error('Expected index expression');
+      this.expectPunct(']', 'to close index');
+      section = { kind: 'Index', object: target, index, start: dots.start, end: this.prevEnd() };
+    } else {
+      let name = '';
+      let nameSpan: Span = this.emptySpanHere();
+      if (this.cur.kind === TokenKind.Identifier && !this.cur.newlineBefore) {
+        const t = this.advance();
+        name = t.value;
+        nameSpan = { start: t.start, end: t.end };
+      } else {
+        this.error("Expected member name after '..'");
+      }
+      section = { kind: 'Member', object: target, name, nameSpan, start: dots.start, end: this.prevEnd() };
+    }
+    section = this.parsePostfixChain(section);
+    if (this.isPunct('=')) {
+      const op = this.advance();
+      const value = this.parseExpression(false);
+      if (!value) this.error("Expected an expression after '='");
+      return { kind: 'Assign', target: section, op: '=', opSpan: { start: op.start, end: op.end }, value, start: section.start, end: this.prevEnd() };
+    }
+    return section;
+  }
+
+  private parsePostfixChain(startExpr: ast.Expr): ast.Expr {
+    let expr = startExpr;
     for (;;) {
-      if (this.isPunct('.')) {
+      if (this.isPunct('?.') && this.isPunct('[', this.peek())) {
         this.advance();
+        this.advance();
+        const index = this.parseExpression();
+        if (!index) this.error('Expected index expression');
+        this.expectPunct(']', 'to close index');
+        expr = { kind: 'Index', object: expr, index, optional: true, start: expr.start, end: this.prevEnd() };
+        continue;
+      }
+      if (this.isPunct('.') || this.isPunct('?.')) {
+        const op = this.advance();
+        const optional = op.value === '?.';
         let name = '';
         let nameSpan: Span = this.emptySpanHere();
         if (this.cur.kind === TokenKind.Identifier && !this.cur.newlineBefore) {
@@ -1078,9 +1241,9 @@ export class Parser {
           name = t.value;
           nameSpan = { start: t.start, end: t.end };
         } else {
-          this.error("Expected member name after '.'");
+          this.error(`Expected member name after '${op.value}'`);
         }
-        expr = { kind: 'Member', object: expr, name, nameSpan, start: expr.start, end: this.prevEnd() };
+        expr = { kind: 'Member', object: expr, name, nameSpan, optional, start: expr.start, end: this.prevEnd() };
         continue;
       }
       if (this.isPunct('(') && !this.cur.newlineBefore) {
@@ -1132,7 +1295,12 @@ export class Parser {
     switch (t.kind) {
       case TokenKind.Integer:
         this.advance();
-        return { kind: 'Int', value: parseInt(t.value, 10), start: t.start, end: t.end };
+        return {
+          kind: 'Int',
+          value: t.value.startsWith('0x') || t.value.startsWith('0X') ? parseInt(t.value, 16) : parseInt(t.value, 10),
+          start: t.start,
+          end: t.end,
+        };
       case TokenKind.Float:
         this.advance();
         return { kind: 'Float', value: parseFloat(t.value), start: t.start, end: t.end };

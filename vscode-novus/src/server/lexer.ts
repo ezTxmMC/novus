@@ -51,12 +51,11 @@ export interface LexResult {
   errors: LexError[];
 }
 
-/** Words that can never be used as identifiers. */
+/** Words that can never be used as identifiers (mirrors compiler/lexer/chars.nv KEYWORDS + this). */
 export const RESERVED_WORDS = new Set<string>([
-  'package', 'import', 'define', 'class', 'enum', 'interface', 'annotation', 'abstract',
-  'method', 'construct', 'var', 'println', 'print', 'eprintln', 'return', 'if', 'else', 'for', 'while', 'in',
-  'based', 'this', 'true', 'false', 'null', 'private', 'public', 'protected', 'final',
-  'static', 'break', 'continue', 'try', 'catch', 'throw', 'defer',
+  'package', 'import', 'method', 'var', 'println', 'print', 'eprintln',
+  'private', 'final', 'return', 'if', 'else', 'while', 'for', 'in',
+  'this', 'true', 'false', 'null', 'break', 'continue', 'try', 'catch', 'throw', 'defer',
 ]);
 
 export const MODIFIER_WORDS = new Set<string>(['private', 'public', 'protected', 'final', 'static', 'abstract']);
@@ -111,12 +110,7 @@ export function lex(src: string, base = 0): LexResult {
     let textStart = pos;
     let closed = false;
 
-    if (src.startsWith('#!')) {
-    while (pos < n && src[pos] !== '\n') pos++;
-    comments.push({ text: src.slice(0, pos), start: base, end: pos + base, block: false });
-  }
-
-  while (pos < n) {
+    while (pos < n) {
       const c = src[pos];
       if (c === '"') {
         closed = true;
@@ -224,7 +218,20 @@ export function lex(src: string, base = 0): LexResult {
     if (isIdentStart(c)) {
       const start = pos;
       while (pos < n && isIdentPart(src[pos])) pos++;
-      push(TokenKind.Identifier, src.slice(start, pos), start, pos);
+      const word = src.slice(start, pos);
+      if (word === 'c' && isRawCBlockStart(src, pos, tokens)) {
+        const end = skipRawCBlock(src, pos);
+        if (end < 0) {
+          errors.push({ message: "Unterminated c { } block (missing '}')", start: start + base, end: n + base });
+          comments.push({ text: src.slice(start), start: start + base, end: n + base, block: true });
+          pos = n;
+        } else {
+          comments.push({ text: src.slice(start, end), start: start + base, end: end + base, block: true });
+          pos = end;
+        }
+        continue;
+      }
+      push(TokenKind.Identifier, word, start, pos);
       continue;
     }
 
@@ -280,4 +287,54 @@ export function lex(src: string, base = 0): LexResult {
 
   push(TokenKind.EOF, '', n, n);
   return { tokens, comments, errors };
+}
+
+const CBLOCK_FORBIDDEN_PREV = new Set(['method', 'class', 'abstract', 'interface', 'enum', 'annotation', 'construct', 'var']);
+
+function isRawCBlockStart(src: string, afterC: number, tokens: Token[]): boolean {
+  const prev = tokens[tokens.length - 1];
+  if (prev) {
+    if (prev.kind === TokenKind.Punct && (prev.value === '.' || prev.value === '?.' || prev.value === '..' || prev.value === '@')) return false;
+    if (prev.kind === TokenKind.Identifier && CBLOCK_FORBIDDEN_PREV.has(prev.value)) return false;
+  }
+  let i = afterC;
+  while (i < src.length && (src[i] === ' ' || src[i] === '\t' || src[i] === '\r')) i++;
+  return src[i] === '{';
+}
+
+function skipRawCBlock(src: string, from: number): number {
+  let i = from;
+  while (i < src.length && src[i] !== '{') i++;
+  if (i >= src.length) return -1;
+  let depth = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      while (i < src.length && src[i] !== quote) {
+        if (src[i] === '\\') i++;
+        i++;
+      }
+      if (i < src.length) i++;
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '/') {
+      while (i < src.length && src[i] !== '\n') i++;
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '*') {
+      const close = src.indexOf('*/', i + 2);
+      if (close < 0) return -1;
+      i = close + 2;
+      continue;
+    }
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+    i++;
+  }
+  return -1;
 }

@@ -2,7 +2,8 @@
 
 Editor support for the [Novus](../README.md) programming language (`.nv` files): the client of the language
 server `novus-lsp` (written in Novus; see [Installation](#installation)), syntax highlighting, and integrated
-`novusc` commands for running, building, checking, inline snippets (`-e`), dependency syncing and native `.nvh`
+`novusc` commands for running, building, testing (`novusc test`), watching, formatting, Pureline linting,
+checking, inline snippets (`-e`), dependency syncing/updating, toolchain upgrades, and native `.nvh`
 desktop apps (`--window`). Also highlights `.nvh` components (HTML with `<?nv ?>` blocks, `{expressions}`,
 `{#if}`/`{#for}` blocks and `@event`/`bind=`/`class:` directives) and `.nvmd` Markdown pages (`---` frontmatter,
 `<?nv ?>` headers, `{expressions}`, `{#if}`/`{#for}`, `<Component>` tags and ` ```nv ` fences).
@@ -19,8 +20,8 @@ treats it like a block comment: no diagnostics, completion or semantic tokens in
 
 The extension is a client: the language features come from the `novus-lsp` binary.
 
-1. Build it in the repository (`make lsp` writes `build/novus-lsp`) or take `novus-lsp-<target>` from a release,
-   rename it to `novus-lsp` and put it on the `PATH`.
+1. Install `novusc` + `novus-lsp` via the one-liner (`curl -fsSL https://raw.githubusercontent.com/ezTxmMC/novus/master/install.sh | sh`),
+   build from source (`make lsp` writes `build/novus-lsp`), or download a release tarball and put both on `PATH`.
 2. Build and install the extension: `npm install && npm run package`, then *Extensions: Install from VSIX...*.
 
 The extension finds the server through the `novus.server.path` setting, then `build/novus-lsp` in the workspace,
@@ -31,11 +32,14 @@ snippets comes from `novus-lsp`. Other editors (Neovim, Helix, JetBrains, ...) n
 
 ## Features
 
-- **Syntax highlighting** – TextMate grammar covering the full Novus syntax: `#!` shebangs, packages, imports,
-  methods, `define class|enum|interface|abstract|annotation`, `based`, constructors, annotations,
-  accessors (`: get, set`), generics (`array<T>`, `object`), hex literals (`0xFF`), string interpolation (`${…}`),
-  cascades (`..`), ranges (`0..n`, `0..=n`), compound assignments (`+=`..`%=`), null-safety (`null`, `??`, `?.`, `?:`),
-  error handling (`try`/`catch`/`throw`, `defer`), bitwise operators (`<<`, `>>`, `&`, `|`, `^`) and embedded `c { ... }` blocks.
+- **Syntax highlighting** – TextMate grammar covering the full Novus syntax: `#!` shebangs, packages, imports
+  (including `import "module/path"` and `import @pkg/file`), `project.nv` manifest directives (`project`, `version`,
+  `main`, `lib`, `output`, `novus`, `mode`, `title`, `width`, `height`, `require`, `replace`), methods (with or
+  without parameter parens), `define class|enum|interface|abstract|annotation`, `based`, constructors, annotations,
+  accessors (`: get, set`), generics (`array<T>`, `map<K, array<V>>`, `object`), hex literals (`0xFF`), string
+  interpolation (`${…}`), cascades (`..`), ranges (`0..n`, `0..=n`), compound assignments (`+=`..`%=`), null-safety
+  (`null`, `??`, `?.`, `?.[i]`, `?:`), error handling (`try`/`catch`/`throw`, `defer`), bitwise operators (`<<`, `>>`,
+  `&`, `|`, `^`) and embedded `c { ... }` blocks.
 - **Semantic highlighting** – classes, enums, interfaces, methods, fields, parameters, locals and modules
   are colored by what they *are*, not by how they look.
 - **IntelliSense**
@@ -56,14 +60,18 @@ snippets comes from `novus-lsp`. Other editors (Neovim, Helix, JetBrains, ...) n
   spacing and blank lines in the style of `test/syntax.nv` (`a + b`, `if (x) {`, `Key{field="value"}`,
   `array<Person> friends`, `name: get, set`). Line breaks, comments and strings are left as written, and it
   also works on files that do not parse yet.
-- **Run, Build, Window & Project Commands**
+- **Run, Build, Test, Window & Toolchain Commands**
   - `Novus: Run Novus File` (editor play button, `Ctrl+Alt+N`) — `novusc run` on `.nv` or `.nvh`
   - `Novus: Build Novus File` — compiles to a native executable (`novusc build`)
+  - `Novus: Run Novus Test File` (beaker button on `*_test.nv` / `test_*.nv`, `Ctrl+Alt+T`) — runs tests in the current file (`novusc test <file>`)
+  - `Novus: Run All Project Tests` — discovers and runs all project tests (`novusc test`)
+  - `Novus: Watch & Re-run Novus File` — live re-run on source changes (`novusc watch`)
   - `Novus: Run Component as Native Window (--window)` (`.nvh` editor title button, `Ctrl+Alt+W`) — launches `.nvh` in a native WebView window
   - `Novus: Build Native Desktop App (--window)` — compiles `.nvh` into a standalone native desktop binary
   - `Novus: Check Novus File` — fast parse & analysis without invoking the C compiler (`novusc check`)
+  - `Novus: Format Novus File via CLI` (`novusc fmt`) and `Novus: Lint Project with Pureline` (`novusc lint`)
   - `Novus: Run Inline Snippet or Selection` — executes the active selection or an input prompt via `novusc -e`
-  - `Novus: Sync Project Dependencies` (`novusc deps`) and `Novus: Clear Run Cache` (`novusc cache clear`)
+  - `Novus: Initialize Novus Project` (`novusc init`), `Sync Project Dependencies` (`novusc deps`), `Update Project Dependencies` (`novusc update`), `Upgrade Novus Toolchain` (`novusc upgrade`), and `Clear Run Cache` (`novusc cache clear`)
   - Automatically resolves `novus.executablePath`, workspace `build/novusc`, or `novusc` on `PATH` without false warnings.
 - **Snippets** – `main`, `method`, `class`, `enum`, `interface`, `forrange` (`0..count`), `forinc` (`1..=count`),
   `itmap` (`for (k, v in m)`), `try`, `defer`, `if`, `field`, `@Deprecated`, … (offered by `novus-lsp` through
@@ -98,11 +106,12 @@ The full list with every `novus.pureline.*` key is on the documentation site, pa
 
 Novus is self-hosting: `novusc`, written in Novus, compiles Novus (and itself) to C and supports both standalone
 native binaries and fast cached scripting (`#!/usr/bin/env novusc`, top-level statements without `method main`,
-`novusc script.nv`, and `novusc -e '<code>'`). It includes 32 standard library modules (`os`, `path`, `io`, `json`,
+`novusc script.nv`, and `novusc -e '<code>'`). It includes 34 standard library modules (`os`, `path`, `io`, `json`,
 `toml`, `yaml`, `properties`, `config`, `csv`, `http`, `net`, `web`, `bridge`, `hardware`, `thread`, `crypto`,
-`hash`, `zlib`, `bytes`, `bits`, `arrays`, `maps`, `strings`, `unicode`, `math`, `random`, `time`, `fmt`, `cli`,
-`log`, `base64`, `test`) plus the synthetic `project` module and free builtins (`readFile`, `writeFile`, `fileExists`,
-`removeFile`, `readLine`, `args`, `parseInt`, `parseFloat`, `chr`, `ord`, `typeOf`, `exec`, `env`, `exit`, `platform`).
+`hash`, `zlib`, `bytes`, `bits`, `arrays`, `maps`, `strings`, `unicode`, `regex`, `term`, `math`, `random`, `time`,
+`fmt`, `cli`, `log`, `base64`, `test`) plus the synthetic `project` module and free builtins (`readFile`, `writeFile`,
+`fileExists`, `removeFile`, `readLine`, `args`, `parseInt`, `parseFloat`, `chr`, `ord`, `typeOf`, `exec`, `env`,
+`exit`, `platform`).
 
 Packages: a file declares `package name`; its top-level symbols are visible to files of the same package
 and to files that `import name`. Files without a `package` line are visible everywhere. The builtin modules
@@ -117,7 +126,7 @@ new statement, so put operators at the end of the line when wrapping expressions
 cd vscode-novus
 npm install
 npm run compile       # or: npm run watch
-npm run test:grammars # TextMate grammar tests (.nv and .nvmd)
+npm run test:grammars # TextMate grammar tests (.nv, .nvh and .nvmd)
 npm test              # parser / analyzer / formatter smoke tests
 ```
 
@@ -136,6 +145,6 @@ vscode-novus/
 └─ src/
    ├─ extension.ts               VS Code client + command registration
    ├─ launcher.ts                locates `novus-lsp` and `novusc` binaries
-   ├─ runner.ts                  run / build / window / check / -e / deps / cache commands
+   ├─ runner.ts                  run / build / test / watch / fmt / lint / window / check / -e / init / deps / update / upgrade / cache commands
    └─ server/                    fallback TypeScript language server
 ```

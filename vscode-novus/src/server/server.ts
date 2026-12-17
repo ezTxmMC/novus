@@ -68,7 +68,7 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
         range: false,
       },
     },
-    serverInfo: { name: 'Novus Language Server', version: '0.1.0' },
+    serverInfo: { name: 'Novus Language Server', version: '0.3.0' },
   };
   if (hasWorkspaceFolderCapability) {
     result.capabilities.workspace = { workspaceFolders: { supported: true, changeNotifications: true } };

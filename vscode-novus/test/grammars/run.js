@@ -111,6 +111,58 @@ function novusCases(grammar) {
     expectScope("control/defer", modern, "defer", "keyword.control.novus");
     expectScope("control/throw", modern, "throw", "keyword.control.novus");
     expectScope("control/catch", modern, "catch", "keyword.control.novus");
+
+    const alpha11 = tokenizeLines(grammar, [
+        "import \"github.com/user/lib\"",
+        "method count: integer {",
+        "    for (i in 0..items.length()) {",
+        "        for (k, v in pairs) {",
+        "            eprintln \"${box..add(k)}\"",
+        "        }",
+        "    }",
+        "    return 0",
+        "}",
+    ].join("\n"));
+    expectScope("import/string-keyword", alpha11, "import", "keyword.control.import.novus");
+    expectScope("method/parenless-return-type", alpha11, "integer", "support.type.primitive.novus");
+    expectScope("range/ident-bound", alpha11, "..", "keyword.operator.range.novus");
+    expectNoScope("range/ident-not-property", alpha11, "items", "variable.other.property.novus");
+    expectScope("range/ident-object", alpha11, "items", "variable.other.object.novus");
+    expectScope("range/ident-method", alpha11, "length", "entity.name.function.member.novus");
+    expectScope("builtin/eprintln", alpha11, "eprintln", "support.function.builtin.novus");
+    expectScope("interp/cascade-operator", alpha11, "..", "keyword.operator.cascade.novus", 1);
+
+    const manifest = tokenizeLines(grammar, [
+        "project \"github.com/user/app\"",
+        "mode \"window\"",
+        "require \"github.com/user/lib\" \"v1.0.0\"",
+        "replace \"github.com/user/lib\" \"../lib\"",
+    ].join("\n"));
+    expectScope("manifest/project", manifest, "project", "keyword.other.manifest.novus");
+    expectScope("manifest/mode", manifest, "mode", "keyword.other.manifest.novus");
+    expectScope("manifest/require", manifest, "require", "keyword.other.manifest.novus");
+    expectScope("manifest/replace", manifest, "replace", "keyword.other.manifest.novus");
+}
+
+function nvhCases(grammar) {
+    const text = [
+        "<?nv",
+        "prop string title = \"App\"",
+        "ref integer count = 0",
+        "method inc { count += 1 }",
+        "?>",
+        "<div class:active=\"{count > 0}\">",
+        "    <button @click=\"inc()\">{title}: {count}</button>",
+        "    {#for i in 0..count}<span>{i}</span>{/for}",
+        "</div>",
+    ].join("\n");
+    const lines = tokenizeLines(grammar, text);
+    expectScope("nvh/prop-modifier", lines, "prop", "storage.modifier.novus");
+    expectScope("nvh/ref-modifier", lines, "ref", "storage.modifier.novus");
+    expectScope("nvh/compound-op-in-block", lines, "+=", "keyword.operator.assignment.compound.novus");
+    expectScope("nvh/class-directive", lines, "class:active", "entity.other.attribute-name.directive.novus");
+    expectScope("nvh/event-directive", lines, "@click", "entity.other.attribute-name.event.novus");
+    expectScope("nvh/for-block", lines, "#for", "keyword.control.novus");
 }
 
 function nvmdCases(grammar) {
@@ -147,11 +199,16 @@ function nvmdCases(grammar) {
 async function main() {
     const registry = await createRegistry();
     const novus = await registry.loadGrammar("source.novus");
+    const nvh = await registry.loadGrammar("text.html.novus");
     const nvmd = await registry.loadGrammar("source.nvmd");
     check("grammars/novus-loads", novus !== null);
+    check("grammars/nvh-loads", nvh !== null);
     check("grammars/nvmd-loads", nvmd !== null);
     if (novus) {
         novusCases(novus);
+    }
+    if (nvh) {
+        nvhCases(nvh);
     }
     if (nvmd) {
         nvmdCases(nvmd);

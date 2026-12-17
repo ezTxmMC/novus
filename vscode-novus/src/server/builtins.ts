@@ -54,6 +54,13 @@ export const KEYWORDS: KeywordDoc[] = [
   { name: 'defer', detail: 'defer { … } / defer <stmt>', doc: 'Runs cleanup in LIFO order when leaving the enclosing block.' + IMPLEMENTED_NOTE },
   { name: 'get', detail: 'Type field: get', doc: 'Generates a getter `field()` for the field.' + IMPLEMENTED_NOTE },
   { name: 'set', detail: 'Type field: set', doc: 'Generates a setter `field(value)` for the field.' + IMPLEMENTED_NOTE },
+  { name: 'async', detail: 'async method name(params): Type { … }', doc: 'Declares an async method whose calls run on a virtual thread and return a task for `await`.' + IMPLEMENTED_NOTE },
+  { name: 'await', detail: 'await <task>', doc: 'Waits for a task started by `async`, `thread`, or `virtual` and returns its result.' + IMPLEMENTED_NOTE },
+  { name: 'thread', detail: 'thread work(args)', doc: 'Runs a call on an OS thread and returns a task handle.' + IMPLEMENTED_NOTE },
+  { name: 'virtual', detail: 'virtual work(args)', doc: 'Runs a call on a lightweight virtual thread and returns a task handle.' + IMPLEMENTED_NOTE },
+  { name: 'sync', detail: 'sync [(mutex)] { … }', doc: 'Executes a block under the program-wide lock or a `thread.mutex()` lock.' + IMPLEMENTED_NOTE },
+  { name: 'native', detail: 'method f(...): Type native "c_symbol"', doc: 'Binds a method declaration to a C runtime function.' + IMPLEMENTED_NOTE },
+  { name: 'variadic', detail: 'native "c_symbol" variadic', doc: 'Marks a native runtime binding as accepting a variable number of arguments.' + IMPLEMENTED_NOTE },
 ];
 
 export const KEYWORD_MAP = new Map(KEYWORDS.map(k => [k.name, k]));
@@ -287,6 +294,13 @@ export function builtinModules(): NSymbol[] {
       method(m, 'shellQuoteFor', [['string', 'platform'], ['string', 'argument']], 'string', 'The quoting of another platform: `windows`, or `unix` / `linux` / `macos`.', IMPLEMENTED_NOTE),
       method(m, 'env', [['string', 'name']], 'string', 'Value of an environment variable.', IMPLEMENTED_NOTE),
       method(m, 'setEnv', [['string', 'name'], ['string', 'value']], 'bool', 'Sets an environment variable.', IMPLEMENTED_NOTE),
+      method(m, 'unsetEnv', [['string', 'name']], 'bool', 'Removes an environment variable.', IMPLEMENTED_NOTE),
+      method(m, 'envAll', [], 'map', 'All environment variables as a map.', IMPLEMENTED_NOTE),
+      method(m, 'exePath', [], 'string', 'Absolute path of the currently running executable.', IMPLEMENTED_NOTE),
+      method(m, 'spawn', [['array', 'argv']], 'map', 'Spawns a process without a shell and returns `{code, stdout, stderr, maxRssKb}`.', IMPLEMENTED_NOTE),
+      method(m, 'spawnWith', [['array', 'argv'], ['map', 'options']], 'map', 'Spawns a process with `{cwd, env, stdin, timeoutMs}` options.', IMPLEMENTED_NOTE),
+      method(m, 'glob', [['string', 'pattern']], 'array', 'Matches paths against a glob pattern (`*`, `**`, `?`).', IMPLEMENTED_NOTE),
+      method(m, 'walk', [['string', 'dir']], 'array', 'Recursively lists all files beneath a directory.', IMPLEMENTED_NOTE),
       method(m, 'exit', [['integer', 'code']], undefined, 'Terminates the program.', IMPLEMENTED_NOTE),
       method(m, 'platform', [], 'string', '`linux`, `macos`, `windows` or `unix`.', IMPLEMENTED_NOTE),
       method(m, 'args', [], 'array', 'The command line arguments.', IMPLEMENTED_NOTE),
@@ -344,6 +358,7 @@ export function builtinMembers(typeName: string, elementType?: string): NSymbol[
     members = [
       method(owner, 'length', [], 'integer', 'Number of elements.', IMPLEMENTED_NOTE),
       method(owner, 'append', [[elem, 'items']], undefined, 'Appends one or more elements.', IMPLEMENTED_NOTE),
+      method(owner, 'push', [[elem, 'items']], undefined, 'Appends one or more elements (alias for `append`).', IMPLEMENTED_NOTE),
       method(owner, 'pop', [], elem, 'Removes and returns the last element.', IMPLEMENTED_NOTE),
       method(owner, 'insert', [['integer', 'index'], [elem, 'item']], undefined, 'Inserts an element at an index.', IMPLEMENTED_NOTE),
       method(owner, 'remove', [['integer', 'index']], undefined, 'Removes the element at an index.', IMPLEMENTED_NOTE),

@@ -33,6 +33,8 @@ interface FTok {
   generic: boolean;
   unary: boolean;
   namedArg: boolean;
+  ternaryColon: boolean;
+  rangeEquals: boolean;
 }
 
 type BraceKind = 'block' | 'init' | 'map' | 'paren' | 'bracket';
@@ -51,10 +53,10 @@ export interface FormattedLine {
   text: string;
 }
 
-const CONTROL_KW = new Set(['if', 'for', 'while', 'return', 'println', 'print', 'eprintln', 'else', 'in', 'sync', 'await']);
-const HEAD_KW = new Set(['method', 'define', 'construct', 'abstract', 'else', 'if', 'for', 'while', 'sync', 'async']);
+const CONTROL_KW = new Set(['if', 'for', 'while', 'return', 'println', 'print', 'eprintln', 'else', 'in', 'sync', 'await', 'try', 'catch', 'throw', 'defer']);
+const HEAD_KW = new Set(['method', 'define', 'construct', 'abstract', 'else', 'if', 'for', 'while', 'sync', 'async', 'try', 'catch', 'defer']);
 const MODIFIERS = new Set(['private', 'public', 'protected', 'final', 'static', 'abstract']);
-const BINARY = new Set(['+', '-', '*', '/', '%', '==', '!=', '<', '>', '<=', '>=', '&&', '||', '=']);
+const BINARY = new Set(['+', '-', '*', '/', '%', '==', '!=', '<', '>', '<=', '>=', '=>', '=<', '&&', '||', '??', '=', '+=', '-=', '*=', '/=', '%=', '<<', '>>', '&', '|', '^', '?']);
 const OPENERS: Record<string, string> = { '{': '}', '(': ')', '[': ']' };
 const CLOSERS = new Set(['}', ')', ']']);
 
@@ -74,6 +76,7 @@ export function formatLines(text: string, opts: FormatOptions): FormattedLine[] 
   const toks = tokenize(text, lineMap);
   if (!toks.length) return [];
   markGenerics(toks);
+  markRangeAndTernary(toks);
   const groups = groupLines(toks);
 
   const indentUnit = opts.insertSpaces ? ' '.repeat(Math.max(1, opts.tabSize)) : '\t';
@@ -102,7 +105,7 @@ export function formatLines(text: string, opts: FormatOptions): FormattedLine[] 
       level = top ? top.lineLevel : 0;
     } else {
       level = stack.length ? stack[stack.length - 1].lineLevel + 1 : 0;
-      if (prevEndsOperator || (first.kind === 'punct' && first.value === '.')) level += 1;
+      if (prevEndsOperator || (first.kind === 'punct' && (first.value === '.' || first.value === '?.' || first.value === '..'))) level += 1;
     }
 
     const head = lineHead(group);
@@ -214,7 +217,36 @@ function tokenize(text: string, lineMap: LineMap): FTok[] {
 }
 
 function mk(kind: Kind, value: string, start: number, end: number, lineMap: LineMap, block: boolean): FTok {
-  return { kind, value, start, end, line: lineMap.lineOf(start), endLine: lineMap.lineOf(Math.max(start, end - 1)), block, generic: false, unary: false, namedArg: false };
+  return { kind, value, start, end, line: lineMap.lineOf(start), endLine: lineMap.lineOf(Math.max(start, end - 1)), block, generic: false, unary: false, namedArg: false, ternaryColon: false, rangeEquals: false };
+}
+
+/** Marks `=` directly following `..` (`0..=10`) and `:` matching a `?` on the same nesting depth. */
+function markRangeAndTernary(toks: FTok[]): void {
+  const questionDepths: number[] = [];
+  let depth = 0;
+  let lastLine = -1;
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (t.kind === 'comment') continue;
+    if (t.line !== lastLine) {
+      questionDepths.length = 0;
+      lastLine = t.line;
+    }
+    if (t.kind === 'punct') {
+      if (t.value === '=' && i > 0 && toks[i - 1].kind === 'punct' && toks[i - 1].value === '..') {
+        t.rangeEquals = true;
+      } else if (OPENERS[t.value]) {
+        depth++;
+      } else if (CLOSERS.has(t.value)) {
+        depth = Math.max(0, depth - 1);
+      } else if (t.value === '?') {
+        questionDepths.push(depth);
+      } else if (t.value === ':' && questionDepths.length && questionDepths[questionDepths.length - 1] === depth) {
+        questionDepths.pop();
+        t.ternaryColon = true;
+      }
+    }
+  }
 }
 
 /** Marks `<` … `>` pairs that form type arguments (`array<Person>`). */
@@ -233,13 +265,14 @@ function markGenerics(toks: FTok[]): void {
       if (u.kind === 'punct' && u.value === '<') {
         depth++;
         angles.push(j);
-      } else if (u.kind === 'punct' && u.value === '>') {
-        depth--;
+      } else if (u.kind === 'punct' && (u.value === '>' || u.value === '>>')) {
+        depth -= u.value === '>>' ? 2 : 1;
         angles.push(j);
         if (depth === 0) {
           ok = true;
           break;
         }
+        if (depth < 0) break;
       } else if (u.kind === 'ident' || (u.kind === 'punct' && (u.value === ',' || u.value === '.'))) {
         continue;
       } else {
@@ -294,7 +327,7 @@ function classifyBrace(prev: FTok | undefined, head: string | undefined, insideP
     return 'map';
   }
   if (prev.kind === 'ident') {
-    if (prev.value === 'else') return 'block';
+    if (prev.value === 'else' || prev.value === 'try' || prev.value === 'catch' || prev.value === 'defer') return 'block';
     if (RESERVED_WORDS.has(prev.value)) return 'map';
     if (head && HEAD_KW.has(head) && !insideParen) return 'block';
     return 'init';
@@ -331,24 +364,27 @@ function needSpace(prev: FTok, cur: FTok, stack: Open[], braceKind: BraceKind | 
   if (prev.kind === 'comment') return true;
   // `name=value` inside object initializers / annotation arguments
   if (pp && p === '=' && prev.namedArg && opts.namedArgumentSpacing === 'none') return false;
+  // `0..=10`: keep `..=` tight with both bounds
+  if ((cp && c === '=' && cur.rangeEquals) || (pp && p === '=' && prev.rangeEquals)) return false;
 
   // separators and closers never take a space before them
-  if (cp && (c === ',' || c === ';' || c === ':' || c === '.' || c === ')' || c === ']')) return false;
+  if (cp && c === ':' && cur.ternaryColon) return true;
+  if (cp && (c === ',' || c === ';' || c === ':' || c === '.' || c === '?.' || c === '..' || c === ')' || c === ']')) return false;
   if (cp && c === '}') {
     if (pp && p === '{') return false;
     return !!top && top.kind === 'block';
   }
   if (cp && c === '(') {
     if (prev.kind === 'ident') return CONTROL_KW.has(p);
-    if (pp && (p === ')' || p === ']' || p === '(' || p === '[' || p === '.' || p === '@' || p === '!')) return false;
+    if (pp && (p === ')' || p === ']' || p === '(' || p === '[' || p === '.' || p === '?.' || p === '..' || p === '@' || p === '!')) return false;
     if (pp && p === '{') return !!top && top.kind === 'block';
-    if (pp && p === '>' && prev.generic) return false;
+    if (pp && (p === '>' || p === '>>') && prev.generic) return false;
     if (pp && (p === '-' || p === '!') && prev.unary) return false;
     return true;
   }
   if (cp && c === '[') {
     if (prev.kind === 'ident' || prev.kind === 'string') return false;
-    if (pp && (p === ')' || p === ']' || p === '(' || p === '[' || p === '.' || p === '!')) return false;
+    if (pp && (p === ')' || p === ']' || p === '(' || p === '[' || p === '.' || p === '?.' || p === '..' || p === '!')) return false;
     if (pp && p === '{') return !!top && top.kind === 'block';
     if (pp && (p === '-' || p === '!') && prev.unary) return false;
     return true;
@@ -357,19 +393,19 @@ function needSpace(prev: FTok, cur: FTok, stack: Open[], braceKind: BraceKind | 
     if (braceKind === 'block') return !(pp && (p === '(' || p === '['));
     if (braceKind === 'init') return false;
     // map literal
-    if (pp && (p === '(' || p === '[' || p === '{' || p === '.' || p === '!')) return false;
+    if (pp && (p === '(' || p === '[' || p === '{' || p === '.' || p === '?.' || p === '..' || p === '!')) return false;
     return true;
   }
 
   // after openers / accessors
-  if (pp && (p === '(' || p === '[' || p === '.' || p === '@' || p === '!')) return false;
+  if (pp && (p === '(' || p === '[' || p === '.' || p === '?.' || p === '..' || p === '@' || p === '!')) return false;
   if (pp && p === '{') return !!top && top.kind === 'block';
   if (pp && p === '-' && prev.unary) return false;
 
   // generics
+  if (cp && (c === '<' || c === '>' || c === '>>') && cur.generic) return false;
   if (pp && p === '<' && prev.generic) return false;
-  if (pp && p === '>' && prev.generic) return cur.kind !== 'punct';
-  if (cp && (c === '<' || c === '>') && cur.generic) return false;
+  if (pp && (p === '>' || p === '>>') && prev.generic) return cur.kind !== 'punct' || BINARY.has(c);
 
   // binary operators
   if (cp && BINARY.has(c)) {

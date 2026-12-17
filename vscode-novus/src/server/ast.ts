@@ -133,14 +133,36 @@ export interface IfStmt extends Span {
 
 export interface ForStmt extends Span {
   kind: 'For';
-  /** for (item in items) */
+  /** for (item in items), for (k, v in map), for (i in start..end) */
   varName?: string;
   varSpan?: Span;
+  valName?: string;
+  valSpan?: Span;
   iterable?: Expr;
+  rangeEnd?: Expr;
+  inclusive?: boolean;
   /** for (init; cond; update) */
   init?: Stmt;
   cond?: Expr;
   update?: Stmt;
+  body?: Stmt;
+}
+
+export interface TryStmt extends Span {
+  kind: 'Try';
+  tryBlock?: Block;
+  errName?: string;
+  errSpan?: Span;
+  catchBlock?: Block;
+}
+
+export interface ThrowStmt extends Span {
+  kind: 'Throw';
+  value?: Expr;
+}
+
+export interface DeferStmt extends Span {
+  kind: 'Defer';
   body?: Stmt;
 }
 
@@ -166,6 +188,7 @@ export interface ExprStmt extends Span {
 export interface AssignStmt extends Span {
   kind: 'Assign';
   target: Expr;
+  op?: string;
   opSpan: Span;
   value?: Expr;
 }
@@ -177,6 +200,9 @@ export type Stmt =
   | IfStmt
   | ForStmt
   | WhileStmt
+  | TryStmt
+  | ThrowStmt
+  | DeferStmt
   | BreakStmt
   | ContinueStmt
   | ExprStmt
@@ -233,6 +259,7 @@ export interface MemberExpr extends Span {
   object: Expr;
   name: string;
   nameSpan: Span;
+  optional?: boolean;
 }
 export interface CallExpr extends Span {
   kind: 'Call';
@@ -245,6 +272,7 @@ export interface IndexExpr extends Span {
   kind: 'Index';
   object: Expr;
   index?: Expr;
+  optional?: boolean;
 }
 export interface BinaryExpr extends Span {
   kind: 'Binary';
@@ -252,6 +280,20 @@ export interface BinaryExpr extends Span {
   opSpan: Span;
   left: Expr;
   right?: Expr;
+}
+export interface TernaryExpr extends Span {
+  kind: 'Ternary';
+  cond: Expr;
+  then?: Expr;
+  else?: Expr;
+}
+export interface CascadeTargetExpr extends Span {
+  kind: 'CascadeTarget';
+}
+export interface CascadeExpr extends Span {
+  kind: 'Cascade';
+  receiver: Expr;
+  sections: (Expr | AssignStmt)[];
 }
 export interface UnaryExpr extends Span {
   kind: 'Unary';
@@ -278,6 +320,9 @@ export type Expr =
   | CallExpr
   | IndexExpr
   | BinaryExpr
+  | TernaryExpr
+  | CascadeTargetExpr
+  | CascadeExpr
   | UnaryExpr
   | ParenExpr;
 
@@ -294,7 +339,7 @@ export function isExpr(node: Node): node is Expr {
   switch (node.kind) {
     case 'Ident': case 'This': case 'Int': case 'Float': case 'Bool': case 'Null': case 'String':
     case 'Array': case 'Map': case 'StructInit': case 'Member': case 'Call': case 'Index':
-    case 'Binary': case 'Unary': case 'Paren':
+    case 'Binary': case 'Ternary': case 'CascadeTarget': case 'Cascade': case 'Unary': case 'Paren':
       return true;
     default:
       return false;
@@ -370,12 +415,23 @@ export function children(node: Node): Node[] {
     case 'For':
       add(node.init);
       add(node.iterable);
+      add(node.rangeEnd);
       add(node.cond);
       add(node.update);
       add(node.body);
       break;
     case 'While':
       add(node.cond);
+      add(node.body);
+      break;
+    case 'Try':
+      add(node.tryBlock);
+      add(node.catchBlock);
+      break;
+    case 'Throw':
+      add(node.value);
+      break;
+    case 'Defer':
       add(node.body);
       break;
     case 'ExprStmt':
@@ -415,6 +471,17 @@ export function children(node: Node): Node[] {
     case 'Binary':
       add(node.left);
       add(node.right);
+      break;
+    case 'Ternary':
+      add(node.cond);
+      add(node.then);
+      add(node.else);
+      break;
+    case 'CascadeTarget':
+      break;
+    case 'Cascade':
+      add(node.receiver);
+      node.sections.forEach(add);
       break;
     case 'Unary':
       add(node.operand);

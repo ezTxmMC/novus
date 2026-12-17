@@ -1,8 +1,8 @@
 {
   "name": "novus-language",
   "displayName": "Novus Language",
-  "description": "Full language support for the self-hosting Novus programming language (.nv), native/web components (.nvh), and Markdown pages (.nvmd): syntax highlighting, IntelliSense, Pureline lint, diagnostics, navigation, and run/build/window commands via novusc.",
-  "version": "0.2.0",
+  "description": "Full language support for the self-hosting Novus programming language (.nv), native/web components (.nvh), and Markdown pages (.nvmd): syntax highlighting, IntelliSense, Pureline lint, diagnostics, navigation, testing, and novusc toolchain commands.",
+  "version": "0.3.0",
   "publisher": "NovusLang",
   "author": "ezTxmMC",
   "repository": {
@@ -148,13 +148,55 @@
         "category": "Novus"
       },
       {
+        "command": "novus.testFile",
+        "title": "Run Novus Test File (novusc test)",
+        "category": "Novus",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "novus.testProject",
+        "title": "Run All Project Tests (novusc test)",
+        "category": "Novus"
+      },
+      {
+        "command": "novus.watchFile",
+        "title": "Watch & Re-run Novus File (novusc watch)",
+        "category": "Novus",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "novus.fmtFile",
+        "title": "Format Novus File via CLI (novusc fmt)",
+        "category": "Novus"
+      },
+      {
+        "command": "novus.lintProject",
+        "title": "Lint Project with Pureline (novusc lint)",
+        "category": "Novus"
+      },
+      {
         "command": "novus.runSnippet",
         "title": "Run Inline Snippet or Selection (novusc -e)",
         "category": "Novus"
       },
       {
+        "command": "novus.initProject",
+        "title": "Initialize Novus Project (novusc init)",
+        "category": "Novus"
+      },
+      {
         "command": "novus.depsSync",
         "title": "Sync Project Dependencies (novusc deps)",
+        "category": "Novus"
+      },
+      {
+        "command": "novus.depsUpdate",
+        "title": "Update Project Dependencies (novusc update)",
+        "category": "Novus"
+      },
+      {
+        "command": "novus.upgradeNovus",
+        "title": "Upgrade Novus Toolchain (novusc upgrade)",
         "category": "Novus"
       },
       {
@@ -179,6 +221,11 @@
           "command": "novus.runWindow",
           "when": "resourceLangId == novus-html",
           "group": "navigation"
+        },
+        {
+          "command": "novus.testFile",
+          "when": "resourceLangId == novus && resourceFilename =~ /(?:_test\\.nv$|^test_.*\\.nv$)/",
+          "group": "navigation"
         }
       ],
       "commandPalette": [
@@ -201,6 +248,18 @@
         {
           "command": "novus.checkFile",
           "when": "resourceLangId == novus || resourceLangId == novus-html"
+        },
+        {
+          "command": "novus.testFile",
+          "when": "resourceLangId == novus"
+        },
+        {
+          "command": "novus.watchFile",
+          "when": "resourceLangId == novus"
+        },
+        {
+          "command": "novus.fmtFile",
+          "when": "resourceLangId == novus"
         }
       ]
     },
@@ -216,6 +275,12 @@
         "key": "ctrl+alt+w",
         "mac": "cmd+alt+w",
         "when": "editorLangId == novus-html"
+      },
+      {
+        "command": "novus.testFile",
+        "key": "ctrl+alt+t",
+        "mac": "cmd+alt+t",
+        "when": "editorLangId == novus"
       }
     ],
     "configuration": {
@@ -350,7 +415,7 @@
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "markdownDescription": "Path to the `novusc` binary used by Novus run, build, window, check, snippet, deps and cache commands. Leave empty to look for `build/novusc` in the workspace and then `novusc` on `PATH`."
+          "markdownDescription": "Path to the `novusc` binary used by Novus run, build, test, watch, fmt, lint, window, check, snippet, init, deps, update, upgrade, and cache commands. Leave empty to look for `build/novusc` in the workspace and then `novusc` on `PATH`."
         },
         "novus.diagnostics.enabled": {
           "type": "boolean",

@@ -1,9 +1,13 @@
-/** Terminal commands for running, building, checking, and managing Novus projects via `novusc`. */
+/** Terminal commands for running, building, testing, checking, and managing Novus projects via `novusc`. */
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { BinaryLocation, locateCompiler, workspaceRoots } from './launcher';
 
-export type FileMode = 'run' | 'build' | 'runWindow' | 'buildWindow' | 'check';
+export type FileMode = 'run' | 'build' | 'runWindow' | 'buildWindow' | 'check' | 'test' | 'watch' | 'fmt';
+export type ProjectCommand = 'test' | 'lint' | 'init' | 'deps' | 'update' | 'cache clear';
+
+const NV_ONLY_MODES = new Set<FileMode>(['test', 'watch', 'fmt']);
+const NVH_ONLY_MODES = new Set<FileMode>(['runWindow', 'buildWindow']);
 
 function shellQuote(value: string): string {
   if (/^[\w./\\:-]+$/.test(value)) return value;
@@ -19,7 +23,7 @@ async function resolveVerifiedCompiler(document?: vscode.TextDocument): Promise<
     return undefined;
   }
   const choice = await vscode.window.showWarningMessage(
-    "No 'novusc' binary found in the workspace or on PATH. Build it with 'scripts/bootstrap.sh' or set 'novus.executablePath'.",
+    "No 'novusc' binary found in the workspace or on PATH. Install with install.sh, build with 'scripts/bootstrap.sh', or set 'novus.executablePath'.",
     'Run anyway',
     'Open settings',
   );
@@ -31,9 +35,9 @@ async function resolveVerifiedCompiler(document?: vscode.TextDocument): Promise<
   return located.command;
 }
 
-function novusTerminal(cwd: string): vscode.Terminal {
-  const existing = vscode.window.terminals.find(terminal => terminal.name === 'Novus');
-  const terminal = existing ?? vscode.window.createTerminal({ name: 'Novus', cwd });
+function novusTerminal(cwd: string, name = 'Novus'): vscode.Terminal {
+  const existing = vscode.window.terminals.find(terminal => terminal.name === name);
+  const terminal = existing ?? vscode.window.createTerminal({ name, cwd });
   terminal.show(true);
   return terminal;
 }
@@ -46,19 +50,25 @@ function buildCommandLine(compiler: string, filePath: string, mode: FileMode): s
   if (mode === 'runWindow') return `${cmd} run ${src} --window`;
   if (mode === 'buildWindow') return `${cmd} build ${src} --window -o ${output}`;
   if (mode === 'check') return `${cmd} check ${src}`;
+  if (mode === 'test') return `${cmd} test ${src}`;
+  if (mode === 'watch') return `${cmd} watch ${src}`;
+  if (mode === 'fmt') return `${cmd} fmt ${src}`;
   return `${cmd} run ${src}`;
 }
 
 export async function executeCurrentFile(mode: FileMode): Promise<void> {
   const editor = vscode.window.activeTextEditor;
-  const isNvhOnly = mode === 'runWindow' || mode === 'buildWindow';
   if (!editor) {
     void vscode.window.showInformationMessage('Open a Novus (.nv) or component (.nvh) file first.');
     return;
   }
   const lang = editor.document.languageId;
-  if (isNvhOnly && lang !== 'novus-html') {
+  if (NVH_ONLY_MODES.has(mode) && lang !== 'novus-html') {
     void vscode.window.showInformationMessage('Native window mode requires an open .nvh component file.');
+    return;
+  }
+  if (NV_ONLY_MODES.has(mode) && lang !== 'novus') {
+    void vscode.window.showInformationMessage(`'novusc ${mode}' requires an open Novus (.nv) file.`);
     return;
   }
   if (lang !== 'novus' && lang !== 'novus-html') {
@@ -76,7 +86,8 @@ export async function executeCurrentFile(mode: FileMode): Promise<void> {
   if (!compiler) return;
 
   const cwd = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath ?? path.dirname(document.uri.fsPath);
-  novusTerminal(cwd).sendText(buildCommandLine(compiler, document.uri.fsPath, mode));
+  const terminalName = mode === 'watch' ? 'Novus Watch' : 'Novus';
+  novusTerminal(cwd, terminalName).sendText(buildCommandLine(compiler, document.uri.fsPath, mode));
 }
 
 export async function runInlineSnippet(): Promise<void> {
@@ -96,10 +107,28 @@ export async function runInlineSnippet(): Promise<void> {
   novusTerminal(cwd).sendText(`${shellQuote(compiler)} -e ${shellQuote(snippet)}`);
 }
 
-export async function runProjectCommand(subcommand: 'deps' | 'cache clear'): Promise<void> {
+export async function runProjectCommand(subcommand: ProjectCommand): Promise<void> {
   const compiler = await resolveVerifiedCompiler(vscode.window.activeTextEditor?.document);
   if (!compiler) return;
 
   const cwd = workspaceRoots(vscode.window.activeTextEditor?.document)[0] ?? process.cwd();
   novusTerminal(cwd).sendText(`${shellQuote(compiler)} ${subcommand}`);
+}
+
+export async function runUpgradeCommand(): Promise<void> {
+  const picked = await vscode.window.showQuickPick(
+    [
+      { label: 'Check for updates', description: 'novusc upgrade --check', args: 'upgrade --check' },
+      { label: 'Upgrade to latest release', description: 'novusc upgrade', args: 'upgrade' },
+      { label: 'Build & upgrade from source', description: 'novusc upgrade --from-source', args: 'upgrade --from-source' },
+    ],
+    { title: 'Upgrade Novus Toolchain (novusc + novus-lsp)' },
+  );
+  if (!picked) return;
+
+  const compiler = await resolveVerifiedCompiler(vscode.window.activeTextEditor?.document);
+  if (!compiler) return;
+
+  const cwd = workspaceRoots(vscode.window.activeTextEditor?.document)[0] ?? process.cwd();
+  novusTerminal(cwd).sendText(`${shellQuote(compiler)} ${picked.args}`);
 }

@@ -82,6 +82,7 @@ export class Analysis {
   private readonly declScopes = new Map<ast.Node, Scope>();
   private readonly declSymbols = new Map<ast.Node, NSymbol>();
   private readonly inferring = new Set<NSymbol>();
+  private readonly cascadeReceiverTypes: (ast.TypeRef | undefined)[] = [];
 
   constructor(
     readonly uri: string,
@@ -783,12 +784,22 @@ export class Analysis {
       case 'For': {
         const loop = this.newScope('block', stmt, scope, scope.owner);
         if (stmt.iterable) this.walkExpr(stmt.iterable, scope);
+        if (stmt.rangeEnd) this.walkExpr(stmt.rangeEnd, scope);
         if (stmt.varName && stmt.varSpan) {
           const iterType = stmt.iterable ? this.typeOf(stmt.iterable, scope) : undefined;
-          const elemType = iterType && iterType.name === 'array' ? iterType.args[0] : isStringType(iterType?.name ?? '') ? mkType('string') : undefined;
+          let elemType: ast.TypeRef | undefined;
+          if (stmt.rangeEnd) elemType = mkType('integer');
+          else if (stmt.valName) elemType = mkType('string');
+          else if (iterType && iterType.name === 'array') elemType = iterType.args[0];
+          else if (isStringType(iterType?.name ?? '')) elemType = mkType('string');
           const v = newSymbol({ kind: 'variable', name: stmt.varName, uri: this.uri, span: stmt.varSpan, selectionSpan: stmt.varSpan, type: elemType, local: true, decl: stmt });
           this.declare(loop, v);
           this.refSymbol(stmt.varSpan, v, true);
+        }
+        if (stmt.valName && stmt.valSpan) {
+          const valSym = newSymbol({ kind: 'variable', name: stmt.valName, uri: this.uri, span: stmt.valSpan, selectionSpan: stmt.valSpan, type: undefined, local: true, decl: stmt });
+          this.declare(loop, valSym);
+          this.refSymbol(stmt.valSpan, valSym, true);
         }
         this.walkStmt(stmt.init, loop);
         if (stmt.cond) this.walkExpr(stmt.cond, loop);
@@ -800,6 +811,25 @@ export class Analysis {
         }
         break;
       }
+      case 'Try': {
+        this.walkStmt(stmt.tryBlock, scope);
+        if (stmt.catchBlock) {
+          const catchScope = this.newScope('block', stmt.catchBlock, scope, scope.owner);
+          if (stmt.errName && stmt.errSpan) {
+            const errSym = newSymbol({ kind: 'variable', name: stmt.errName, uri: this.uri, span: stmt.errSpan, selectionSpan: stmt.errSpan, type: mkType('string'), local: true, decl: stmt });
+            this.declare(catchScope, errSym);
+            this.refSymbol(stmt.errSpan, errSym, true);
+          }
+          for (const s of stmt.catchBlock.statements) this.walkStmt(s, catchScope);
+        }
+        break;
+      }
+      case 'Throw':
+        if (stmt.value) this.walkExpr(stmt.value, scope);
+        break;
+      case 'Defer':
+        this.walkStmt(stmt.body, scope);
+        break;
       case 'ExprStmt':
         this.walkExpr(stmt.expr, scope);
         break;
@@ -884,6 +914,26 @@ export class Analysis {
         this.walkExpr(expr.left, scope);
         this.walkExpr(expr.right, scope);
         break;
+      case 'Ternary':
+        this.walkExpr(expr.cond, scope);
+        this.walkExpr(expr.then, scope);
+        this.walkExpr(expr.else, scope);
+        break;
+      case 'CascadeTarget':
+        break;
+      case 'Cascade': {
+        this.walkExpr(expr.receiver, scope);
+        this.cascadeReceiverTypes.push(this.typeOf(expr.receiver, scope));
+        try {
+          for (const section of expr.sections) {
+            if (section.kind === 'Assign') this.walkStmt(section, scope);
+            else this.walkExpr(section, scope);
+          }
+        } finally {
+          this.cascadeReceiverTypes.pop();
+        }
+        break;
+      }
       case 'Unary':
         this.walkExpr(expr.operand, scope);
         break;
@@ -1026,15 +1076,23 @@ export class Analysis {
         if (expr.op === 'thread' || expr.op === 'virtual') return mkType('integer');
         return this.typeOf(expr.operand, scope);
       case 'Binary': {
-        if (['==', '!=', '<', '>', '<=', '>=', '&&', '||'].includes(expr.op)) return mkType('bool');
+        if (['==', '!=', '<', '>', '<=', '>=', '=>', '=<', '&&', '||'].includes(expr.op)) return mkType('bool');
+        if (['&', '|', '^', '<<', '>>'].includes(expr.op)) return mkType('integer');
         const l = this.typeOf(expr.left, scope);
         const r = this.typeOf(expr.right, scope);
+        if (expr.op === '??') return l ?? r;
         if (expr.op === '+' && ((l && isStringType(l.name)) || (r && isStringType(r.name)))) return mkType('string');
         if ((l && isFloatType(l.name)) || (r && isFloatType(r.name))) return mkType('float');
         if (l && r && isBoolType(l.name) && isBoolType(r.name)) return mkType('bool');
         if (l || r) return mkType('integer');
         return undefined;
       }
+      case 'Ternary':
+        return this.typeOf(expr.then, scope) ?? this.typeOf(expr.else, scope);
+      case 'CascadeTarget':
+        return this.cascadeReceiverTypes[this.cascadeReceiverTypes.length - 1];
+      case 'Cascade':
+        return this.typeOf(expr.receiver, scope);
     }
   }
 
@@ -1047,7 +1105,7 @@ export class Analysis {
   private reportUnused(): void {
     if (!this.opts.unusedVariables) return;
     for (const sym of this.allSymbols) {
-      if (sym.kind !== 'variable' || !sym.local || sym.referenced || !sym.name) continue;
+      if (sym.kind !== 'variable' || !sym.local || sym.referenced || !sym.name || sym.name === '_') continue;
       this.diagnostics.push({
         span: sym.selectionSpan,
         message: `'${sym.name}' is declared but never used`,

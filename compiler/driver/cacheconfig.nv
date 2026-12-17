@@ -173,6 +173,18 @@ method scanCBraceDelta(string line, bool inComment): array<integer> {
     return [delta, cmtFlag]
 }
 
+method stripTrailingComment(string line): string {
+    var cut = line.indexOf("//")
+    var blk = line.indexOf("/*")
+    if (blk >= 0 && (cut < 0 || blk < cut)) {
+        cut = blk
+    }
+    if (cut >= 0) {
+        return line.substring(0, cut).trim()
+    }
+    return line.trim()
+}
+
 // Splits a self-contained runtime C preamble into a thin header (structs,
 // static inlines, extern declarations) and an implementation translation unit
 // compiled once into a cached `.o` object file.
@@ -219,14 +231,15 @@ method splitRuntimePreamble(string code): map<string, string> {
                     inCmt = nextCmt
                     continue
                 }
-                if (delta == 0 && trimmed.endsWith(");") && eqAt < 0) {
+                var codeTrim = stripTrailingComment(line)
+                if (delta == 0 && codeTrim.endsWith(");") && eqAt < 0) {
                     declLines.append("extern " + rest)
                     implLines.append(rest)
                     inCmt = nextCmt
                     continue
                 }
-                if (delta == 0 && trimmed.endsWith(";")) {
-                    var lhs = rest.trim()
+                if (delta == 0 && codeTrim.endsWith(";")) {
+                    var lhs = stripTrailingComment(rest)
                     if (eqAt >= 0) {
                         lhs = rest.substring(0, rest.indexOf("=")).trim()
                     } else if (lhs.endsWith(";")) {
@@ -333,6 +346,10 @@ method ensurePrecompiledRuntime(string preamble, string directory, map<string, s
 }
 
 method compileWithPrecompiledRuntime(string preamble, string body, string directory, string output, map<string, string> options): bool {
+    return compileWithPrecompiledRuntimeRes(preamble, body, directory, output, "", options)
+}
+
+method compileWithPrecompiledRuntimeRes(string preamble, string body, string directory, string output, string resFile, map<string, string> options): bool {
     progressStep("Compiling", cCompiler(options) + " (cached runtime)")
     var rt = ensurePrecompiledRuntime(preamble, directory, options)
     if (rt["ok"] != "1") {
@@ -350,11 +367,15 @@ method compileWithPrecompiledRuntime(string preamble, string body, string direct
     if (isClangCompiler(compiler) && os.isFile(rt["pch"])) {
         incFlag = " -include-pch " + quoted(rt["pch"])
     }
+    var extraObj = ""
+    if (resFile != "") {
+        extraObj = " " + quoted(resFile)
+    }
     var nullOut = "/dev/null"
     if (platform() == "windows") {
         nullOut = "nul"
     }
-    var cmd = compiler + " " + cFlags(options) + incFlag + " " + quoted(cFile) + " " + quoted(rt["obj"]) + " -o " + quoted(output) + cLibraries(options) + " 2>" + nullOut
+    var cmd = compiler + " " + cFlags(options) + incFlag + " " + quoted(cFile) + " " + quoted(rt["obj"]) + extraObj + " -o " + quoted(output) + cLibraries(options) + " 2>" + nullOut
     var rc = exec(cmd)
     removeFile(cFile)
     return rc == 0

@@ -134,6 +134,11 @@ method generateWithOptions(string source, string mode, map<string, string> optio
 }
 
 method generateSplitWithOptions(string source, map<string, string> options, map<string, string> deps): map<string, string> {
+    var built = generateBuildWithOptions(source, "embed", 1, options, deps)
+    return {"full": "" + built["full"], "preamble": "" + built["preamble"], "body": "" + built["body"], "canPch": "" + built["canPch"]}
+}
+
+method generateBuildWithOptions(string source, string mode, integer shardCount, map<string, string> options, map<string, string> deps): map<string, object> {
     if (fileExists(source) == false) {
         progressAbort()
         eprintln "novusc: cannot open '${source}'"
@@ -153,7 +158,7 @@ method generateSplitWithOptions(string source, map<string, string> options, map<
     progressStep("Loading", path.basename(source))
     var decls = loadProgramApp(source, modules, deps, appOpts)
     progressUpdateDetail(loadedFilesLabel(deps))
-    return generateProgramSplit(decls, "embed")
+    return generateProgramBuild(decls, mode, shardCount)
 }
 
 // The manifest of the current directory (or a parent); aborts when none.

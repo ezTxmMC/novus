@@ -9,6 +9,7 @@ import codegen
 import loader
 import nvh
 import manifest
+import parallel
 import progress
 import runtime
 
@@ -264,7 +265,14 @@ method buildBinary(string source, map<string, string> options): string {
     rejectCacheConflicts(options)
     progressBegin("Building " + source, 5, false, options)
     var deps = {}
-    var code = generateWithOptions(source, runtimeMode(options), options, deps)
+    var mode = runtimeMode(options)
+    var canFastBuild = mode == "embed" && options.has("--keep-c") == false && options.has("--cache") == false
+    var jobs = 1
+    if (canFastBuild) {
+        jobs = parallelJobCount(options)
+    }
+    var gen = generateBuildWithOptions(source, mode, jobs, options, deps)
+    var code = "" + gen["full"]
     var output = defaultOutput(source, options)
     var iconPath = resolvedIconPath(source, options)
     if (iconPath != "") {
@@ -274,8 +282,38 @@ method buildBinary(string source, map<string, string> options): string {
         buildThroughCache(code, output, options)
         return output
     }
+    if (canFastBuild && tryFastBuild(gen, output, options)) {
+        return output
+    }
     compileProgram(code, output, options)
     return output
+}
+
+method tryFastBuild(map<string, object> gen, string output, map<string, string> options): bool {
+    var stem = output
+    if (output.endsWith(".exe")) {
+        stem = output.substring(0, output.length() - 4)
+    }
+    var resFile = ""
+    if (options.has("--resolved-icon")) {
+        resFile = compileWindowsIconResource(options["--resolved-icon"], stem, options)
+    }
+    var ok = false
+    if (gen["sharded"] == "1") {
+        ok = compileShardedProgram(gen, output, resFile, options)
+    } else if (gen["canPch"] == "1" && options.has("--target") == false && isPchCapable(cCompiler(options))) {
+        var cacheDir = cacheDirectory()
+        if (cacheDir != "") {
+            os.mkdir(cacheDir)
+            if (os.isDir(cacheDir)) {
+                ok = compileWithPrecompiledRuntimeRes("" + gen["preamble"], "" + gen["body"], cacheDir, output, resFile, options)
+            }
+        }
+    }
+    if (resFile != "") {
+        removeFile(resFile)
+    }
+    return ok
 }
 
 method buildCommand(string source, map<string, string> options): integer {

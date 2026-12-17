@@ -25,6 +25,13 @@ method generateProgram(array<string> decls, string mode): string {
 // Same as generateProgram, returning {full, preamble, body, canPch} so the
 // run cache can precompile the runtime preamble once into a cached .o + .gch.
 method generateProgramSplit(array<string> decls, string mode): map<string, string> {
+    var built = generateProgramBuild(decls, mode, 1)
+    return {"full": "" + built["full"], "preamble": "" + built["preamble"], "body": "" + built["body"], "canPch": "" + built["canPch"]}
+}
+
+// Same as generateProgramSplit, also returning parallel multi-TU C shards when
+// `shardCount > 1` and the generated user code is large enough to benefit.
+method generateProgramBuild(array<string> decls, string mode, integer shardCount): map<string, object> {
     progressStep("Analyzing", "types & semantics")
     var prog = {}
     indexProgram(decls, prog)
@@ -37,9 +44,10 @@ method generateProgramSplit(array<string> decls, string mode): map<string, strin
     for (d in decls) {
         genDeclaration(d, nodeHead(d), prog, parts)
     }
-    var assembled = assembleProgramSplit(prog, mode, parts)
+    var assembled = assembleProgramBuild(prog, mode, parts, shardCount)
     if (mode != "check") {
-        progressUpdateDetail(progressSize(assembled["full"].length()) + " C")
+        var fullCode = "" + assembled["full"]
+        progressUpdateDetail(progressSize(fullCode.length()) + " C")
     }
     return assembled
 }
@@ -149,7 +157,7 @@ method genDispatcherUnit(string d, string name, integer arity, integer variants,
     parts["sources"]["f:" + dispatcherName] = dispatcher
 }
 
-method assembleProgramSplit(map<string, string> prog, string mode, map<string, object> parts): map<string, string> {
+method assembleProgramBuild(map<string, string> prog, string mode, map<string, object> parts, integer shardCount): map<string, object> {
     var initCode = genInitFunction(parts["rootsInit"], parts["staticCollInit"], parts["globalUnits"], parts["enumUnits"], parts["sources"])
     var keepAll = parts["cblocks"].length() > 0
     var reachable = {}
@@ -160,11 +168,22 @@ method assembleProgramSplit(map<string, string> prog, string mode, map<string, o
     var keptProtos = []
     var keptBodies = []
     filterReachableFunctions(parts, keepAll, reachable, keptProtos, keptBodies)
-    var userCode = joinUserCode(prog, parts, initCode, keptProtos, keptBodies)
+    var mainEntry = genMainEntry(prog)
+    var userCode = joinUserCode(prog, parts, initCode, keptProtos, keptBodies, mainEntry)
     if (mode == "check") {
-        return {"full": userCode, "preamble": "", "body": userCode, "canPch": "0"}
+        return {"full": userCode, "preamble": "", "body": userCode, "canPch": "0", "sharded": "0"}
     }
-    return wrapWithRuntimeSplit(userCode, mode, parts["cblocks"])
+    var wrapped = wrapWithRuntimeSplit(userCode, mode, parts["cblocks"])
+    var res = {"full": wrapped["full"], "preamble": wrapped["preamble"], "body": wrapped["body"], "canPch": wrapped["canPch"], "sharded": "0"}
+    var totalBodies = parts["bodies"].length() + keptBodies.length()
+    if (shardCount > 1 && wrapped["canPch"] == "1" && totalBodies >= 60 && userCode.length() >= 120000) {
+        var shards = buildProgramShards(prog, parts, initCode, keptProtos, keptBodies, mainEntry, shardCount)
+        res["sharded"] = "1"
+        res["sharedHeader"] = shards["sharedHeader"]
+        res["mainUnit"] = shards["mainUnit"]
+        res["workerUnits"] = shards["workerUnits"]
+    }
+    return res
 }
 
 method filterReachableFunctions(map<string, object> parts, bool keepAll, map<string, string> reachable, array<string> keptProtos, array<string> keptBodies) {
@@ -182,7 +201,7 @@ method filterReachableFunctions(map<string, object> parts, bool keepAll, map<str
     }
 }
 
-method joinUserCode(map<string, string> prog, map<string, object> parts, string initCode, array<string> keptProtos, array<string> keptBodies): string {
+method joinUserCode(map<string, string> prog, map<string, object> parts, string initCode, array<string> keptProtos, array<string> keptBodies, string mainEntry): string {
     var bodyParts = []
     bodyParts.append(joinParts(parts["cblocks"]))
     bodyParts.append(nl() + "/* declarations */" + nl())
@@ -212,7 +231,7 @@ method joinUserCode(map<string, string> prog, map<string, object> parts, string 
     for (body in keptBodies) {
         bodyParts.append(body + nl())
     }
-    bodyParts.append(genMainEntry(prog))
+    bodyParts.append(mainEntry)
     return joinParts(bodyParts)
 }
 

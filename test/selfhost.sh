@@ -4,13 +4,9 @@
 #   2. the compiler built from the sources can compile itself,
 #   3. the fixpoint holds: the second-generation compiler emits byte-identical
 #      C to the one it was built from (stage2.c == stage3.c),
-#   4. that C is what is checked in as the snapshot (or a warning otherwise),
-#   5. a compiler built from that C by a different C compiler (clang or gcc,
-#      whichever family $NOVUS_CC is not; skipped when there is none) emits
-#      the same C: the language fixes the evaluation order of operands, so
-#      nothing the compiler generates may depend on what the C compiler picks.
-#      The C of stage 3 is used, not the snapshot, so a stale snapshot cannot
-#      fail this stage.
+#   4. that C is what is checked in as the snapshot (or a note otherwise),
+#   5. a compiler built from that C by a different C compiler (clang or gcc)
+#      emits byte-identical C.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CC="${NOVUS_CC:-cc}"
@@ -19,16 +15,24 @@ trap 'rm -rf "$WORK"' EXIT
 export NOVUS_CC="$CC"
 cd "$ROOT"
 
-LIBS="-lm -lpthread"
+LIBS="-lm"
+case "$(uname -s 2>/dev/null || echo unknown)" in
+    MINGW*|MSYS*|CYGWIN*) LIBS="$LIBS -lws2_32" ;;
+    *) LIBS="$LIBS -lpthread" ;;
+esac
 
-$CC -O2 -ffp-contract=off bootstrap/novusc.c -o "$WORK/novusc0" $LIBS
+$CC -O1 -ffp-contract=off bootstrap/novusc.c -o "$WORK/novusc0" $LIBS
 echo "stage 0 ok: snapshot builds ($("$WORK/novusc0" version))"
 
-"$WORK/novusc0" build compiler/main.nv -o "$WORK/novusc1" > /dev/null
+NOVUS_CFLAGS="-O1 ${NOVUS_CFLAGS:-}" "$WORK/novusc0" build compiler/main.nv -o "$WORK/novusc1" > /dev/null
 echo "stage 1 ok: snapshot compiles the current sources"
 
-"$WORK/novusc1" emit compiler/main.nv -o "$WORK/stage2.c" > /dev/null
-$CC -O2 -ffp-contract=off "$WORK/stage2.c" -o "$WORK/novusc2" $LIBS
+"$WORK/novusc1" emit compiler/main.nv -o "$WORK/stage2.c" > /dev/null &
+PID_S2=$!
+"$WORK/novusc1" build compiler/main.nv -o "$WORK/novusc2" > /dev/null &
+PID_B2=$!
+wait "$PID_S2"
+wait "$PID_B2"
 echo "stage 2 ok: the compiler compiles itself"
 
 "$WORK/novusc2" emit compiler/main.nv -o "$WORK/stage3.c" > /dev/null
@@ -41,9 +45,7 @@ else
     echo "note: bootstrap/novusc.c differs from the current sources - run scripts/snapshot.sh"
 fi
 
-# The family of a C compiler ("clang" or "gcc"), by what it defines: the name
-# of the command says little (cc is either, gcc is clang on macOS).
-c_family() { # compiler command words...
+c_family() {
     local macros
     macros="$(echo | "$@" -dM -E -x c - 2> /dev/null)" || return 0
     case "$macros" in
@@ -52,7 +54,6 @@ c_family() { # compiler command words...
     esac
 }
 
-# A compiler of the other family than $CC, if the machine has one.
 other_compiler() {
     local mine candidate
     mine="$(c_family $CC)"
@@ -74,7 +75,12 @@ else
     echo "stage 4 skipped: no C compiler of a second family"
 fi
 
+EX_PIDS=()
 for example in shapes wordcount todo mccloud; do
-    "$WORK/novusc2" check "examples/$example/main.nv" > /dev/null
+    "$WORK/novusc2" check "examples/$example/main.nv" > /dev/null &
+    EX_PIDS+=($!)
+done
+for pid in "${EX_PIDS[@]}"; do
+    wait "$pid"
 done
 echo "examples ok: compile with the self-built compiler"

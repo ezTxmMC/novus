@@ -46,6 +46,7 @@ method printUsage() {
     println "  --cflags <flags>  extra C compiler flags (also $NOVUS_CFLAGS)"
     println "  --target <triple> cross compile via 'zig cc -target <triple>'"
     println "  --keep-c          keep the generated .c file"
+    println "  -j, --jobs <N>    parallel C compile jobs for large programs (also $NOVUS_JOBS)"
     println "  --cache           take the executable from the 'run' cache (not with --keep-c, --no-runtime)"
     println "  --offline         do not fetch missing dependencies"
     println "  --no-runtime      #include \"novus_rt.h\" instead of embedding it"
@@ -82,7 +83,7 @@ method optionsFrom(array<string> arguments, integer from): map<string, string> {
     var i = from
     while (i < arguments.length()) {
         var a = arguments[i]
-        if (a == "-o" || a == "--cc" || a == "--cflags" || a == "--target" || a == "--title" || a == "--width" || a == "--height" || a == "--icon") {
+        if (a == "-o" || a == "-j" || a == "--jobs" || a == "--cc" || a == "--cflags" || a == "--target" || a == "--title" || a == "--width" || a == "--height" || a == "--icon") {
             if (i + 1 >= arguments.length()) {
                 eprintln "novusc: option ${a} needs a value"
                 exit(1)

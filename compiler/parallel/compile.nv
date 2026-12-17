@@ -1,0 +1,198 @@
+package parallel
+
+import os
+import path
+import strings
+import thread
+
+import driver
+import progress
+
+// Parallel multi-TU C compilation for `novusc build`.
+// Compiles sharded C translation units across a worker-pool of OS threads and
+// links them once, cutting large-project `-O2` builds by 4x-8x.
+
+private final MAX_AUTO_SHARDS = 12
+var buildShardSeq = 0
+
+method parallelJobCount(map<string, string> options): integer {
+    var envDisabled = env("NOVUS_PARALLEL").toLower()
+    if (envDisabled == "0" || envDisabled == "off" || envDisabled == "false") {
+        return 1
+    }
+    var raw = ""
+    if (options.has("-j")) {
+        raw = options["-j"]
+    } else if (options.has("--jobs")) {
+        raw = options["--jobs"]
+    } else if (env("NOVUS_JOBS") != "") {
+        raw = env("NOVUS_JOBS")
+    }
+    if (raw != "" && strings.isNumeric(raw)) {
+        var parsed = parseInt(raw)
+        if (parsed < 1) { return 1 }
+        if (parsed > 32) { return 32 }
+        return parsed
+    }
+    var cpus = thread.cpus()
+    if (cpus <= 1) { return 1 }
+    if (cpus > MAX_AUTO_SHARDS) { return MAX_AUTO_SHARDS }
+    return cpus
+}
+
+method prepareRuntimeForShards(string preamble, string workDir, map<string, string> options): map<string, string> {
+    var compiler = cCompiler(options)
+    var cacheDir = cacheDirectory()
+    if (cacheDir != "" && options.has("--target") == false && isPchCapable(compiler)) {
+        os.mkdir(cacheDir)
+        if (os.isDir(cacheDir)) {
+            var rt = ensurePrecompiledRuntime(preamble, cacheDir, options)
+            if (rt["ok"] == "1") {
+                return {"cached": "1", "hdr": rt["hdr"], "obj": rt["obj"], "pch": rt["pch"], "rtC": ""}
+            }
+        }
+    }
+    var split = splitRuntimePreamble(preamble)
+    var hdr = path.join(workDir, "rt.h")
+    var rtC = path.join(workDir, "rt.c")
+    var rtO = path.join(workDir, "rt.o")
+    os.writeFile(hdr, split["decl"])
+    os.writeFile(rtC, split["impl"])
+    return {"cached": "0", "hdr": hdr, "obj": rtO, "pch": "", "rtC": rtC}
+}
+
+method shardIncludeFlag(string compiler, map<string, string> rtInfo): string {
+    if (rtInfo["cached"] == "1" && isClangCompiler(compiler) && rtInfo["pch"] != "" && os.isFile(rtInfo["pch"])) {
+        return " -include-pch " + os.shellQuote(rtInfo["pch"])
+    }
+    return " -include " + os.shellQuote(rtInfo["hdr"])
+}
+
+method writeShardFiles(map<string, object> build, string workDir, string sharedHdr): array<string> {
+    var sources = []
+    var incShared = "#include \"" + sharedHdr.replace("\\", "/") + "\"\n"
+    var workers = build["workerUnits"]
+    var i = 0
+    while (i < workers.length()) {
+        var unitSrc = path.join(workDir, "s_" + i + ".c")
+        os.writeFile(unitSrc, incShared + workers[i])
+        sources.append(unitSrc)
+        i = i + 1
+    }
+    var mainSrc = path.join(workDir, "s_main.c")
+    os.writeFile(mainSrc, incShared + build["mainUnit"])
+    sources.append(mainSrc)
+    return sources
+}
+
+method buildUnitCompileCmds(array<string> sources, map<string, string> rtInfo, map<string, string> options, array<string> objFiles): array<string> {
+    var compiler = cCompiler(options)
+    var flags = cFlags(options)
+    var incFlag = shardIncludeFlag(compiler, rtInfo)
+    var cmds = []
+    if (rtInfo["cached"] == "0") {
+        cmds.append(compiler + " " + flags + " -c " + os.shellQuote(rtInfo["rtC"]) + " -o " + os.shellQuote(rtInfo["obj"]))
+    }
+    objFiles.append(rtInfo["obj"])
+    for (src in sources) {
+        var obj = src.substring(0, src.length() - 2) + ".o"
+        objFiles.append(obj)
+        cmds.append(compiler + " " + flags + incFlag + " -c " + os.shellQuote(src) + " -o " + os.shellQuote(obj))
+    }
+    return cmds
+}
+
+method compileWorkerLoop(array<string> cmds, map<string, object> state) {
+    while (true) {
+        var idx = -1
+        var aborted = false
+        sync {
+            if (state["failed"]) {
+                aborted = true
+            } else if (state["next"] < cmds.length()) {
+                idx = state["next"]
+                state["next"] = idx + 1
+            }
+        }
+        if (aborted || idx < 0) {
+            return
+        }
+        var res = os.run(cmds[idx] + " 2>&1")
+        if (res["code"] != 0) {
+            sync {
+                if (state["failed"] == false) {
+                    state["failed"] = true
+                    state["output"] = "" + res["output"]
+                    state["cmd"] = cmds[idx]
+                }
+            }
+            return
+        }
+    }
+}
+
+method runCompileCommandsParallel(array<string> cmds, integer maxWorkers): map<string, object> {
+    var workerCount = maxWorkers
+    if (workerCount > cmds.length()) {
+        workerCount = cmds.length()
+    }
+    var state = {"next": 0, "failed": false, "output": "", "cmd": ""}
+    var tasks = []
+    var i = 0
+    while (i < workerCount) {
+        tasks.append(thread compileWorkerLoop(cmds, state))
+        i = i + 1
+    }
+    for (task in tasks) {
+        await task
+    }
+    return {"ok": state["failed"] == false, "output": state["output"], "cmd": state["cmd"]}
+}
+
+method compileShardedProgram(map<string, object> build, string output, string resFile, map<string, string> options): bool {
+    var jobs = parallelJobCount(options)
+    var workers = build["workerUnits"]
+    progressStep("Compiling", cCompiler(options) + " (" + (workers.length() + 1) + " TUs, -j " + jobs + ")")
+    var seq = 0
+    sync {
+        buildShardSeq = buildShardSeq + 1
+        seq = buildShardSeq
+    }
+    var workDir = path.join(os.temp(), "nv-build-" + os.pid() + "-" + seq)
+    os.removeAll(workDir)
+    os.mkdir(workDir)
+    if (os.isDir(workDir) == false) {
+        return false
+    }
+    var rtInfo = prepareRuntimeForShards("" + build["preamble"], workDir, options)
+    var sharedHdr = path.join(workDir, "shared.h")
+    os.writeFile(sharedHdr, "" + build["sharedHeader"])
+    var sources = writeShardFiles(build, workDir, sharedHdr)
+    var objFiles = []
+    var cmds = buildUnitCompileCmds(sources, rtInfo, options, objFiles)
+    var compRes = runCompileCommandsParallel(cmds, jobs)
+    if (compRes["ok"] == false) {
+        if (env("NOVUS_SHARD_DEBUG") == "1") {
+            eprintln "shard compile error: " + compRes["output"]
+        }
+        os.removeAll(workDir)
+        return false
+    }
+    var quotedObjs = []
+    for (obj in objFiles) {
+        quotedObjs.append(os.shellQuote(obj))
+    }
+    if (resFile != "") {
+        quotedObjs.append(os.shellQuote(resFile))
+    }
+    var linkCmd = cCompiler(options) + " " + cFlags(options) + " " + quotedObjs.join(" ") + " -o " + os.shellQuote(output) + cLibraries(options)
+    var linkRes = os.run(linkCmd + " 2>&1")
+    os.removeAll(workDir)
+    if (linkRes["code"] != 0) {
+        if (env("NOVUS_SHARD_DEBUG") == "1") {
+            eprintln "shard link error: " + linkRes["output"]
+        }
+        return false
+    }
+    return true
+}

@@ -1,0 +1,189 @@
+package emit
+
+// Splits generated C user code into a shared header, a main data/startup TU,
+// and N size-balanced function-body TUs so `novusc build` can compile large
+// programs in parallel across CPU cores.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+method externalizeProtoLine(string line, array<string> headerLines, array<string> defLines) {
+    if (line.startsWith("static inline ")) {
+        headerLines.append(line)
+        return
+    }
+    if (line.startsWith("static NvClass *nv_cls_") && line.contains(" = ")) {
+        var lhs = line.substring(7, line.indexOf(" = ")).trim()
+        headerLines.append("extern " + lhs + ";")
+        defLines.append(line.substring(7, line.length()))
+        return
+    }
+    if (line.startsWith("static nv g_")) {
+        var rest = line.substring(7, line.length())
+        headerLines.append("extern " + rest)
+        defLines.append(rest)
+        return
+    }
+    if (line.startsWith("static ")) {
+        headerLines.append("extern " + line.substring(7, line.length()))
+        return
+    }
+    headerLines.append(line)
+}
+
+method externalizeProtoBlock(string block, array<string> headerLines, array<string> defLines) {
+    for (line in block.split("\n")) {
+        if (line != "") {
+            externalizeProtoLine(line, headerLines, defLines)
+        }
+    }
+}
+
+method externalizeBodyBlock(string block): string {
+    var out = []
+    for (line in block.split("\n")) {
+        if (line.startsWith("static ") &&
+            line.startsWith("static int dep_") == false &&
+            line.startsWith("static nv nv_async_") == false &&
+            line.startsWith("static inline ") == false) {
+            out.append(line.substring(7, line.length()))
+        } else {
+            out.append(line)
+        }
+    }
+    return out.join("\n")
+}
+
+method externalizeRegistryBlock(string block): string {
+    var out = []
+    for (line in block.split("\n")) {
+        if (line.startsWith("static NvClass nv_cls_data_")) {
+            out.append(line.substring(7, line.length()))
+        } else {
+            out.append(line)
+        }
+    }
+    return out.join("\n")
+}
+
+method shardExternLiterals(map<string, string> prog): string {
+    if (prog.has("litn") == false) { return "" }
+    return "extern NvVal nv_lits[" + prog["litn"] + "];" + nl()
+}
+
+method shardMainLiterals(map<string, string> prog): string {
+    var table = literalTable(prog)
+    if (table == "") { return "" }
+    return table.replace("\nstatic NvVal nv_lits[", "\nNvVal nv_lits[")
+}
+
+method shardExternIcs(map<string, string> prog): string {
+    if (prog.has("icn") == false) { return "" }
+    return "extern NvIc nv_ics[" + prog["icn"] + "];" + nl()
+}
+
+method shardMainIcs(map<string, string> prog): string {
+    var table = icTable(prog)
+    if (table == "") { return "" }
+    return table.replace("\nstatic NvIc nv_ics[", "\nNvIc nv_ics[")
+}
+
+method shardExternSpawns(map<string, string> prog): string {
+    if (prog.has("spawnn") == false) { return "" }
+    var count = parseInt(prog["spawnn"])
+    var out = []
+    var i = 0
+    while (i < count) {
+        out.append("extern nv nv_spawn_body_" + i + "(nv *a, int n);")
+        i = i + 1
+    }
+    return out.join("\n") + nl()
+}
+
+method shardMainSpawns(map<string, string> prog): string {
+    var bodies = spawnBodies(prog)
+    if (bodies == "") { return "" }
+    return bodies.replace("\nstatic nv nv_spawn_body_", "\nnv nv_spawn_body_")
+}
+
+method pickLightestShard(array<integer> weights): integer {
+    var best = 0
+    var i = 1
+    while (i < weights.length()) {
+        if (weights[i] < weights[best]) {
+            best = i
+        }
+        i = i + 1
+    }
+    return best
+}
+
+method distributeBodiesToShards(array<string> bodies, array<string> keptBodies, integer workerCount, array<string> inlineDefs): array<string> {
+    var buckets = []
+    var weights = []
+    var i = 0
+    while (i < workerCount) {
+        buckets.append([])
+        weights.append(0)
+        i = i + 1
+    }
+    for (body in bodies) {
+        if (body.startsWith("static inline ")) {
+            inlineDefs.append(body + nl())
+            continue
+        }
+        var idx = pickLightestShard(weights)
+        buckets[idx].append(externalizeBodyBlock(body) + nl())
+        weights[idx] = weights[idx] + body.length()
+    }
+    for (body in keptBodies) {
+        var idx = pickLightestShard(weights)
+        buckets[idx].append(externalizeBodyBlock(body) + nl())
+        weights[idx] = weights[idx] + body.length()
+    }
+    var units = []
+    for (bucket in buckets) {
+        if (bucket.length() > 0) {
+            units.append(joinParts(bucket))
+        }
+    }
+    return units
+}
+
+method buildProgramShards(map<string, string> prog, map<string, object> parts, string initCode, array<string> keptProtos, array<string> keptBodies, string mainEntry, integer workerCount): map<string, object> {
+    var headerLines = ["/* shared declarations for parallel build */"]
+    var globalDefs = []
+    for (proto in parts["protos"]) {
+        externalizeProtoBlock(proto, headerLines, globalDefs)
+    }
+    for (proto in keptProtos) {
+        externalizeProtoBlock(proto, headerLines, globalDefs)
+    }
+    var inlineDefs = []
+    var workers = distributeBodiesToShards(parts["bodies"], keptBodies, workerCount, inlineDefs)
+    var headerParts = [headerLines.join("\n") + nl(), shardExternLiterals(prog), shardExternIcs(prog), shardExternSpawns(prog)]
+    var mainParts = [globalDefs.join("\n") + nl(), shardMainLiterals(prog), shardMainIcs(prog), shardMainSpawns(prog)]
+    mainParts.append(nl() + "/* class descriptors */" + nl())
+    for (reg in parts["registry"]) {
+        mainParts.append(externalizeRegistryBlock(reg))
+    }
+    var classList = parts["classList"]
+    if (classList.length() > 0) {
+        mainParts.append("static NvClass *nv_static_classes[" + classList.length() + "] = { " + classList.join(", ") + " };" + nl())
+    }
+    mainParts.append("static void nv_register_classes(void) {" + nl())
+    if (classList.length() > 0) {
+        mainParts.append("    nv_classes_init(nv_static_classes, " + classList.length() + ");" + nl())
+    }
+    mainParts.append("}" + nl() + nl())
+    if (parts["staticColls"].length() > 0) {
+        headerParts.append("typedef struct {" + nl() + joinParts(parts["staticColls"]) + "} NvStaticColls;" + nl() + "extern NvStaticColls nv_static_colls;" + nl())
+        mainParts.append("NvStaticColls nv_static_colls;" + nl())
+    }
+    if (inlineDefs.length() > 0) {
+        headerParts.append(joinParts(inlineDefs))
+    }
+    mainParts.append(initCode)
+    mainParts.append(mainEntry)
+    return {"sharedHeader": joinParts(headerParts), "mainUnit": joinParts(mainParts), "workerUnits": workers}
+}

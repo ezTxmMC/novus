@@ -6,6 +6,10 @@ on:
     tags: ['v*']
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   native:
     name: ${{ matrix.name }}
@@ -14,11 +18,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-x86_64, os: ubuntu-latest }
-          - { name: macos-arm64, os: macos-latest }
-          - { name: windows-x86_64, os: windows-latest }
+          - { name: linux-x86_64, os: ubuntu-latest, cache_dir: ~/.cache/novus }
+          - { name: macos-arm64, os: macos-latest, cache_dir: ~/Library/Caches/novus }
+          - { name: windows-x86_64, os: windows-latest, cache_dir: ~/AppData/Local/novus/cache }
     steps:
       - uses: actions/checkout@v4
+
+      - name: Cache Novus runtime & run cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ matrix.cache_dir }}
+          key: novus-cache-${{ matrix.name }}-${{ hashFiles('runtime/**', 'compiler/driver/cache*.nv') }}
+          restore-keys: |
+            novus-cache-${{ matrix.name }}-
 
       - name: Set up MSYS2 (gcc)
         if: runner.os == 'Windows'
@@ -42,24 +54,9 @@ jobs:
         run: |
           export NOVUS_CC=gcc
           scripts/bootstrap.sh
-          build/novusc.exe test test/unit
+          build/novusc.exe test -j 4 test/unit
           test/run_tests.sh
           test/selfhost.sh
-
-      - name: Package
-        shell: bash
-        run: |
-          mkdir -p artifact
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            cp build/novusc.exe artifact/novusc-${{ matrix.name }}.exe
-          else
-            cp build/novusc artifact/novusc-${{ matrix.name }}
-          fi
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: novusc-${{ matrix.name }}
-          path: artifact/*
 
   lsp:
     name: novus-lsp (${{ matrix.name }})
@@ -68,8 +65,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-x86_64, os: ubuntu-latest }
-          - { name: macos-arm64, os: macos-latest }
+          - { name: linux-x86_64, os: ubuntu-latest, cache_dir: ~/.cache/novus }
+          - { name: macos-arm64, os: macos-latest, cache_dir: ~/Library/Caches/novus }
     defaults:
       run:
         working-directory: novus
@@ -77,6 +74,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: novus
+
+      - name: Cache Novus deps & runtime cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.novus/deps
+            ${{ matrix.cache_dir }}
+          key: novus-lsp-${{ matrix.name }}-${{ hashFiles('novus/website/project.nv', 'novus/runtime/**') }}
+          restore-keys: |
+            novus-lsp-${{ matrix.name }}-
 
       - name: Bootstrap
         run: scripts/bootstrap.sh
@@ -107,16 +114,6 @@ jobs:
       - name: Snippets
         run: scripts/lsp_snippets.sh
 
-      - name: Package
-        run: |
-          mkdir -p artifact
-          cp build/novus-lsp artifact/novus-lsp-${{ matrix.name }}
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: novus-lsp-${{ matrix.name }}
-          path: novus/artifact/*
-
   website:
     name: docs site
     runs-on: ubuntu-latest
@@ -127,6 +124,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: novus
+      - name: Cache Novus deps & runtime cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.novus/deps
+            ~/.cache/novus
+          key: novus-site-${{ hashFiles('novus/website/project.nv', 'novus/runtime/**') }}
+          restore-keys: |
+            novus-site-
       # the site itself needs only novusc and website/; it fetches nvh-markdown and nvh-tailwindcss by itself
       - name: Bootstrap
         run: scripts/bootstrap.sh
@@ -145,9 +151,22 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.14.1
+      - name: Cache Zig & Novus caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/zig
+            ~/.cache/novus
+          key: novus-cross-zig-0.14.1-${{ hashFiles('runtime/**', 'scripts/cross.sh') }}
+          restore-keys: |
+            novus-cross-zig-0.14.1-
       - name: Bootstrap
         run: scripts/bootstrap.sh
+      # Single canonical set of release binaries (7 targets x novusc + novus-lsp);
+      # avoids duplicating native runner builds alongside cross zig artifacts.
       - name: Cross compile (novusc and novus-lsp)
+        env:
+          CROSS_JOBS: 4
         run: scripts/cross.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -161,16 +180,18 @@ jobs:
     permissions:
       contents: write
     steps:
-      # the compiler and language server binaries (novusc-*, novus-lsp-*); docs-site is not a release asset
+      # Only download the single canonical cross-compiled release set (zero duplicate binaries).
       - uses: actions/download-artifact@v4
         with:
-          path: artifacts
-          pattern: novus*
-      - name: Collect
+          name: novusc-cross
+          path: release
+      - name: Verify release assets
         run: |
-          mkdir -p release
-          find artifacts -type f -exec cp {} release/ \;
           ls -la release
+          test -f release/novusc-x86_64-linux-gnu
+          test -f release/novusc-aarch64-macos
+          test -f release/novusc-x86_64-windows-gnu.exe
+          test -f release/novus-lsp-x86_64-linux-gnu
       - uses: softprops/action-gh-release@v2
         with:
           files: release/*

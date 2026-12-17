@@ -1,0 +1,138 @@
+package core
+
+import arrays
+import os
+import path
+
+// Editor capability profiles (VS Code, Neovim 0.10, Helix 24) and initializeParams builders.
+
+method tokenTypesList(): array<string> {
+    return [
+        "namespace", "type", "class", "enum", "interface", "struct", "typeParameter",
+        "parameter", "variable", "property", "enumMember", "event", "function", "method",
+        "macro", "keyword", "modifier", "comment", "string", "number", "regexp", "operator", "decorator"
+    ]
+}
+
+method tokenModifiersList(): array<string> {
+    return [
+        "declaration", "definition", "readonly", "static", "deprecated",
+        "abstract", "async", "modification", "documentation", "defaultLibrary"
+    ]
+}
+
+method vscodeCapabilities(bool cfg, bool watchers, bool snippets, bool hierarchical, bool markdown): map<string, object> {
+    var docs = ["plaintext"]
+    if (markdown) { docs = ["markdown", "plaintext"] }
+    var symKinds = arrays.range(1, 27)
+    var compKinds = arrays.range(1, 26)
+    return {
+        "workspace": {
+            "applyEdit": true,
+            "workspaceEdit": {"documentChanges": true, "resourceOperations": ["create", "rename", "delete"], "failureHandling": "textOnlyTransactional"},
+            "configuration": cfg,
+            "didChangeWatchedFiles": {"dynamicRegistration": watchers, "relativePatternSupport": true},
+            "symbol": {"dynamicRegistration": true, "symbolKind": {"valueSet": symKinds}},
+            "executeCommand": {"dynamicRegistration": true},
+            "didChangeConfiguration": {"dynamicRegistration": true},
+            "workspaceFolders": true,
+            "semanticTokens": {"refreshSupport": true}
+        },
+        "textDocument": {
+            "publishDiagnostics": {"relatedInformation": true, "versionSupport": false, "tagSupport": {"valueSet": [1, 2]}},
+            "synchronization": {"dynamicRegistration": true, "willSave": true, "willSaveWaitUntil": true, "didSave": true},
+            "completion": {
+                "dynamicRegistration": true, "contextSupport": true,
+                "completionItem": {
+                    "snippetSupport": snippets, "commitCharactersSupport": true, "documentationFormat": docs,
+                    "deprecatedSupport": true, "insertReplaceSupport": true, "labelDetailsSupport": true,
+                    "resolveSupport": {"properties": ["documentation", "detail", "additionalTextEdits"]}
+                },
+                "completionItemKind": {"valueSet": compKinds}
+            },
+            "hover": {"dynamicRegistration": true, "contentFormat": docs},
+            "signatureHelp": {"dynamicRegistration": true, "signatureInformation": {"documentationFormat": docs, "activeParameterSupport": true}},
+            "definition": {"dynamicRegistration": true, "linkSupport": true},
+            "references": {"dynamicRegistration": true},
+            "documentHighlight": {"dynamicRegistration": true},
+            "documentSymbol": {"dynamicRegistration": true, "symbolKind": {"valueSet": symKinds}, "hierarchicalDocumentSymbolSupport": hierarchical},
+            "codeAction": {"dynamicRegistration": true, "codeActionLiteralSupport": {"codeActionKind": {"valueSet": ["", "quickfix", "refactor", "source"]}}},
+            "formatting": {"dynamicRegistration": true},
+            "rename": {"dynamicRegistration": true, "prepareSupport": true},
+            "documentLink": {"dynamicRegistration": true},
+            "foldingRange": {"dynamicRegistration": true, "lineFoldingOnly": true},
+            "semanticTokens": {
+                "dynamicRegistration": true, "tokenTypes": tokenTypesList(), "tokenModifiers": tokenModifiersList(),
+                "formats": ["relative"], "requests": {"range": true, "full": {"delta": true}}
+            }
+        },
+        "window": {"showMessage": {}, "showDocument": {"support": true}, "workDoneProgress": true},
+        "general": {"positionEncodings": ["utf-16"]}
+    }
+}
+
+method neovimCapabilities(): map<string, object> {
+    var caps = vscodeCapabilities(true, true, true, true, true)
+    caps["general"] = {"positionEncodings": ["utf-8", "utf-16", "utf-32"]}
+    caps["textDocument"]["completion"]["completionItem"].remove("labelDetailsSupport")
+    return caps
+}
+
+method helixCapabilities(): map<string, object> {
+    return {
+        "workspace": {
+            "configuration": true, "didChangeConfiguration": {"dynamicRegistration": false},
+            "workspaceFolders": true, "applyEdit": true, "symbol": {"dynamicRegistration": false},
+            "executeCommand": {"dynamicRegistration": false},
+            "didChangeWatchedFiles": {"dynamicRegistration": true, "relativePatternSupport": false}
+        },
+        "textDocument": {
+            "synchronization": {"dynamicRegistration": false, "didSave": true},
+            "completion": {"completionItem": {"snippetSupport": true, "insertReplaceSupport": true}, "completionItemKind": {}},
+            "hover": {"contentFormat": ["markdown"]},
+            "signatureHelp": {"signatureInformation": {"documentationFormat": ["markdown"]}},
+            "documentSymbol": {"hierarchicalDocumentSymbolSupport": true},
+            "publishDiagnostics": {"relatedInformation": true, "versionSupport": true},
+            "codeAction": {"codeActionLiteralSupport": {"codeActionKind": {"valueSet": ["", "quickfix", "refactor", "source"]}}},
+            "rename": {"dynamicRegistration": false, "prepareSupport": true},
+            "formatting": {"dynamicRegistration": false},
+            "definition": {"linkSupport": true}
+        },
+        "window": {"workDoneProgress": true, "showMessage": {}},
+        "general": {"positionEncodings": ["utf-8", "utf-32", "utf-16"]}
+    }
+}
+
+method initializeParams(string editor, string root): map<string, object> {
+    var caps = vscodeCapabilities(true, true, true, true, true)
+    if (editor == "nvim") { caps = neovimCapabilities() }
+    if (editor == "helix") { caps = helixCapabilities() }
+    var folder = {"uri": fileUri(root), "name": path.basename(root)}
+    var params = {
+        "processId": os.pid(), "capabilities": caps, "trace": "off",
+        "rootUri": fileUri(root), "workspaceFolders": [folder]
+    }
+    if (editor == "vscode") {
+        params["clientInfo"] = {"name": "Visual Studio Code", "version": "1.95.0"}
+        params["rootPath"] = root
+        params["initializationOptions"] = {"novus": {"diagnostics": {"own": true}, "check": {"mode": "off"}, "pureline": {"enabled": false}}}
+    }
+    if (editor == "nvim") {
+        params["clientInfo"] = {"name": "Neovim", "version": "0.10.0"}
+        params["rootPath"] = root
+    }
+    if (editor == "helix") {
+        params["clientInfo"] = {"name": "helix", "version": "24.7"}
+        params["rootPath"] = null
+    }
+    return params
+}
+
+method defaultSettings(string section, object clientConfig): object {
+    var cfg = clientConfig
+    if (typeOf(cfg) != "map") {
+        cfg = {"novus": {"diagnostics": {"own": true}, "check": {"mode": "off"}, "pureline": {"enabled": false}}}
+    }
+    if (cfg.has(section)) { return cfg[section] }
+    return null
+}

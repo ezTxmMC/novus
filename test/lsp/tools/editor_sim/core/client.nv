@@ -1,0 +1,184 @@
+package core
+
+import json
+import os
+import thread
+
+// Scriptable LSP client in production mode (no NOVUS_LSP_TEST) with outgoing validation and pluggable responders.
+
+method sendFrameRaw(map<string, object> client, string rawBytes): bool {
+    var writeMu = client["writeMu"]
+    sync (writeMu) {
+        return os.procWrite(client["proc"], rawBytes)
+    }
+}
+
+method clientSendRaw(map<string, object> client, map<string, object> msg) {
+    var mu = client["mu"]
+    sync (mu) {
+        client["log"].append({"dir": "out", "msg": msg, "t": os.monotonic()})
+    }
+    var body = json.stringify(msg)
+    sendFrameRaw(client, "Content-Length: " + body.length() + "\r\n\r\n" + body)
+}
+
+method replyServerReq(map<string, object> client, map<string, object> msg) {
+    var mode = "" + client["responderMode"]
+    if (mode == "silent") { return }
+    var mname = "" + msg["method"]
+    if (mode == "error") {
+        clientSendRaw(client, {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": client["responderErrCode"], "message": "" + client["responderErrMsg"]}})
+        return
+    }
+    if (mode == "omit-result") {
+        var reply = {"jsonrpc": "2.0", "id": msg["id"]}
+        if (mname == "workspace/configuration") { reply["result"] = client["responderValue"] }
+        clientSendRaw(client, reply)
+        return
+    }
+    if (mode == "slow") {
+        thread slowReplyWorker(client, msg)
+        return
+    }
+    if (mode == "custom-config" && mname == "workspace/configuration") {
+        clientSendRaw(client, {"jsonrpc": "2.0", "id": msg["id"], "result": client["responderValue"]})
+        return
+    }
+    if (mname == "workspace/configuration") {
+        var out = []
+        for (item in msg["params"]["items"]) {
+            var sec = ""
+            if (item.has("section") && item["section"] != null) { sec = "" + item["section"] }
+            out.append(defaultSettings(sec, client["config"]))
+        }
+        clientSendRaw(client, {"jsonrpc": "2.0", "id": msg["id"], "result": out})
+        return
+    }
+    if (mname == "client/registerCapability" || mname == "window/workDoneProgress/create" || mname == "window/showMessageRequest") {
+        clientSendRaw(client, {"jsonrpc": "2.0", "id": msg["id"], "result": null})
+        return
+    }
+    clientSendRaw(client, {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": 0 - 32601, "message": "Unhandled " + mname}})
+}
+
+method slowReplyWorker(map<string, object> client, map<string, object> msg) {
+    thread.sleep(2000)
+    if ("" + msg["method"] == "workspace/configuration") {
+        clientSendRaw(client, {"jsonrpc": "2.0", "id": msg["id"], "result": [defaultSettings("novus", client["config"])]})
+        return
+    }
+    clientSendRaw(client, {"jsonrpc": "2.0", "id": msg["id"], "result": null})
+}
+
+method pumpStdout(map<string, object> client) {
+    var proc = client["proc"]
+    var mu = client["mu"]
+    while (true) {
+        var length = 0 - 1
+        var eofHit = false
+        while (true) {
+            var line = os.procReadLine(proc, 5000)
+            if (line == "") {
+                if (os.procEof(proc)) { eofHit = true; break }
+                continue
+            }
+            var clean = line.trim()
+            if (clean == "") { break }
+            if (clean.toLower().startsWith("content-length:")) {
+                length = parseInt(clean.substring(15, clean.length()).trim())
+            }
+        }
+        if (eofHit || length < 0) {
+            sync (mu) { client["eof"] = true }
+            return
+        }
+        var body = os.procReadExact(proc, length, 30000)
+        if (body.length() != length) {
+            sync (mu) { client["eof"] = true }
+            return
+        }
+        var msg = json.tryParse(body)
+        if (typeOf(msg) != "map") {
+            sync (mu) { client["protocolErrors"].append("invalid JSON from server") }
+            continue
+        }
+        var probs = validateOutgoing(msg)
+        sync (mu) {
+            for (p in probs) { client["protocolErrors"].append(p) }
+            client["log"].append({"dir": "in", "msg": msg, "t": os.monotonic()})
+            if (msg.has("method") && msg.has("id")) { client["serverRequests"].append(msg) }
+            if (msg.has("method") && msg.has("id") == false) { client["notifications"].append(msg) }
+            if (msg.has("method") == false) { client["responses"][json.stringify(msg["id"])] = msg }
+        }
+        if (msg.has("method") && msg.has("id")) {
+            replyServerReq(client, msg)
+        }
+    }
+}
+
+method pumpStderr(map<string, object> client) {
+    var proc = client["proc"]
+    var mu = client["mu"]
+    while (true) {
+        var chunk = os.procReadErr(proc, 4096, 500)
+        if (chunk != "") {
+            sync (mu) { client["stderrParts"].append(chunk) }
+            continue
+        }
+        var done = false
+        sync (mu) { done = client["eof"] }
+        if (done) { return }
+    }
+}
+
+method startEditorClient(string binary, string root, map<string, object> envExtra): map<string, object> {
+    var env = {"NOVUS_LSP_TEST": null, "NOVUS_LSP_LOG": "debug"}
+    for (key in envExtra) { env[key] = envExtra[key] }
+    var proc = os.procStart(binary, [], {"cwd": root, "env": env})
+    var client = {
+        "proc": proc, "pid": os.procPid(proc), "root": root, "nextId": 1,
+        "mu": thread.mutex(), "writeMu": thread.mutex(), "eof": false,
+        "config": null, "responderMode": "default", "responderValue": null,
+        "responderErrCode": 0 - 32601, "responderErrMsg": "error",
+        "log": [], "responses": {}, "serverRequests": [], "notifications": [],
+        "protocolErrors": [], "stderrParts": []
+    }
+    thread pumpStdout(client)
+    thread pumpStderr(client)
+    return client
+}
+
+method clientNotify(map<string, object> client, string methodName, object params, bool omitParams) {
+    var msg = {"jsonrpc": "2.0", "method": methodName}
+    if (omitParams == false) { msg["params"] = params }
+    clientSendRaw(client, msg)
+}
+
+method clientWaitResponse(map<string, object> client, object reqId, float timeoutSec): map<string, object> {
+    var key = json.stringify(reqId)
+    var deadline = os.monotonic() + timeoutSec
+    var mu = client["mu"]
+    while (true) {
+        sync (mu) {
+            if (client["responses"].has(key)) { return client["responses"][key] }
+            if (client["eof"]) { return null }
+        }
+        if (os.monotonic() >= deadline) { return null }
+        thread.sleep(2)
+    }
+    return null
+}
+
+method clientRequest(map<string, object> client, string methodName, object params, bool omitParams, float timeoutSec): map<string, object> {
+    var id = client["nextId"]
+    client["nextId"] = id + 1
+    var msg = {"jsonrpc": "2.0", "id": id, "method": methodName}
+    if (omitParams == false) { msg["params"] = params }
+    clientSendRaw(client, msg)
+    return clientWaitResponse(client, id, timeoutSec)
+}
+
+method clientRequestWithId(map<string, object> client, object reqId, string methodName, object params, float timeoutSec): map<string, object> {
+    clientSendRaw(client, {"jsonrpc": "2.0", "id": reqId, "method": methodName, "params": params})
+    return clientWaitResponse(client, reqId, timeoutSec)
+}

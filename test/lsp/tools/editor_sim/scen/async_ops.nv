@@ -1,0 +1,146 @@
+package scen
+
+import os
+import path
+import thread
+
+import core
+
+// Async check worker, fetch command, garbage output, space paths and log-level scenarios.
+
+private final EXEC_0755 = 493
+
+method realNovuscPath(): string {
+    var envBin = os.env("NOVUSC")
+    if (envBin != "") { return envBin }
+    return path.join(repoRoot(), "build", "novusc")
+}
+
+method sessionWithCheck(string root, string novuscPath, string mode, integer timeoutSec, map<string, object> envExtra): map<string, object> {
+    var params = initializeParams("vscode", root)
+    params["initializationOptions"]["novus"]["check"] = {"mode": mode, "novuscPath": novuscPath, "timeoutSeconds": timeoutSec}
+    return startSession("vscode", root, params, envExtra, true, "default", null)
+}
+
+method writeHelperScript(string root, string name, string body): string {
+    var fp = path.join(root, name)
+    os.writeFile(fp, "#!/bin/sh\n" + body)
+    os.chmod(fp, EXEC_0755)
+    return fp
+}
+
+method scenRealCheckOnSave(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var sess = sessionWithCheck(root, realNovuscPath(), "onSave", 60, {})
+    var c = sess["client"]
+    var bad = MAIN_TEXT.replace("println(shape.name)", "var broken = undefinedFn(1)")
+    var uri = sessionOpen(sess, "main.nv", bad, "novus", 1)
+    clientNotify(c, "textDocument/didSave", {"textDocument": {"uri": uri}}, false)
+    reportCheck(rep, waitDiag(c, uri, 20.0, "novusc") != null, "novusc finding published after didSave")
+    clientNotify(c, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": MAIN_TEXT}]}, false)
+    clientNotify(c, "textDocument/didSave", {"textDocument": {"uri": uri}}, false)
+    reportCheck(rep, waitDiag(c, uri, 20.0, "empty") != null, "novusc finding cleared after fix")
+    var sd = sessionShutdown(sess)
+    reportCheck(rep, sd["code"] == 0, "exit 0 after real check")
+    sessionClose(sess, rep)
+}
+
+method scenCheckSpacePath(map<string, object> rep) {
+    var root = makeWorkspace("my project", {})
+    var sess = sessionWithCheck(root, realNovuscPath(), "onSave", 60, {})
+    var bad = MAIN_TEXT.replace("println(shape.name)", "var broken = undefinedFn(1)")
+    var uri = sessionOpen(sess, "main.nv", bad, "novus", 1)
+    clientNotify(sess["client"], "textDocument/didSave", {"textDocument": {"uri": uri}}, false)
+    reportCheck(rep, waitDiag(sess["client"], uri, 20.0, "novusc") != null, "novusc check works in folder with space")
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+}
+
+method scenExitWhileCheckRuns(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var pidFile = path.join(root, "slow.pid")
+    var slow = writeHelperScript(root, "slow-novusc.sh", "echo $$ > \"" + pidFile + "\"\nsleep 30\necho ok\n")
+    var tmpDir = path.join(root, "tmp")
+    os.mkdir(tmpDir)
+    var sess = sessionWithCheck(root, slow, "onSave", 60, {"TMPDIR": tmpDir})
+    var c = sess["client"]
+    var uri = sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+    clientNotify(c, "textDocument/didSave", {"textDocument": {"uri": uri}}, false)
+    thread.sleep(700)
+    var r = clientRequest(c, "textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 4, "character": 8}}, false, 3.0)
+    reportCheck(rep, r != null, "responsive while slow check runs")
+    var t0 = os.monotonic()
+    var sd = sessionShutdown(sess)
+    reportCheck(rep, sd["code"] == 0 && os.monotonic() - t0 < 2.5, "fast exit 0 during check")
+    thread.sleep(300)
+    var childPid = 0
+    if (os.isFile(pidFile)) { childPid = parseInt(os.readFile(pidFile).trim()) }
+    var alive = childPid > 0 && os.isDir("/proc/" + childPid)
+    reportDefect(rep, "D12-orphans-on-exit", alive == false, "check child killed on server exit")
+    if (alive) { os.spawn("kill", ["-9", "" + childPid]) }
+    sessionClose(sess, rep)
+}
+
+method scenCheckTimeoutAndGarbage(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var counter = path.join(root, "runs.log")
+    var slow = writeHelperScript(root, "novusc.sh", "echo run >> \"" + counter + "\"\nsleep 3\necho ok\n")
+    var s1 = sessionWithCheck(root, slow, "onSave", 2, {})
+    var uri1 = sessionOpen(s1, "main.nv", MAIN_TEXT, "novus", 1)
+    var i = 0
+    while (i < 6) {
+        clientNotify(s1["client"], "textDocument/didSave", {"textDocument": {"uri": uri1}}, false)
+        i = i + 1
+    }
+    thread.sleep(4500)
+    var h1 = clientRequest(s1["client"], "textDocument/hover", {"textDocument": {"uri": uri1}, "position": {"line": 4, "character": 8}}, false, 4.0)
+    reportCheck(rep, h1 != null, "responsive after check timeout storm")
+    sessionShutdown(s1)
+    sessionClose(s1, rep)
+
+    var garbage = writeHelperScript(root, "garbage.sh", "echo \"error: /etc/passwd:3: bad\"; echo \"error: x.nv:-4: neg\"; exit 1\n")
+    var s2 = sessionWithCheck(root, garbage, "onSave", 10, {})
+    var uri2 = sessionOpen(s2, "main.nv", MAIN_TEXT, "novus", 1)
+    clientNotify(s2["client"], "textDocument/didSave", {"textDocument": {"uri": uri2}}, false)
+    thread.sleep(1000)
+    var h2 = clientRequest(s2["client"], "textDocument/hover", {"textDocument": {"uri": uri2}, "position": {"line": 4, "character": 8}}, false, 5.0)
+    reportCheck(rep, h2 != null && h2.has("error") == false, "alive after malformed novusc output")
+    sessionShutdown(s2)
+    sessionClose(s2, rep)
+}
+
+method scenFetchDepsAndOnTypeAndQuietLog(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var script = writeHelperScript(root, "deps.sh", "if [ \"$1\" = \"deps\" ]; then sleep 1; echo \"fetched 2 modules\"; exit 0; fi\necho ok\n")
+    var s1 = sessionWithCheck(root, script, "onSave", 15, {})
+    var uri1 = sessionOpen(s1, "main.nv", MAIN_TEXT, "novus", 1)
+    var t0 = os.monotonic()
+    var r = clientRequest(s1["client"], "workspace/executeCommand", {"command": "novus.fetchDependencies", "arguments": [uri1]}, false, 10.0)
+    reportCheck(rep, r != null && r.has("error") == false && os.monotonic() - t0 < 1.0, "fetchDependencies returns immediately")
+    var deadline = os.monotonic() + 6.0
+    var shown = false
+    while (os.monotonic() < deadline) {
+        if (notificationsNamed(s1["client"], "window/showMessage").length() > 0) { shown = true; break }
+        thread.sleep(50)
+    }
+    reportCheck(rep, shown, "window/showMessage emitted after fetch completes")
+    sessionShutdown(s1)
+    sessionClose(s1, rep)
+
+    var s2 = sessionWithCheck(root, realNovuscPath(), "onType", 30, {})
+    var uri2 = sessionOpen(s2, "main.nv", MAIN_TEXT, "novus", 1)
+    thread.sleep(400)
+    var bad = MAIN_TEXT.replace("println(shape.name)", "var broken = undefinedFn(1)")
+    clientNotify(s2["client"], "textDocument/didChange", {"textDocument": {"uri": uri2, "version": 2}, "contentChanges": [{"text": bad}]}, false)
+    reportCheck(rep, waitDiag(s2["client"], uri2, 8.0, "novusc") != null, "onType checks unsaved buffer")
+    sessionShutdown(s2)
+    sessionClose(s2, rep)
+
+    var s3 = startSession("vscode", root, null, {"NOVUS_LSP_LOG": "warn"}, true, "default", null)
+    var uri3 = sessionOpen(s3, "main.nv", MAIN_TEXT, "novus", 1)
+    clientRequest(s3["client"], "textDocument/hover", {"textDocument": {"uri": uri3}, "position": {"line": 4, "character": 8}}, false, 10.0)
+    sessionShutdown(s3)
+    var stderrText = s3["client"]["stderrParts"].join("")
+    reportCheck(rep, stderrText.contains(" ERROR ") == false, "no ERROR lines on stderr at warn level")
+    sessionClose(s3, rep)
+}

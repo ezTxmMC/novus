@@ -1,0 +1,96 @@
+package abuse
+
+import os
+import path
+import thread
+
+import core
+
+// Protocol, lifecycle, versioning, cancellation and garbage-settings abuse scenarios.
+
+method assertAlive(map<string, object> srv, string uri, string label): string {
+    if (serverAlive(srv) == false) { return label + ": server exited unexpectedly" }
+    var r = serverRequest(srv, "textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 0, "character": 0}}, 5.0)
+    if (r == null) { return label + ": hover timed out" }
+    if (srv["violations"].length() > 0) { return label + ": protocol violation: " + srv["violations"][0] }
+    return ""
+}
+
+method makeWs(string workDir, string name): string {
+    var root = path.join(workDir, name)
+    os.removeAll(root)
+    os.mkdir(root)
+    os.writeFile(path.join(root, "project.nv"), "project \"abuse\"\nversion \"0.1.0\"\nmain \"main.nv\"\n")
+    os.writeFile(path.join(root, "main.nv"), "package main\n\nmethod main() {\n    var x = 1\n    println(x)\n}\n")
+    return root
+}
+
+method runProtocolScenario(string name, string binary, string workDir): string {
+    var root = makeWs(workDir, name)
+    var uri = uriOf(path.join(root, "main.nv"))
+    var srv = startServer(binary, root, {"TMPDIR": workDir}, "")
+    var err = ""
+
+    if (name == "before_initialize") {
+        var r = serverRequest(srv, "textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 0, "character": 0}}, 5.0)
+        if (r == null || r.has("error") == false || r["error"]["code"] != 0 - 32002) { err = "expected -32002 before initialize" }
+        serverInitialize(srv, "", null)
+        if (err == "") { err = assertAlive(srv, uri, name) }
+        serverClose(srv)
+        return err
+    }
+    if (name == "duplicate_initialize") {
+        serverInitialize(srv, "", null)
+        var r2 = serverRequest(srv, "initialize", {"processId": null, "rootUri": uriOf(root), "capabilities": {}}, 5.0)
+        if (r2 == null || r2.has("error") == false || r2["error"]["code"] != 0 - 32600) { err = "expected -32600 on second initialize" }
+        serverClose(srv)
+        return err
+    }
+
+    serverInitialize(srv, "", null)
+    if (name == "change_for_unopened_document") {
+        serverNotify(srv, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": "package main\n"}]})
+        serverNotify(srv, "textDocument/didClose", {"textDocument": {"uri": uri}})
+        err = assertAlive(srv, uri, name)
+    }
+    if (name == "wrong_versions_and_ranges") {
+        serverOpen(srv, uri, "package main\nmethod main() {\n}\n", 1)
+        serverNotify(srv, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 0}, "contentChanges": [{"text": "package main\n"}]})
+        serverNotify(srv, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"range": {"start": {"line": 999, "character": 0}, "end": {"line": 1000, "character": 5}}, "text": "x"}]})
+        serverNotify(srv, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 3}, "contentChanges": [{"range": {"start": {"line": 5, "character": 5}, "end": {"line": 1, "character": 0}}, "text": "y"}]})
+        err = assertAlive(srv, uri, name)
+    }
+    if (name == "burst_didchange_with_cancels") {
+        serverOpen(srv, uri, "package main\nmethod main() {\n    var x = 1\n}\n", 1)
+        var i = 0
+        while (i < 80) {
+            serverNotify(srv, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 2 + i}, "contentChanges": [{"text": "package main\nmethod main() {\n    var x = " + i + "\n}\n"}]})
+            var rid = serverCall(srv, "textDocument/completion", {"textDocument": {"uri": uri}, "position": {"line": 2, "character": 12}})
+            serverNotify(srv, "$/cancelRequest", {"id": rid})
+            i = i + 1
+        }
+        err = assertAlive(srv, uri, name)
+    }
+    if (name == "requests_after_shutdown") {
+        serverRequest(srv, "shutdown", null, 5.0)
+        var r = serverRequest(srv, "textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 0, "character": 0}}, 5.0)
+        if (r == null || r.has("error") == false || r["error"]["code"] != 0 - 32600) { err = "expected -32600 after shutdown" }
+    }
+    if (name == "cancel_storm_and_dead_ids") {
+        serverOpen(srv, uri, "package main\nmethod main() {}\n", 1)
+        var i = 0
+        while (i < 200) {
+            serverNotify(srv, "$/cancelRequest", {"id": 999000 + i})
+            i = i + 1
+        }
+        err = assertAlive(srv, uri, name)
+    }
+    if (name == "settings_garbage") {
+        for (bad in [null, [], 42, "str", {"novus": "bad"}, {"novus": {"pureline": {"maxLinesPerFile": 0 - 99}}}]) {
+            serverNotify(srv, "workspace/didChangeConfiguration", {"settings": bad})
+        }
+        err = assertAlive(srv, uri, name)
+    }
+    serverClose(srv)
+    return err
+}

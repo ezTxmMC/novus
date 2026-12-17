@@ -1,0 +1,146 @@
+package runner
+
+import os
+import path
+
+// Building and measuring benchmark binaries via measure.c.
+
+method firstLine(string text): string {
+    var trimmed = text.trim()
+    if (trimmed == "") {
+        return ""
+    }
+    return trimmed.split("\n")[0]
+}
+
+method versionOfCommand(string program, array<string> cmdArgs): string {
+    if (program == "") {
+        return "unknown"
+    }
+    var res = os.spawn(program, cmdArgs)
+    if (res["code"] < 0 || res["code"] == 127) {
+        return "unknown"
+    }
+    var combined = ("" + res["stdout"]) + ("" + res["stderr"])
+    var line = firstLine(combined)
+    if (line == "") {
+        return "unknown"
+    }
+    return line
+}
+
+method versionOf(string language, string novusc, string rustc, map<string, string> previous): string {
+    if (language.startsWith("novus@")) {
+        return versionOfCommand(previous[language.substring(6, language.length())], ["version"])
+    }
+    if (language == "novus") { return versionOfCommand(novusc, ["version"]) }
+    if (language == "cpp") { return versionOfCommand("g++", ["--version"]) }
+    if (language == "rust") { return versionOfCommand(rustc, ["--version"]) }
+    if (language == "go") { return versionOfCommand("go", ["version"]) }
+    if (language == "crystal") { return versionOfCommand("crystal", ["--version"]) }
+    if (language == "java") { return versionOfCommand("java", ["-version"]) }
+    if (language == "node") { return versionOfCommand("node", ["--version"]) }
+    if (language == "python") { return versionOfCommand("python3", ["--version"]) }
+    return "unknown"
+}
+
+method runBuild(string program, array<string> cmdArgs): map<string, object> {
+    if (program == "") {
+        return {"ok": false, "error": "toolchain not installed"}
+    }
+    var res = os.spawn(program, cmdArgs)
+    if (res["code"] != 0) {
+        var msg = ("" + res["stderr"]).trim()
+        if (msg == "") { msg = ("" + res["stdout"]).trim() }
+        if (msg.length() > 120) { msg = msg.substring(0, 120) }
+        return {"ok": false, "error": "build failed: " + msg}
+    }
+    return {"ok": true, "error": ""}
+}
+
+method buildWorkload(string root, string buildDir, string language, string workload, string novusc, string rustc, map<string, string> previous): map<string, object> {
+    var meta = languageMeta()
+    var javaMap = javaClassNames()
+    var baseLang = languageDir(language)
+    var stem = workload
+    if (language == "java") { stem = javaMap[workload] }
+    var source = path.join(root, baseLang, stem + "." + meta[baseLang]["ext"])
+    if (os.isFile(source) == false) {
+        return {"ok": false, "missing": true, "cmd": [], "error": ""}
+    }
+    var outDir = path.join(buildDir, language.replace("@", "_"))
+    os.mkdir(outDir)
+    var binary = path.join(outDir, workload)
+    if (language.startsWith("novus@")) {
+        var oldBin = previous[language.substring(6, language.length())]
+        var res = runBuild(oldBin, ["build", source, "-o", binary])
+        return {"ok": res["ok"], "missing": false, "cmd": [binary], "error": res["error"]}
+    }
+    if (language == "novus") {
+        var res = runBuild(novusc, ["build", source, "-o", binary])
+        return {"ok": res["ok"], "missing": false, "cmd": [binary], "error": res["error"]}
+    }
+    if (language == "cpp") {
+        var res = runBuild("g++", ["-O2", "-std=c++20", "-pthread", source, "-o", binary])
+        return {"ok": res["ok"], "missing": false, "cmd": [binary], "error": res["error"]}
+    }
+    if (language == "rust") {
+        var res = runBuild(rustc, ["-O", source, "-o", binary])
+        return {"ok": res["ok"], "missing": false, "cmd": [binary], "error": res["error"]}
+    }
+    if (language == "go") {
+        var res = runBuild("go", ["build", "-o", binary, source])
+        return {"ok": res["ok"], "missing": false, "cmd": [binary], "error": res["error"]}
+    }
+    if (language == "crystal") {
+        var res = runBuild("crystal", ["build", "--release", "--no-debug", "-o", binary, source])
+        return {"ok": res["ok"], "missing": false, "cmd": [binary], "error": res["error"]}
+    }
+    if (language == "java") {
+        var res = runBuild("javac", ["-d", outDir, source])
+        return {"ok": res["ok"], "missing": false, "cmd": ["java", "-cp", outDir, javaMap[workload]], "error": res["error"]}
+    }
+    if (language == "node") {
+        if (os.hasCommand("node") == false) {
+            return {"ok": false, "missing": false, "cmd": [], "error": "node not installed"}
+        }
+        return {"ok": true, "missing": false, "cmd": ["node", source], "error": ""}
+    }
+    if (language == "python") {
+        if (os.hasCommand("python3") == false) {
+            return {"ok": false, "missing": false, "cmd": [], "error": "python3 not installed"}
+        }
+        return {"ok": true, "missing": false, "cmd": ["python3", source], "error": ""}
+    }
+    return {"ok": false, "missing": true, "cmd": [], "error": ""}
+}
+
+method measureWorkload(string measureBin, array<string> command, string cwd): map<string, object> {
+    var bestMs = 0.0 - 1.0
+    var bestMb = 0.0
+    var output = ""
+    var i = 0
+    while (i < REPEATS) {
+        var res = os.spawnWith(measureBin, command, {"cwd": cwd})
+        if (res["code"] != 0) {
+            return {"ok": false, "error": "exited with " + res["code"]}
+        }
+        var tokens = ("" + res["stderr"]).trim().split(" ")
+        var clean = []
+        for (tok in tokens) {
+            if (tok.trim() != "") { clean.append(tok.trim()) }
+        }
+        if (clean.length() < 2) {
+            return {"ok": false, "error": "bad measure output"}
+        }
+        var elapsed = parseFloat(clean[clean.length() - 2])
+        var rssMb = parseFloat(clean[clean.length() - 1]) / 1024.0
+        output = ("" + res["stdout"]).trim()
+        if (bestMs < 0.0 || elapsed < bestMs) {
+            bestMs = elapsed
+            bestMb = rssMb
+        }
+        i = i + 1
+    }
+    return {"ok": true, "ms": bestMs, "mb": bestMb, "output": output}
+}

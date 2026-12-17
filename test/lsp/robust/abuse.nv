@@ -1,0 +1,84 @@
+package main
+
+import fmt
+import os
+import strings
+
+import abuse
+
+// Abuse scenario runner for novus-lsp (replaces test/lsp/robust/abuse.py).
+// Usage: novusc run abuse.nv --bin <novus-lsp> --work <dir> [--xfail file] [--quick] [--only substr]
+
+method parseAbuseArgs(array<string> arguments): map<string, object> {
+    var opts = {"bin": "", "work": "", "xfail": "", "quick": false, "only": ""}
+    var i = 0
+    while (i < arguments.length()) {
+        var arg = arguments[i]
+        if (arg == "--quick") { opts["quick"] = true; i = i + 1; continue }
+        if ((arg == "--bin" || arg == "--work" || arg == "--xfail" || arg == "--only") && i + 1 < arguments.length()) {
+            opts[arg.substring(2, arg.length())] = arguments[i + 1]
+            i = i + 2
+            continue
+        }
+        i = i + 1
+    }
+    return opts
+}
+
+method loadExpectedFailures(string filePath): map<string, bool> {
+    var out = {}
+    if (filePath == "" || os.isFile(filePath) == false) { return out }
+    for (line in os.readFile(filePath).split("\n")) {
+        var trimmed = line.trim()
+        if (trimmed == "" || trimmed.startsWith("#")) { continue }
+        out[trimmed.split(" ")[0]] = true
+    }
+    return out
+}
+
+method main(array<string> arguments): integer {
+    var opts = parseAbuseArgs(arguments)
+    var binary = "" + opts["bin"]
+    var workDir = "" + opts["work"]
+    if (binary == "" || workDir == "") {
+        eprintln "usage: abuse --bin <novus-lsp> --work <dir> [--xfail file] [--quick] [--only name]"
+        return 2
+    }
+    os.mkdir(workDir)
+    var xfails = loadExpectedFailures("" + opts["xfail"])
+    var only = "" + opts["only"]
+    var passed = 0
+    var xfailed = 0
+    var failed = 0
+
+    for (name in allAbuseScenarios()) {
+        if (opts["quick"] && isHeavyScenario(name)) { continue }
+        if (only != "" && name.contains(only) == false) { continue }
+        var t0 = os.monotonic()
+        var err = ""
+        try {
+            err = dispatchAbuse(name, binary, workDir)
+        } catch (ex) {
+            err = "EXCEPTION " + ex
+        }
+        var secs = fmt.fixed(os.monotonic() - t0, 2) + "s"
+        if (err == "") {
+            var label = "ok   "
+            if (xfails.has(name)) { label = "XPASS" }
+            println label + " " + strings.padRight(name, 52) + " " + secs
+            passed = passed + 1
+            continue
+        }
+        if (xfails.has(name)) {
+            println "xfail " + strings.padRight(name, 52) + " " + secs + "  " + err
+            xfailed = xfailed + 1
+            continue
+        }
+        println "FAIL  " + strings.padRight(name, 52) + " " + secs + "  " + err
+        failed = failed + 1
+    }
+    println ""
+    println "abuse: " + passed + " ok, " + xfailed + " xfail, " + failed + " failed"
+    if (failed > 0) { return 1 }
+    return 0
+}

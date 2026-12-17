@@ -1,0 +1,172 @@
+package scen
+
+import fmt
+import os
+import path
+import random
+import thread
+
+import core
+
+// Stress, memory & longevity scenarios: checks, storm, openclose, mem, mem2, leak, repomem, session.
+
+method printRss(string label, integer pid) {
+    var info = readProcRss(pid)
+    println "  " + label + " rss=" + info["VmRSS"] + " kB hwm=" + info["VmHWM"] + " kB threads=" + info["Threads"] + " fds=" + info["fds"]
+}
+
+method scenChecks(string binary, string workDir, integer count, string mode) {
+    var root = path.join(workDir, "size200")
+    var filePath = path.join(root, "main.nv")
+    var uri = "file://" + filePath
+    var client = clientStart(binary, {"NOVUS_GC_STATS": "1"}, "")
+    clientInitialize(client, root, {"novus": {"check": {"mode": mode, "novuscPath": path.join(workDir, "fake-novusc.sh")}}})
+    clientOpen(client, filePath, os.readFile(filePath))
+    thread.sleep(500)
+    printRss("start", client["pid"])
+    var ver = 2
+    var i = 0
+    while (i < count) {
+        if (mode == "onType") {
+            clientNotify(client, "textDocument/didChange", editParams(uri, ver, 3, 0, 0, " "))
+            ver = ver + 1
+        }
+        if (mode != "onType") {
+            clientNotify(client, "textDocument/didSave", {"textDocument": {"uri": uri}})
+        }
+        thread.sleep(10)
+        if ((i + 1) % 2500 == 0) {
+            printRss("after " + (i + 1), client["pid"])
+            var h = clientRequest(client, "textDocument/hover", tdp(uri, 5, 10), 30.0)
+            println "  hover " + fmt.fixed(h["ms"], 1) + " ms"
+        }
+        i = i + 1
+    }
+    thread.sleep(2000)
+    printRss("idle 2s", client["pid"])
+    println "  exit " + clientShutdown(client)
+}
+
+method scenStorm(string binary, string workDir, integer total) {
+    var root = path.join(workDir, "size2000")
+    var filePath = path.join(root, "main.nv")
+    var uri = "file://" + filePath
+    var client = clientStart(binary, {}, "")
+    clientInitialize(client, root, offOpts())
+    clientOpen(client, filePath, os.readFile(filePath))
+    clientRequest(client, "textDocument/documentSymbol", {"textDocument": {"uri": uri}}, 120.0)
+    printRss("start", client["pid"])
+    var badComp = tdp("file:///nonexistent.nv", 1, 1)
+    badComp["context"] = {"triggerKind": 1}
+    var kinds = [
+        {"m": "textDocument/hover", "p": tdp(uri, 30, 10)},
+        {"m": "nope/unknown", "p": {}},
+        {"m": "textDocument/hover", "p": {"bad": 1}},
+        {"m": "textDocument/completion", "p": badComp},
+        {"m": "textDocument/foldingRange", "p": {"textDocument": {"uri": uri}}},
+        {"m": "workspace/symbol", "p": {"query": "Thing"}},
+        {"m": "textDocument/definition", "p": tdp(uri, 40, 8)}
+    ]
+    var done = 0
+    var t0 = os.monotonic()
+    while (done < total) {
+        var ids = []
+        var i = 0
+        while (i < 500) {
+            var item = kinds[(done + i) % kinds.length()]
+            var rid = clientSendId(client, "" + item["m"], item["p"])
+            ids.append("" + rid)
+            if (i % 7 == 0) { clientNotify(client, "$/cancelRequest", {"id": rid}) }
+            if (i % 11 == 0) { clientNotify(client, "$/cancelRequest", {"id": 99999999 + i}) }
+            i = i + 1
+        }
+        var deadline = os.monotonic() + 120.0
+        var mu = client["mu"]
+        while (os.monotonic() < deadline) {
+            var allDone = true
+            sync (mu) {
+                for (key in ids) {
+                    if (client["responses"].has(key) == false) { allDone = false; break }
+                }
+            }
+            if (allDone) { break }
+            thread.sleep(5)
+        }
+        sync (mu) {
+            for (key in ids) { client["responses"].remove(key) }
+        }
+        done = done + 500
+        if (done % 10000 == 0) { printRss("after " + done, client["pid"]) }
+    }
+    println "  " + total + " requests in " + fmt.fixed(os.monotonic() - t0, 1) + "s"
+    println "  hover after storm " + fmt.fixed(clientRequest(client, "textDocument/hover", tdp(uri, 30, 10), 30.0)["ms"], 2) + " ms"
+    clientShutdown(client)
+}
+
+method scenOpenclose(string binary, string workDir) {
+    var root = path.join(workDir, "syn500")
+    var files = []
+    for (fp in os.walk(root)) {
+        if (fp.endsWith(".nv") && fp.endsWith("main.nv") == false) { files.append(fp) }
+    }
+    var client = clientStart(binary, {"NOVUS_GC_STATS": "1"}, "")
+    clientInitialize(client, root, offOpts())
+    printRss("start", client["pid"])
+    var lat = []
+    var rounds = parseInt(os.envOr("ROUNDS", "6"))
+    var rnd = 0
+    while (rnd < rounds) {
+        var i = 0
+        while (i < files.length() && i < 300) {
+            var fp = files[i]
+            var uri = "file://" + fp
+            clientOpen(client, fp, os.readFile(fp))
+            lat.append(clientRequest(client, "textDocument/documentSymbol", {"textDocument": {"uri": uri}}, 60.0)["ms"])
+            clientNotify(client, "textDocument/didClose", {"textDocument": {"uri": uri}})
+            i = i + 1
+        }
+        printRss("round " + (rnd + 1), client["pid"])
+        rnd = rnd + 1
+    }
+    println "  open+documentSymbol: " + summarize(lat)
+    clientShutdown(client)
+}
+
+method scenBlock(string binary, string workDir, integer n) {
+    var root = path.join(workDir, "size" + n)
+    var filePath = path.join(root, "main.nv")
+    var text = os.readFile(filePath)
+    var uri = "file://" + filePath
+    var client = clientStart(binary, {}, "")
+    clientInitialize(client, root, offOpts())
+    clientOpen(client, filePath, text)
+    clientWaitDiag(client, uri, 0, 30.0)
+    thread.sleep(1500)
+    var lines = text.split("\n")
+    random.seed(2)
+    var ver = 2
+    var lat = []
+    var errors = 0
+    var slowCount = 0
+    var rep = 0
+    while (rep < 5) {
+        var ln = random.int(5, lines.length() - 6)
+        var curLen = lines[ln].length()
+        clientNotify(client, "textDocument/didChange", editParams(uri, ver, ln, curLen, curLen, " )"))
+        ver = ver + 1
+        var t0 = os.monotonic()
+        while (os.monotonic() - t0 < 1.5) {
+            var res = clientRequest(client, "textDocument/hover", tdp(uri, ln, 4), 30.0)
+            lat.append(res["ms"])
+            if (res["ms"] > 20.0) { slowCount = slowCount + 1 }
+            if (res["msg"] == null || res["msg"].has("error")) { errors = errors + 1 }
+            thread.sleep(5)
+        }
+        clientNotify(client, "textDocument/didChange", editParams(uri, ver, ln, curLen, curLen + 2, ""))
+        ver = ver + 1
+        thread.sleep(1200)
+        rep = rep + 1
+    }
+    println "" + n + " lines: hover while diagnostics due: " + summarize(lat) + "; errors " + errors + "; slow(>20ms) " + slowCount
+    clientShutdown(client)
+}

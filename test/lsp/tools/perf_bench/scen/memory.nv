@@ -1,0 +1,156 @@
+package scen
+
+import os
+import path
+import random
+
+import core
+
+// Memory, GC leak and long-session scenarios: mem, mem2, leak, repomem, session.
+
+method scenMem(string binary, string workDir) {
+    for (n in [200, 2000, 10000]) {
+        var root = path.join(workDir, "size" + n)
+        var filePath = path.join(root, "main.nv")
+        var text = os.readFile(filePath)
+        var uri = "file://" + filePath
+        var client = clientStart(binary, {"NOVUS_GC_STATS": "1"}, "")
+        clientInitialize(client, root, offOpts())
+        var r0 = readProcRss(client["pid"])["VmRSS"]
+        clientOpen(client, filePath, text)
+        clientWaitDiag(client, uri, 0, 30.0)
+        var r1 = readProcRss(client["pid"])["VmRSS"]
+        var lines = text.split("\n")
+        random.seed(3)
+        var ver = 2
+        var i = 0
+        while (i < 40) {
+            var ln = random.int(0, lines.length() - 1)
+            var curLen = lines[ln].length()
+            clientNotify(client, "textDocument/didChange", editParams(uri, ver, ln, curLen, curLen, " "))
+            ver = ver + 1
+            lines[ln] = lines[ln] + " "
+            var cp = tdp(uri, ln, curLen)
+            cp["context"] = {"triggerKind": 1}
+            clientRequest(client, "textDocument/completion", cp, 60.0)
+            i = i + 1
+        }
+        var r2 = readProcRss(client["pid"])
+        clientRequest(client, "textDocument/semanticTokens/full", {"textDocument": {"uri": uri}}, 60.0)
+        var r3 = readProcRss(client["pid"])
+        clientShutdown(client)
+        println "" + n + " lines: init=" + r0 + " open=" + r1 + " edits=" + r2["VmRSS"] + " semTok=" + r3["VmRSS"] + " hwm=" + r3["VmHWM"] + " kB"
+    }
+}
+
+method scenMem2(string binary, string workDir, integer n) {
+    var root = path.join(workDir, "size" + n)
+    var filePath = path.join(root, "main.nv")
+    var uri = "file://" + filePath
+    var client = clientStart(binary, {"NOVUS_GC_STATS": "1"}, "")
+    clientInitialize(client, root, offOpts())
+    clientOpen(client, filePath, os.readFile(filePath))
+    clientWaitDiag(client, uri, 0, 30.0)
+    printRss("after open+diag", client["pid"])
+    var k = 0
+    while (k < 6) {
+        clientRequest(client, "textDocument/semanticTokens/full", {"textDocument": {"uri": uri}}, 60.0)
+        k = k + 1
+    }
+    printRss("semanticTokens x6", client["pid"])
+    k = 0
+    while (k < 6) {
+        clientRequest(client, "textDocument/formatting", {"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": true}}, 60.0)
+        k = k + 1
+    }
+    printRss("formatting x6", client["pid"])
+    clientShutdown(client)
+}
+
+method scenLeak(string binary, string workDir, integer n, string kind, integer count) {
+    var root = path.join(workDir, "size" + n)
+    var filePath = path.join(root, "main.nv")
+    var text = os.readFile(filePath)
+    var uri = "file://" + filePath
+    var client = clientStart(binary, {"NOVUS_GC_STATS": "2"}, "")
+    clientInitialize(client, root, offOpts())
+    clientOpen(client, filePath, text)
+    clientWaitDiag(client, uri, 0, 30.0)
+    var lines = text.split("\n")
+    random.seed(3)
+    var ver = 2
+    var step = count / 5
+    if (step < 1) { step = 1 }
+    var i = 0
+    while (i < count) {
+        var ln = random.int(0, lines.length() - 1)
+        var curLen = lines[ln].length()
+        clientNotify(client, "textDocument/didChange", editParams(uri, ver, ln, curLen, curLen, " "))
+        ver = ver + 1
+        lines[ln] = lines[ln] + " "
+        if (kind == "sem") { clientRequest(client, "textDocument/semanticTokens/full", {"textDocument": {"uri": uri}}, 60.0) }
+        if (kind == "compl") {
+            var cp = tdp(uri, ln, curLen)
+            cp["context"] = {"triggerKind": 1}
+            clientRequest(client, "textDocument/completion", cp, 60.0)
+        }
+        if (kind == "none") { clientRequest(client, "nope/ping", {}, 30.0) }
+        if ((i + 1) % step == 0) { printRss(kind + " edit " + (i + 1), client["pid"]) }
+        i = i + 1
+    }
+    clientShutdown(client)
+}
+
+method scenRepomem(string binary, string scriptDir) {
+    var repoRoot = repoRootFrom(scriptDir)
+    var sets = [
+        {"label": "compiler+std", "files": collectRepoFiles(repoRoot)},
+        {"label": "lsp/", "files": os.walk(path.join(repoRoot, "lsp"))}
+    ]
+    for (entry in sets) {
+        var files = []
+        for (fp in entry["files"]) {
+            if (fp.endsWith(".nv")) { files.append(fp) }
+        }
+        var client = clientStart(binary, {"NOVUS_GC_STATS": "1"}, "")
+        clientInitialize(client, repoRoot, offOpts())
+        for (fp in files) { clientOpen(client, fp, os.readFile(fp)) }
+        clientRequest(client, "workspace/symbol", {"query": "a"}, 120.0)
+        printRss("" + entry["label"] + " (" + files.length() + " files)", client["pid"])
+        clientShutdown(client)
+    }
+}
+
+method scenSession(string binary, string root, string relPath, integer count) {
+    var filePath = path.join(root, relPath)
+    var text = os.readFile(filePath)
+    var uri = "file://" + filePath
+    var client = clientStart(binary, {}, "")
+    clientInitialize(client, root, offOpts())
+    clientOpen(client, filePath, text)
+    var lines = text.split("\n")
+    random.seed(7)
+    var ver = 2
+    var compLat = []
+    var hovLat = []
+    var i = 0
+    while (i < count) {
+        var ln = random.int(0, lines.length() - 1)
+        var curLen = lines[ln].length()
+        clientNotify(client, "textDocument/didChange", editParams(uri, ver, ln, curLen, curLen, "x"))
+        ver = ver + 1
+        clientNotify(client, "textDocument/didChange", editParams(uri, ver, ln, curLen, curLen + 1, ""))
+        ver = ver + 1
+        if (i % 10 == 0) {
+            var cp = tdp(uri, ln, curLen)
+            cp["context"] = {"triggerKind": 1}
+            compLat.append(clientRequest(client, "textDocument/completion", cp, 60.0)["ms"])
+            hovLat.append(clientRequest(client, "textDocument/hover", tdp(uri, ln, curLen / 2), 60.0)["ms"])
+        }
+        if (i % 500 == 0) { printRss("edit " + i, client["pid"]) }
+        i = i + 1
+    }
+    println "completion " + summarize(compLat)
+    println "hover " + summarize(hovLat)
+    clientShutdown(client)
+}

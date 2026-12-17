@@ -1,0 +1,72 @@
+package abuse
+
+import os
+import path
+import strings
+
+import core
+
+// Huge documents and deeply nested expressions, statements and .nvh markup.
+
+method probeDocument(string binary, string workDir, string name, string ext, string text, float timeoutSec): string {
+    var root = makeWs(workDir, name)
+    var uri = uriOf(path.join(root, "doc" + ext))
+    var srv = startServer(binary, root, {"TMPDIR": workDir}, "")
+    serverInitialize(srv, "", null)
+    serverOpen(srv, uri, text, 1)
+    var r1 = serverRequest(srv, "textDocument/documentSymbol", {"textDocument": {"uri": uri}}, timeoutSec)
+    var r2 = serverRequest(srv, "textDocument/semanticTokens/full", {"textDocument": {"uri": uri}}, timeoutSec)
+    var r3 = serverRequest(srv, "textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 1, "character": 4}}, timeoutSec)
+    var err = ""
+    if (r1 == null || r2 == null || r3 == null) { err = name + ": timed out" }
+    if (err == "" && serverAlive(srv) == false) { err = name + ": server crashed" }
+    serverClose(srv)
+    return err
+}
+
+method runInputsScenario(string name, string binary, string workDir): string {
+    if (name == "huge_single_line_5mb") {
+        var text = "package main\n// " + strings.repeat("a", 5000000) + "\nmethod main() {}\n"
+        return probeDocument(binary, workDir, name, ".nv", text, 15.0)
+    }
+    if (name == "huge_single_line_5mb_code") {
+        var text = "package main\nmethod main() { " + strings.repeat("var a = 1; ", 450000) + "}\n"
+        return probeDocument(binary, workDir, name, ".nv", text, 15.0)
+    }
+    if (name == "huge_5mb_tokens_one_line") {
+        var text = "package main\nmethod main() { var x = 1" + strings.repeat("+1", 2500000) + " }\n"
+        return probeDocument(binary, workDir, name, ".nv", text, 15.0)
+    }
+    if (name == "huge_100k_lines") {
+        var parts = ["package main\n"]
+        var i = 0
+        while (i < 25000) {
+            parts.append("method f" + i + "() {\n    var a = " + i + "\n    return\n}\n")
+            i = i + 1
+        }
+        return probeDocument(binary, workDir, name, ".nv", parts.join(""), 15.0)
+    }
+    if (name == "huge_100k_lines_one_method") {
+        var parts = ["package main\nmethod main() {\n"]
+        var i = 0
+        while (i < 100000) {
+            parts.append("    var v" + i + " = " + i + "\n")
+            i = i + 1
+        }
+        parts.append("}\n")
+        return probeDocument(binary, workDir, name, ".nv", parts.join(""), 15.0)
+    }
+    if (name == "deeply_nested_expressions") {
+        var text = "package main\nmethod main() {\n    var x = " + strings.repeat("(", 500) + "1" + strings.repeat(")", 500) + "\n}\n"
+        return probeDocument(binary, workDir, name, ".nv", text, 10.0)
+    }
+    if (name == "deeply_nested_statements") {
+        var text = "package main\nmethod main() {\n" + strings.repeat("if (true) {\n", 400) + "var x = 1\n" + strings.repeat("}\n", 400) + "}\n"
+        return probeDocument(binary, workDir, name, ".nv", text, 10.0)
+    }
+    if (name == "deeply_nested_markup") {
+        var text = strings.repeat("<div>", 400) + "hi" + strings.repeat("</div>", 400) + "\n"
+        return probeDocument(binary, workDir, name, ".nvh", text, 10.0)
+    }
+    return "unknown input scenario: " + name
+}

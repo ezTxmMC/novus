@@ -1,0 +1,102 @@
+package main
+
+import json
+import os
+import path
+
+import runner
+
+// Cross-language benchmark suite runner written in Novus.
+// Usage: novusc run benchmarks/run.nv [--only a,b] [--category c] [--langs l1,l2] [--previous name=path] [--out file]
+
+method parseBenchArgs(array<string> arguments): map<string, object> {
+    var opts = {"only": "", "category": "", "langs": "", "out": "", "previous": {}, "prevOrder": []}
+    var i = 0
+    while (i < arguments.length()) {
+        var arg = arguments[i]
+        if (arg == "-h" || arg == "--help") {
+            println "usage: novusc run run.nv [--only a,b] [--category c] [--langs l1,l2] [--previous name=path] [--out file]"
+            exit(0)
+        }
+        if ((arg == "--only" || arg == "--category" || arg == "--langs" || arg == "--out") && i + 1 < arguments.length()) {
+            opts[arg.substring(2, arg.length())] = arguments[i + 1]
+            i = i + 2
+            continue
+        }
+        if (arg == "--previous" && i + 1 < arguments.length()) {
+            var spec = arguments[i + 1]
+            var eq = spec.indexOf("=")
+            if (eq <= 0 || eq + 1 >= spec.length()) {
+                eprintln "error: --previous expects NAME=PATH"
+                exit(2)
+            }
+            var label = spec.substring(0, eq)
+            opts["previous"][label] = spec.substring(eq + 1, spec.length())
+            opts["prevOrder"].append(label)
+            i = i + 2
+            continue
+        }
+        eprintln "error: unknown option '${arg}'"
+        exit(2)
+    }
+    return opts
+}
+
+method resolveBenchRoot(): string {
+    if (os.isFile("measure.c")) {
+        return path.absolute()
+    }
+    var sub = path.join(path.absolute(), "benchmarks")
+    if (os.isFile(path.join(sub, "measure.c"))) {
+        return sub
+    }
+    eprintln "error: run from repo root or benchmarks/ directory"
+    exit(1)
+    return ""
+}
+
+method main(array<string> arguments): integer {
+    var opts = parseBenchArgs(arguments)
+    var root = resolveBenchRoot()
+    var buildDir = path.join(root, ".build")
+    var measureBin = path.join(buildDir, "measure")
+    os.mkdir(buildDir)
+    var ccRes = os.spawn("cc", ["-O2", path.join(root, "measure.c"), "-o", measureBin])
+    if (ccRes["code"] != 0) {
+        eprintln "error: failed to compile measure.c: " + ccRes["stderr"]
+        return 1
+    }
+    var novusc = resolveNovusc(path.dirname(root))
+    var rustc = resolveRustc()
+    var selectedWorkloads = selectWorkloads("" + opts["only"], "" + opts["category"])
+    var selectedLangs = selectLanguages("" + opts["langs"], opts["prevOrder"])
+    writeWordfreqInput(root)
+
+    var langInfo = buildLangInfo(selectedLangs, novusc, rustc, opts["previous"])
+    var ctx = {
+        "root": root, "buildDir": buildDir, "measureBin": measureBin,
+        "novusc": novusc, "rustc": rustc, "previous": opts["previous"]
+    }
+    var runs = {}
+    var measured = {}
+    for (entry in selectedWorkloads) {
+        runs["" + entry["name"]] = runSingleWorkload(entry, selectedLangs, ctx, measured)
+    }
+    var skipped = []
+    var keptLangs = {}
+    for (lang in selectedLangs) {
+        if (measured.has(lang)) { keptLangs[lang] = langInfo[lang] }
+        if (measured.has(lang) == false) { skipped.append(lang) }
+    }
+    if (skipped.length() > 0) {
+        println ""
+        println "no toolchain, not in results: " + skipped.join(", ")
+    }
+    var results = {"languages": keptLangs, "categories": categories(), "workloads": selectedWorkloads, "runs": runs}
+    var outPath = "" + opts["out"]
+    if (outPath == "") { outPath = path.join(root, "results.json") }
+    os.writeFile(outPath, json.pretty(results) + "\n")
+    println ""
+    println "wrote " + outPath
+    return 0
+}

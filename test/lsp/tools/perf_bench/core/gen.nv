@@ -1,0 +1,173 @@
+package core
+
+import os
+import path
+import strings
+
+// Synthetic workload generator for perf_bench (syn500, size200/2000/10000, deps3 + depproj, huge10k).
+
+private final FAKE_NOVUSC = "#!/bin/sh\nif [ \"$1\" = \"deps\" ]; then echo fetched; exit 0; fi\necho \"ok: $2\"\n"
+private final EXEC_0755 = 493
+
+method padZero(integer num, integer width): string {
+    return strings.padLeftWith("" + num, width, "0")
+}
+
+method lowerFirst(string text): string {
+    if (text == "") { return "" }
+    return text.substring(0, 1).toLower() + text.substring(1, text.length())
+}
+
+method methodBlock(string cls, integer k, string helper): string {
+    var k1 = k + 1
+    var d = chr(36)
+    return "\n    // Computes step " + k + " of " + cls + ".\n" +
+        "    method step" + k + "(integer limit): integer {\n" +
+        "        var total = 0\n" +
+        "        var names = []\n" +
+        "        for (i in arrays.range(0, limit)) {\n" +
+        "            if (i % 2 == 0) {\n" +
+        "                total = total + i * " + k1 + "\n" +
+        "            } else {\n" +
+        "                total = total - 1\n" +
+        "            }\n" +
+        "            names.push(\"item\" + i)\n" +
+        "        }\n" +
+        "        var table = {}\n" +
+        "        table[\"count\"] = names.length()\n" +
+        "        var label = \"" + d + "{this.name}-" + d + "{total}\"\n" +
+        "        if (label.length() > 100) {\n" +
+        "            return 0\n" +
+        "        }\n" +
+        "        return total + table[\"count\"] + " + helper + "(total)\n" +
+        "    }\n"
+}
+
+method freeHelper(string cls, integer k): string {
+    return "\n// Free helper " + k + " of " + cls + ".\n" +
+        "method " + lowerFirst(cls) + "Help" + k + "(integer value): integer {\n" +
+        "    var result = value\n" +
+        "    while (result > 1000) {\n" +
+        "        result = result / 2\n" +
+        "    }\n" +
+        "    return result + " + k + "\n" +
+        "}\n"
+}
+
+method genFile(string pkg, string cls, integer targetLines, array<string> imports): string {
+    var out = ["package " + pkg, "", "import arrays"]
+    for (imp in imports) { out.append("import " + imp) }
+    out.append("")
+    out.append("// The class " + cls + ".")
+    out.append("define class " + cls + " {")
+    out.append("    string name: get")
+    out.append("    integer size: get, set")
+    out.append("")
+    out.append("    construct(string name, integer size) {")
+    out.append("        this.name = name")
+    out.append("        this.size = size")
+    out.append("    }")
+    var helper = lowerFirst(cls) + "Help0"
+    var blocks = []
+    var lineCount = 0
+    var k = 0
+    while (lineCount + 10 < targetLines - 12) {
+        var blk = methodBlock(cls, k, helper)
+        blocks.append(blk)
+        lineCount = lineCount + blk.split("\n").length()
+        k = k + 1
+    }
+    out.append(blocks.join(""))
+    out.append("}")
+    out.append(freeHelper(cls, 0))
+    return out.join("\n") + "\n"
+}
+
+method genProject(string root, integer nfiles, integer perPkg, integer linesPerFile, bool cross): array<string> {
+    os.mkdir(root)
+    var npkg = (nfiles + perPkg - 1) / perPkg
+    var files = []
+    var pkgIdx = 0
+    while (pkgIdx < npkg) {
+        var pkg = "pkg" + padZero(pkgIdx, 3)
+        var dir = path.join(root, pkg)
+        os.mkdir(dir)
+        var j = 0
+        while (j < perPkg && files.length() < nfiles) {
+            var cls = "Thing" + padZero(pkgIdx, 3) + "x" + padZero(j, 2)
+            var imports = []
+            if (cross && pkgIdx > 0) { imports.append("pkg" + padZero(pkgIdx - 1, 3)) }
+            var fp = path.join(dir, "f" + padZero(j, 2) + ".nv")
+            os.writeFile(fp, genFile(pkg, cls, linesPerFile, imports))
+            files.append(fp)
+            j = j + 1
+        }
+        pkgIdx = pkgIdx + 1
+    }
+    var last = padZero(npkg - 1, 3)
+    os.writeFile(path.join(root, "main.nv"),
+        "package main\n\nimport pkg" + last + "\n\nmethod main() {\n    var t = Thing" + last + "x00(\"a\", 1)\n    println(t.step0(10))\n}\n")
+    os.writeFile(path.join(root, "project.nv"), "project \"synthetic\"\nversion \"0.1.0\"\nmain \"main.nv\"\n")
+    return files
+}
+
+method prepareWorkloads(string workDir) {
+    os.mkdir(workDir)
+    genProject(path.join(workDir, "syn500"), 500, 10, 100, true)
+    for (lines in [200, 2000, 10000]) {
+        var sdir = path.join(workDir, "size" + lines)
+        os.mkdir(sdir)
+        var body = genFile("main", "Big", lines, []) + "\nmethod main() {\n    var b = Big(\"x\", 1)\n    println(b.step0(3))\n}\n"
+        os.writeFile(path.join(sdir, "main.nv"), body)
+        os.writeFile(path.join(sdir, "project.nv"), "project \"size\"\nversion \"0.1.0\"\nmain \"main.nv\"\n")
+    }
+    var depsDir = path.join(workDir, "deps3")
+    var depProj = path.join(workDir, "depproj")
+    os.mkdir(depProj)
+    var requires = []
+    var k = 0
+    while (k < 3) {
+        var base = path.join(depsDir, "github.com", "acme", "lib" + k + "@v1.0.0")
+        os.mkdir(path.join(base, "util"))
+        var entryParts = ["package lib" + k, ""]
+        var j = 0
+        while (j < 40) {
+            var fn = "f" + padZero(j, 2)
+            os.writeFile(path.join(base, fn + ".nv"), genFile("lib" + k, "Lib" + k + "Thing" + padZero(j, 2), 150, []))
+            entryParts.append("import @" + fn)
+            j = j + 1
+        }
+        j = 0
+        while (j < 10) {
+            os.writeFile(path.join(base, "util", "u" + j + ".nv"), genFile("util", "Lib" + k + "Util" + j, 150, []))
+            j = j + 1
+        }
+        os.writeFile(path.join(base, "main.nv"), entryParts.join("\n") + "\n\nmethod libVersion" + k + "(): string {\n    return \"1.0\"\n}\n")
+        requires.append("require \"github.com/acme/lib" + k + "\" \"v1.0.0\"")
+        k = k + 1
+    }
+    os.writeFile(path.join(depProj, "project.nv"), "project \"withdeps\"\nversion \"0.1.0\"\nmain \"main.nv\"\n\n" + requires.join("\n") + "\n")
+    os.writeFile(path.join(depProj, "main.nv"),
+        "package main\n\nimport \"github.com/acme/lib0\"\nimport \"github.com/acme/lib1\"\nimport \"github.com/acme/lib2\"\nimport \"github.com/acme/lib0/util\"\n\n" +
+        "method main() {\n    var t = Lib0Thing00(\"a\", 1)\n    var u = Lib1Thing05(\"b\", 2)\n    println(t.step0(10))\n    println(u.name)\n}\n")
+    var hugeDir = path.join(workDir, "huge10k")
+    os.mkdir(hugeDir)
+    var dirIdx = 0
+    while (dirIdx < 200) {
+        var folder = path.join(hugeDir, "dir" + padZero(dirIdx, 3))
+        os.mkdir(folder)
+        var j = 0
+        while (j < 50) {
+            os.writeFile(path.join(folder, "m" + padZero(j, 2) + ".nv"),
+                "package dir" + padZero(dirIdx, 3) + "\n\nmethod fn" + dirIdx + "x" + j + "(integer a): integer {\n    return a + " + j + "\n}\n")
+            j = j + 1
+        }
+        dirIdx = dirIdx + 1
+    }
+    os.writeFile(path.join(hugeDir, "project.nv"), "project \"huge\"\nversion \"0.1.0\"\nmain \"main.nv\"\n")
+    os.writeFile(path.join(hugeDir, "main.nv"), "package main\n\nimport dir000\n\nmethod main() {\n    var x = fn0x1(2)\n    println(x)\n}\n")
+    var fakePath = path.join(workDir, "fake-novusc.sh")
+    os.writeFile(fakePath, FAKE_NOVUSC)
+    os.chmod(fakePath, EXEC_0755)
+    println "workloads ready in " + workDir
+}

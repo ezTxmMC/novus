@@ -1,0 +1,174 @@
+package core
+
+// Structural validators for LSP responses (ranges, symbols, semantic tokens, edits, completion, hover).
+
+method completionItems(map<string, object> resp): array<object> {
+    if (resp == null || resp.has("result") == false) { return [] }
+    var res = resp["result"]
+    if (typeOf(res) == "map" && res.has("items")) { return res["items"] }
+    if (typeOf(res) == "array") { return res }
+    return []
+}
+
+method posBefore(map<string, object> left, map<string, object> right): bool {
+    if (left["line"] != right["line"]) { return left["line"] < right["line"] }
+    return left["character"] < right["character"]
+}
+
+method validPosition(object pos, array<string> lines, string encoding): string {
+    if (typeOf(pos) != "map" || pos.has("line") == false || pos.has("character") == false) {
+        return "position missing line/character"
+    }
+    var ln = pos["line"]
+    var ch = pos["character"]
+    if (ln < 0 || ch < 0) { return "negative position" }
+    if (ln >= lines.length()) { return "line " + ln + " beyond " + lines.length() }
+    var w = lineWidth(lines[ln], encoding)
+    if (ch > w) { return "character " + ch + " beyond width " + w + " on line " + ln }
+    return ""
+}
+
+method validRange(object rng, array<string> lines, string encoding): string {
+    if (typeOf(rng) != "map" || rng.has("start") == false || rng.has("end") == false) {
+        return "range without start/end"
+    }
+    var ps = validPosition(rng["start"], lines, encoding)
+    if (ps != "") { return "start: " + ps }
+    var pe = validPosition(rng["end"], lines, encoding)
+    if (pe != "") { return "end: " + pe }
+    if (posBefore(rng["end"], rng["start"])) { return "end before start" }
+    return ""
+}
+
+method checkSymbols(array<object> symbols, array<string> lines, string encoding, array<string> problems, string tag) {
+    for (sym in symbols) {
+        var name = ""
+        if (sym.has("name")) { name = "" + sym["name"] }
+        if (name == "") { problems.append(tag + ": symbol without name") }
+        var kind = 0
+        if (sym.has("kind")) { kind = sym["kind"] }
+        if (kind < 1 || kind > 26) { problems.append(tag + ": bad symbol kind " + kind) }
+        var pr = validRange(sym["range"], lines, encoding)
+        if (pr != "") { problems.append(tag + " range of " + name + ": " + pr) }
+        var ps = validRange(sym["selectionRange"], lines, encoding)
+        if (ps != "") { problems.append(tag + " selectionRange of " + name + ": " + ps) }
+        if (pr == "" && ps == "") {
+            var r = sym["range"]
+            var sel = sym["selectionRange"]
+            if (posBefore(sel["start"], r["start"]) || posBefore(r["end"], sel["end"])) {
+                problems.append(tag + ": selectionRange outside range for " + name)
+            }
+        }
+        if (sym.has("children") && typeOf(sym["children"]) == "array") {
+            checkSymbols(sym["children"], lines, encoding, problems, tag)
+        }
+    }
+}
+
+method checkSemanticTokens(array<object> data, array<string> lines, string encoding, map<string, object> legend, array<string> problems, string tag) {
+    if (data.length() % 5 != 0) {
+        problems.append(tag + ": data length not multiple of 5")
+        return
+    }
+    var typeCount = legend["tokenTypes"].length()
+    var modCount = legend["tokenModifiers"].length()
+    var maxMod = 1 << modCount
+    var line = 0
+    var col = 0
+    var hasLast = false
+    var lastLine = 0
+    var lastEnd = 0
+    var i = 0
+    while (i < data.length()) {
+        var dl = data[i]
+        var dc = data[i + 1]
+        var length = data[i + 2]
+        var kind = data[i + 3]
+        var mods = data[i + 4]
+        if (dl < 0 || dc < 0 || length <= 0) {
+            problems.append(tag + ": invalid token delta/len at " + (i / 5))
+            return
+        }
+        line = line + dl
+        if (dl > 0) { col = dc }
+        if (dl == 0) { col = col + dc }
+        if (kind >= typeCount || mods >= maxMod) {
+            problems.append(tag + ": token outside legend at " + (i / 5))
+        }
+        if (line >= lines.length()) {
+            problems.append(tag + ": token line beyond document at " + (i / 5))
+            return
+        }
+        var w = lineWidth(lines[line], encoding)
+        if (col + length > w) {
+            problems.append(tag + ": token crosses EOL (" + line + ":" + col + "+" + length + " > " + w + ")")
+        }
+        if (hasLast && lastLine == line && col < lastEnd) {
+            problems.append(tag + ": overlapping tokens at " + line + ":" + col)
+        }
+        hasLast = true
+        lastLine = line
+        lastEnd = col + length
+        i = i + 5
+    }
+}
+
+method checkEdits(array<object> edits, array<string> lines, string encoding, array<string> problems, string tag) {
+    var hasPrev = false
+    var prevEnd = {"line": 0 - 1, "character": 0 - 1}
+    for (edit in edits) {
+        var pr = validRange(edit["range"], lines, encoding)
+        if (pr != "") { problems.append(tag + ": " + pr); continue }
+        if (edit.has("newText") == false || typeOf(edit["newText"]) != "string") {
+            problems.append(tag + ": edit without newText")
+        }
+        var start = edit["range"]["start"]
+        if (hasPrev && posBefore(start, prevEnd)) {
+            problems.append(tag + ": edits overlap or unsorted")
+        }
+        hasPrev = true
+        prevEnd = edit["range"]["end"]
+    }
+}
+
+method checkCompletionItem(map<string, object> item, array<string> lines, string encoding, integer curLine, integer curCol, array<string> problems, string tag) {
+    if (item.has("label") == false || typeOf(item["label"]) != "string" || "" + item["label"] == "") {
+        problems.append(tag + ": completion without label")
+        return
+    }
+    var label = "" + item["label"]
+    if (item.has("kind") && (item["kind"] < 1 || item["kind"] > 25)) {
+        problems.append(tag + " " + label + ": bad kind " + item["kind"])
+    }
+    if (item.has("textEdit") && typeOf(item["textEdit"]) == "map") {
+        var rng = item["textEdit"]["range"]
+        var pr = validRange(rng, lines, encoding)
+        if (pr != "") {
+            problems.append(tag + " " + label + ": textEdit " + pr)
+        }
+        if (pr == "") {
+            if (rng["start"]["line"] != rng["end"]["line"]) {
+                problems.append(tag + " " + label + ": multi-line textEdit")
+            }
+            if (rng["start"]["line"] != curLine || curCol < rng["start"]["character"] || curCol > rng["end"]["character"]) {
+                problems.append(tag + " " + label + ": textEdit range does not contain cursor")
+            }
+        }
+    }
+    if (item.has("additionalTextEdits") && typeOf(item["additionalTextEdits"]) == "array") {
+        checkEdits(item["additionalTextEdits"], lines, encoding, problems, tag + " " + label + " addEdits")
+    }
+}
+
+method checkHover(map<string, object> res, array<string> lines, string encoding, array<string> problems, string tag) {
+    if (res.has("range")) {
+        var pr = validRange(res["range"], lines, encoding)
+        if (pr != "") { problems.append(tag + ": hover range " + pr) }
+    }
+    if (res.has("contents") && typeOf(res["contents"]) == "map") {
+        var k = "" + res["contents"]["kind"]
+        if (k != "markdown" && k != "plaintext") {
+            problems.append(tag + ": bad hover MarkupContent kind " + k)
+        }
+    }
+}

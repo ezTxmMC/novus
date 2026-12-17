@@ -1,0 +1,147 @@
+package scen
+
+import fmt
+import os
+import path
+import strings
+
+import core
+
+// The 4 DESIGN.md 8.9 performance & memory budgets for novus-lsp.
+
+private final FIRST_COMPLETION_MS = 400.0
+private final WARM_COMPLETION_P95_MS = 50.0
+private final PARSE_50KB_MS = 15.0
+private final MEMORY_MB = 150.0
+private final PARSE_FILE = "std/web.nv"
+
+method offOpts(): map<string, object> {
+    return {"novus": {"check": {"mode": "off"}}}
+}
+
+method loadKnownFailures(string scriptDir): map<string, bool> {
+    var out = {}
+    var file = path.join(scriptDir, "known_failures.txt")
+    if (os.isFile(file) == false) { return out }
+    for (line in os.readFile(file).split("\n")) {
+        var trimmed = line.trim()
+        if (trimmed == "" || trimmed.startsWith("#")) { continue }
+        out[trimmed.split(" ")[0]] = true
+    }
+    return out
+}
+
+method measureFirstCompletion(string binary, string repoRoot): float {
+    var client = clientStart(binary, {}, "")
+    clientInitialize(client, repoRoot, offOpts())
+    var filePath = path.join(repoRoot, "compiler", "main.nv")
+    clientOpen(client, filePath, os.readFile(filePath))
+    var params = tdp("file://" + filePath, 20, 5)
+    params["context"] = {"triggerKind": 1}
+    var ms = clientRequest(client, "textDocument/completion", params, 120.0)["ms"]
+    clientShutdown(client)
+    return ms
+}
+
+method measureWarmCompletionP95(string binary, string repoRoot): float {
+    var client = clientStart(binary, {}, "")
+    clientInitialize(client, repoRoot, offOpts())
+    var filePath = path.join(repoRoot, PARSE_FILE)
+    var text = os.readFile(filePath)
+    var uri = "file://" + filePath
+    clientOpen(client, filePath, text)
+    clientRequest(client, "textDocument/documentSymbol", {"textDocument": {"uri": uri}}, 120.0)
+    var times = []
+    for (item in samplePositions(text, 200, 1)) {
+        var params = tdp(uri, item["line"], item["end"])
+        params["context"] = {"triggerKind": 1}
+        times.append(clientRequest(client, "textDocument/completion", params, 120.0)["ms"])
+    }
+    clientShutdown(client)
+    return pct(times, 95.0)
+}
+
+method measureParseCost(string binary, string repoRoot): float {
+    var client = clientStart(binary, {}, "")
+    clientInitialize(client, repoRoot, offOpts())
+    var filePath = path.join(repoRoot, PARSE_FILE)
+    var uri = "file://" + filePath
+    clientOpen(client, filePath, os.readFile(filePath))
+    var reqParams = {"textDocument": {"uri": uri}}
+    clientRequest(client, "textDocument/documentSymbol", reqParams, 120.0)
+    var warmTimes = []
+    var i = 0
+    while (i < 10) {
+        warmTimes.append(clientRequest(client, "textDocument/documentSymbol", reqParams, 120.0)["ms"])
+        i = i + 1
+    }
+    var warm = pct(warmTimes, 50.0)
+    var cold = []
+    var version = 2
+    while (version < 22) {
+        var ins = version % 2 == 0
+        var endCh = 1
+        var chText = ""
+        if (ins) { endCh = 0; chText = " " }
+        clientNotify(client, "textDocument/didChange", editParams(uri, version, 0, 0, endCh, chText))
+        cold.append(clientRequest(client, "textDocument/documentSymbol", reqParams, 120.0)["ms"])
+        version = version + 1
+    }
+    clientShutdown(client)
+    return pct(cold, 50.0) - warm
+}
+
+method collectRepoFiles(string repoRoot): array<string> {
+    var files = []
+    for (fp in os.walk(path.join(repoRoot, "compiler"))) {
+        if (fp.endsWith(".nv")) { files.append(fp) }
+    }
+    for (fp in os.walk(path.join(repoRoot, "std"))) {
+        if (fp.endsWith(".nv")) { files.append(fp) }
+    }
+    return files
+}
+
+method measureRepoMemory(string binary, string repoRoot): float {
+    var client = clientStart(binary, {}, "")
+    clientInitialize(client, repoRoot, offOpts())
+    var files = collectRepoFiles(repoRoot)
+    for (fp in files) {
+        clientOpen(client, fp, os.readFile(fp))
+    }
+    clientRequest(client, "workspace/symbol", {"query": "a"}, 120.0)
+    var i = 0
+    while (i < files.length() && i < 50) {
+        clientRequest(client, "textDocument/semanticTokens/full", {"textDocument": {"uri": "file://" + files[i]}}, 120.0)
+        i = i + 1
+    }
+    var peakMb = readProcRss(client["pid"])["VmHWM"] / 1024.0
+    clientShutdown(client)
+    return peakMb
+}
+
+method runBudgets(string binary, string scriptDir): integer {
+    var repoRoot = repoRootFrom(scriptDir)
+    var expected = loadKnownFailures(scriptDir)
+    var checks = [
+        {"key": "first-completion", "label": "first completion after opening compiler/main.nv", "val": measureFirstCompletion(binary, repoRoot), "limit": FIRST_COMPLETION_MS, "unit": "ms"},
+        {"key": "warm-completion", "label": "completion p95 warm on " + PARSE_FILE, "val": measureWarmCompletionP95(binary, repoRoot), "limit": WARM_COMPLETION_P95_MS, "unit": "ms"},
+        {"key": "parse-50kb", "label": "lex + parse of a 50 KB file (didChange cost)", "val": measureParseCost(binary, repoRoot), "limit": PARSE_50KB_MS, "unit": "ms"},
+        {"key": "memory", "label": "peak RSS with the whole repository open", "val": measureRepoMemory(binary, repoRoot), "limit": MEMORY_MB, "unit": "MB"}
+    ]
+    var failed = 0
+    for (item in checks) {
+        var key = "" + item["key"]
+        var val = item["val"]
+        var lim = item["limit"]
+        var verdict = "FAIL"
+        if (val < lim) { verdict = "ok" }
+        if (val >= lim && expected.has(key)) { verdict = "XFAIL" }
+        if (verdict == "FAIL") { failed = failed + 1 }
+        println strings.padRight(verdict, 6) + " " + strings.padRight(key, 18) + " " +
+            strings.padRight("" + item["label"], 52) + " " + strings.padLeft(fmt.fixed(val, 1), 8) +
+            " " + item["unit"] + " (budget < " + parseInt("" + lim) + " " + item["unit"] + ")"
+    }
+    if (failed > 0) { return 1 }
+    return 0
+}

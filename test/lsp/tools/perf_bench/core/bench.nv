@@ -1,0 +1,151 @@
+package core
+
+import os
+import path
+import random
+import regex
+import strings
+
+// Shared benchmark position sampling, edit helpers and measurement suite.
+
+method repoRootFrom(string scriptDir): string {
+    var cur = path.absolute()
+    if (os.isFile(path.join(cur, "compiler", "main.nv"))) { return cur }
+    var probe = scriptDir
+    var i = 0
+    while (i < 6) {
+        if (os.isFile(path.join(probe, "compiler", "main.nv"))) { return probe }
+        probe = path.dirname(probe)
+        i = i + 1
+    }
+    return cur
+}
+
+method tdp(string uri, integer line, integer ch): map<string, object> {
+    return {"textDocument": {"uri": uri}, "position": {"line": line, "character": ch}}
+}
+
+method editParams(string uri, integer version, integer line, integer startCh, integer endCh, string text): map<string, object> {
+    return {
+        "textDocument": {"uri": uri, "version": version},
+        "contentChanges": [{
+            "range": {"start": {"line": line, "character": startCh}, "end": {"line": line, "character": endCh}},
+            "text": text
+        }]
+    }
+}
+
+method isIdentStart(string ch): bool {
+    return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch == "_"
+}
+
+method isIdentChar(string ch): bool {
+    return isIdentStart(ch) || (ch >= "0" && ch <= "9")
+}
+
+method samplePositions(string text, integer count, integer seedVal): array<object> {
+    var lines = text.split("\n")
+    var cand = []
+    var ln = 0
+    while (ln < lines.length()) {
+        var line = lines[ln]
+        var trimmed = line.trim()
+        if (trimmed == "" || trimmed.startsWith("//") || trimmed.startsWith("*")) {
+            ln = ln + 1
+            continue
+        }
+        var i = 0
+        while (i < line.length()) {
+            if (isIdentStart(line.charAt(i))) {
+                var start = i
+                while (i < line.length() && isIdentChar(line.charAt(i))) { i = i + 1 }
+                cand.append({"line": ln, "start": start, "end": i, "word": line.substring(start, i)})
+                continue
+            }
+            i = i + 1
+        }
+        ln = ln + 1
+    }
+    random.seed(seedVal)
+    var shuffled = random.shuffle(cand)
+    var out = []
+    var j = 0
+    while (j < shuffled.length() && j < count) {
+        out.append(shuffled[j])
+        j = j + 1
+    }
+    return out
+}
+
+method sampleDeclPositions(string text, integer count, integer seedVal): array<object> {
+    var lines = text.split("\n")
+    var out = []
+    var ln = 0
+    while (ln < lines.length()) {
+        var m = regex.match("^\\s*(?:define\\s+class|define\\s+enum|method)\\s+([A-Za-z_][A-Za-z0-9_]*)", lines[ln])
+        if (m["matched"] && m["groups"].length() > 1) {
+            var name = "" + m["groups"][1]
+            var start = lines[ln].indexOf(name)
+            out.append({"line": ln, "start": start, "end": start + name.length(), "word": name})
+        }
+        ln = ln + 1
+    }
+    random.seed(seedVal)
+    var shuffled = random.shuffle(out)
+    var res = []
+    var i = 0
+    while (i < shuffled.length() && i < count) {
+        res.append(shuffled[i])
+        i = i + 1
+    }
+    return res
+}
+
+method measureAll(map<string, object> client, string uri, string text, integer count): map<string, object> {
+    var pos = samplePositions(text, count, 1)
+    var declCount = count / 4
+    if (declCount < 5) { declCount = 5 }
+    var decls = sampleDeclPositions(text, declCount, 2)
+    var compl = []
+    var hov = []
+    var defn = []
+    for (item in pos) {
+        var cp = tdp(uri, item["line"], item["end"])
+        cp["context"] = {"triggerKind": 1}
+        compl.append(clientRequest(client, "textDocument/completion", cp, 120.0)["ms"])
+        var mid = (item["start"] + item["end"]) / 2
+        hov.append(clientRequest(client, "textDocument/hover", tdp(uri, item["line"], mid), 120.0)["ms"])
+        defn.append(clientRequest(client, "textDocument/definition", tdp(uri, item["line"], mid), 120.0)["ms"])
+    }
+    var refs = []
+    for (item in decls) {
+        var mid = (item["start"] + item["end"]) / 2
+        var rp = tdp(uri, item["line"], mid)
+        rp["context"] = {"includeDeclaration": true}
+        refs.append(clientRequest(client, "textDocument/references", rp, 120.0)["ms"])
+    }
+    var syms = []
+    var sem = []
+    var fmts = []
+    var i = 0
+    while (i < declCount) {
+        syms.append(clientRequest(client, "textDocument/documentSymbol", {"textDocument": {"uri": uri}}, 120.0)["ms"])
+        sem.append(clientRequest(client, "textDocument/semanticTokens/full", {"textDocument": {"uri": uri}}, 120.0)["ms"])
+        fmts.append(clientRequest(client, "textDocument/formatting", {"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": true}}, 120.0)["ms"])
+        i = i + 1
+    }
+    return {
+        "completion": compl, "hover": hov, "definition": defn,
+        "references": refs, "documentSymbol": syms,
+        "semanticTokens/full": sem, "formatting": fmts
+    }
+}
+
+method reportStats(map<string, object> stats, string prefix) {
+    var keys = ["completion", "hover", "definition", "references", "documentSymbol", "semanticTokens/full", "formatting"]
+    for (key in keys) {
+        if (stats.has(key)) {
+            println "  " + prefix + strings.padRight(key, 22) + " " + summarize(stats[key])
+        }
+    }
+}

@@ -1,0 +1,113 @@
+package main
+
+import fmt
+import os
+import path
+import strings
+
+import core
+
+// Scaling probe for novus-lsp (replaces test/lsp/robust/scaling.py).
+// Usage: novusc run scaling.nv --bin <novus-lsp> --work <dir> --shape <name> --sizes 1000,2000 [--limit 30]
+
+method buildShape(string shape, integer n): string {
+    if (shape == "methods") {
+        var parts = ["package main\n\n"]
+        var i = 0
+        while (i < n) {
+            parts.append("method m" + i + "(integer a): integer {\n    var b = a + " + i + "\n    return b\n}\n")
+            i = i + 1
+        }
+        return parts.join("")
+    }
+    if (shape == "vars") {
+        var parts = ["package main\n\nmethod main() {\n"]
+        var i = 0
+        while (i < n) { parts.append("    var v" + i + " = " + i + "\n"); i = i + 1 }
+        parts.append("}\n")
+        return parts.join("")
+    }
+    if (shape == "expr") { return "package main\n\nmethod main() {\n    var s = 1" + strings.repeat(" + 1", n) + "\n    return\n}\n" }
+    if (shape == "stmts") { return "package main\nmethod a() { " + strings.repeat("a = b; ", n) + "}\n" }
+    if (shape == "string") { return "package main\n\nmethod main() {\n    var s = \"" + strings.repeat("x", n) + "\"\n    return\n}\n" }
+    if (shape == "comment") { return "package main\n// " + strings.repeat("x", n) + "\nmethod main() {\n}\n" }
+    return "package main\n" + strings.repeat("\n", n) + "method main() {\n}\n"
+}
+
+method parseScalingArgs(array<string> arguments): map<string, object> {
+    var opts = {"bin": "", "work": "", "shape": "methods", "sizes": "500,1000", "limit": 30.0, "only": "", "skip": "", "at": "start"}
+    var i = 0
+    while (i < arguments.length()) {
+        var arg = arguments[i]
+        if ((arg == "--bin" || arg == "--work" || arg == "--shape" || arg == "--sizes" || arg == "--only" || arg == "--skip" || arg == "--at") && i + 1 < arguments.length()) {
+            opts[arg.substring(2, arg.length())] = arguments[i + 1]
+            i = i + 2
+            continue
+        }
+        if (arg == "--limit" && i + 1 < arguments.length()) {
+            opts["limit"] = parseFloat(arguments[i + 1])
+            i = i + 2
+            continue
+        }
+        i = i + 1
+    }
+    return opts
+}
+
+method main(array<string> arguments): integer {
+    var opts = parseScalingArgs(arguments)
+    var binary = "" + opts["bin"]
+    var workDir = "" + opts["work"]
+    if (binary == "" || workDir == "") {
+        eprintln "usage: scaling --bin <novus-lsp> --work <dir> --shape <name> --sizes 1000,2000 [--limit 30]"
+        return 2
+    }
+    os.mkdir(workDir)
+    var skipSet = {}
+    for (s in ("" + opts["skip"]).split(",")) {
+        if (s.trim() != "") { skipSet[s.trim()] = true }
+    }
+    for (tok in ("" + opts["sizes"]).split(",")) {
+        var size = parseInt(tok.trim())
+        var text = buildShape("" + opts["shape"], size)
+        var srv = startServer(binary, workDir, {"TMPDIR": workDir}, path.join(workDir, "stderr.log"))
+        serverInitialize(srv, "", null)
+        var uri = uriOf(path.join(workDir, "big.nv"))
+        var started = os.monotonic()
+        serverOpen(srv, uri, text, 1)
+        var lineCount = text.split("\n").length() - 1
+        var line = 3
+        if (line > lineCount) { line = lineCount }
+        if ("" + opts["at"] == "middle") { line = lineCount / 2 }
+        if ("" + opts["at"] == "end") { line = lineCount - 3; if (line < 0) { line = 0 } }
+        var at = {"textDocument": {"uri": uri}, "position": {"line": line, "character": 8}}
+        var whole = {"textDocument": {"uri": uri}}
+        var probes = [
+            {"l": "didOpen+documentSymbol", "m": "textDocument/documentSymbol", "p": whole},
+            {"l": "foldingRange", "m": "textDocument/foldingRange", "p": whole},
+            {"l": "semanticTokens", "m": "textDocument/semanticTokens/full", "p": whole},
+            {"l": "hover", "m": "textDocument/hover", "p": at},
+            {"l": "completion", "m": "textDocument/completion", "p": at},
+            {"l": "definition", "m": "textDocument/definition", "p": at},
+            {"l": "formatting", "m": "textDocument/formatting", "p": {"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": true}}}
+        ]
+        var cols = []
+        for (pr in probes) {
+            var lbl = "" + pr["l"]
+            if ("" + opts["only"] != "" && lbl.contains("" + opts["only"]) == false) { continue }
+            if (skipSet.has(lbl)) { continue }
+            var t0 = os.monotonic()
+            var resp = serverRequest(srv, "" + pr["m"], pr["p"], opts["limit"])
+            var took = os.monotonic() - t0
+            if (lbl == "didOpen+documentSymbol") { took = os.monotonic() - started }
+            var state = ""
+            if (resp == null) { state = "TIMEOUT" }
+            if (resp != null && resp.has("error")) { state = "err" + resp["error"]["code"] }
+            cols.append(lbl + "=" + fmt.fixed(took, 2) + state)
+            if (resp == null) { break }
+        }
+        println "size " + strings.padRight("" + size, 8) + " bytes " + strings.padRight("" + text.length(), 9) + " " + cols.join(" ")
+        serverClose(srv)
+    }
+    return 0
+}

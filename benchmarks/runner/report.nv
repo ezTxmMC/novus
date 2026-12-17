@@ -1,0 +1,114 @@
+package runner
+
+import fmt
+import math
+import os
+import path
+import strings
+
+// Workload selection, input generation and per-workload measurement reporting.
+
+method writeWordfreqInput(string root) {
+    var words = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"]
+    var parts = []
+    var i = 0
+    while (i < 400000) {
+        parts.append(words[(i * i + i / 3) % 8])
+        i = i + 1
+    }
+    os.writeFile(path.join(root, "input.txt"), parts.join(" ") + "\n")
+}
+
+method selectWorkloads(string onlyCsv, string category): array<object> {
+    var onlySet = {}
+    if (onlyCsv != "") {
+        for (item in onlyCsv.split(",")) { onlySet[item.trim()] = true }
+    }
+    var out = []
+    for (entry in workloads()) {
+        if (onlyCsv != "" && onlySet.has("" + entry["name"]) == false) { continue }
+        if (category != "" && "" + entry["category"] != category) { continue }
+        out.append(entry)
+    }
+    return out
+}
+
+method selectLanguages(string langsCsv, array<object> prevOrder): array<string> {
+    var langs = languageOrder()
+    if (langsCsv != "") {
+        langs = []
+        for (item in langsCsv.split(",")) { langs.append(item.trim()) }
+    }
+    var out = []
+    var inserted = false
+    for (lang in langs) {
+        out.append(lang)
+        if (lang == "novus") {
+            for (prev in prevOrder) { out.append("novus@" + prev) }
+            inserted = true
+        }
+    }
+    if (inserted == false) {
+        for (prev in prevOrder) { out.append("novus@" + prev) }
+    }
+    return out
+}
+
+method buildLangInfo(array<string> langs, string novusc, string rustc, map<string, string> previous): map<string, object> {
+    var meta = languageMeta()
+    var info = {}
+    for (lang in langs) {
+        if (lang.startsWith("novus@")) {
+            info[lang] = {
+                "label": "Novus " + lang.substring(6, lang.length()),
+                "version": versionOf(lang, novusc, rustc, previous),
+                "previous": true
+            }
+            continue
+        }
+        info[lang] = {
+            "label": meta[lang]["label"],
+            "version": versionOf(lang, novusc, rustc, previous)
+        }
+    }
+    return info
+}
+
+method runSingleWorkload(map<string, object> entry, array<string> langs, map<string, object> ctx, map<string, bool> measured): map<string, object> {
+    var name = "" + entry["name"]
+    println ""
+    println "" + entry["title"]
+    var expected = ""
+    var hasExpected = false
+    var workloadRuns = {}
+    for (lang in langs) {
+        var built = buildWorkload("" + ctx["root"], "" + ctx["buildDir"], lang, name, "" + ctx["novusc"], "" + ctx["rustc"], ctx["previous"])
+        if (built["missing"]) { continue }
+        if (built["ok"] == false) {
+            println "  " + strings.padRight(lang, 9) + " " + built["error"]
+            continue
+        }
+        var res = measureWorkload("" + ctx["measureBin"], built["cmd"], "" + ctx["root"])
+        if (res["ok"] == false) {
+            println "  " + strings.padRight(lang, 9) + " " + res["error"]
+            continue
+        }
+        var outText = "" + res["output"]
+        if (hasExpected == false) { expected = outText; hasExpected = true }
+        var agrees = outText == expected
+        var ms = res["ms"]
+        var mb = res["mb"]
+        var roundedMs = math.roundTo(ms, 1)
+        if (ms < 1.0) { roundedMs = math.roundTo(ms, 2) }
+        workloadRuns[lang] = {"ms": roundedMs, "mb": math.roundTo(mb, 1), "output": outText, "agrees": agrees}
+        measured[lang] = true
+        var preview = firstLine(outText)
+        if (preview.length() > 28) { preview = preview.substring(0, 28) }
+        var flag = ""
+        if (agrees == false) { flag = "  <-- DIFFERENT OUTPUT" }
+        var msCol = strings.padLeft(fmt.fixed(ms, 1), 8)
+        var mbCol = strings.padLeft(fmt.fixed(mb, 1), 8)
+        println "  " + strings.padRight(lang, 9) + " " + msCol + " ms " + mbCol + " MB  " + preview + flag
+    }
+    return workloadRuns
+}

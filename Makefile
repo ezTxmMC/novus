@@ -1,7 +1,8 @@
 # Novus - self-hosting compiler. Only a C compiler is required.
 #
 #   make            build build/novusc from the bootstrap snapshot
-#   make test       golden tests, 258 examples and the self-hosting check
+#   make test       Novus unit tests, golden tests, 258 examples and the self-hosting check
+#   make novus-test run the Novus self-tests under test/unit via `novusc test`
 #   make examples   run every example under examples/NN-*/
 #   make snapshot   regenerate bootstrap/novusc.c after compiler changes
 #   make cross      cross compile for all platforms (needs zig)
@@ -16,14 +17,18 @@ PREFIX ?= /usr/local
 # Every source the language server is built from: its own packages and the embedded std (the server reads it).
 LSP_SOURCES := $(wildcard lsp/*.nv lsp/*/*.nv lsp/*/*/*.nv compiler/std/*.nv)
 
-.PHONY: all test examples snapshot cross stats bench lsp lsp-test snippets install clean
+.PHONY: all test novus-test examples snapshot cross stats bench lsp lsp-test snippets install clean
 
 all: build/novusc
 
 build/novusc: bootstrap/novusc.c $(wildcard compiler/*.nv compiler/*/*.nv std/*.nv)
 	scripts/bootstrap.sh
 
+novus-test: build/novusc
+	build/novusc test -j 4 test/unit
+
 test: build/novusc
+	build/novusc test -j 4 test/unit
 	test/run_tests.sh
 	test/run_examples.sh
 	test/selfhost.sh
@@ -60,7 +65,7 @@ stats: build/novusc
 	build/novusc run tools/langstats.nv
 
 bench: build/novusc
-	cd benchmarks && python3 run.py
+	cd benchmarks && ../build/novusc run run.nv
 
 install: build/novusc build/novus-lsp
 	install -d $(DESTDIR)$(PREFIX)/bin

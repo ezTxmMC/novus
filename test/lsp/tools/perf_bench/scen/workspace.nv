@@ -1,0 +1,125 @@
+package scen
+
+import fmt
+import os
+import path
+import random
+import thread
+
+import core
+
+// Workspace-scale scenarios: deps, index, rebuild, refs, real, huge, huge2.
+
+method countCompletionItems(map<string, object> msg): integer {
+    if (msg == null || msg.has("result") == false) { return 0 }
+    var res = msg["result"]
+    if (typeOf(res) == "map" && res.has("items")) { return res["items"].length() }
+    if (typeOf(res) == "array") { return res.length() }
+    return 0
+}
+
+method scenDeps(string binary, string workDir) {
+    var root = path.join(workDir, "depproj")
+    var filePath = path.join(root, "main.nv")
+    var text = os.readFile(filePath)
+    var uri = "file://" + filePath
+    var client = clientStart(binary, {"NOVUS_DEPS": path.join(workDir, "deps3")}, "")
+    clientInitialize(client, root, offOpts())
+    var t1 = os.monotonic()
+    clientOpen(client, filePath, text)
+    var p1 = tdp(uri, 8, 13)
+    p1["context"] = {"triggerKind": 1}
+    var r1 = clientRequest(client, "textDocument/completion", p1, 120.0)
+    println "  first completion (prefix 'L' into deps)  " + fmt.fixed(r1["ms"], 1) + " ms  " + countCompletionItems(r1["msg"]) + " items"
+    var r2 = clientRequest(client, "textDocument/completion", p1, 120.0)
+    println "  same again (warm)                        " + fmt.fixed(r2["ms"], 1) + " ms  " + countCompletionItems(r2["msg"]) + " items"
+    clientNotify(client, "textDocument/didChange", editParams(uri, 2, 10, 0, 0, "    t.\n"))
+    var pm = tdp(uri, 10, 6)
+    pm["context"] = {"triggerKind": 1}
+    var rm = clientRequest(client, "textDocument/completion", pm, 120.0)
+    println "  member completion t.                     " + fmt.fixed(rm["ms"], 1) + " ms  " + countCompletionItems(rm["msg"]) + " items"
+    clientNotify(client, "textDocument/didChange", editParams(uri, 3, 5, 0, 0, "import \"github.com/\n"))
+    var pi = tdp(uri, 5, 19)
+    pi["context"] = {"triggerKind": 1}
+    var ri = clientRequest(client, "textDocument/completion", pi, 120.0)
+    println "  import path completion                   " + fmt.fixed(ri["ms"], 1) + " ms  " + countCompletionItems(ri["msg"]) + " items"
+    var diagAt = clientWaitDiag(client, uri, 0, 30.0)
+    var diagMs = 0.0 - 1.0
+    if (diagAt >= 0.0) { diagMs = (diagAt - t1) * 1000.0 }
+    println "  diagnostics after open: " + fmt.fixed(diagMs, 0) + " ms"
+    var ws = clientRequest(client, "workspace/symbol", {"query": "Lib2Thing"}, 120.0)
+    println "  workspace/symbol " + fmt.fixed(ws["ms"], 1) + " ms"
+    var df = clientRequest(client, "textDocument/definition", tdp(uri, 8, 17), 120.0)
+    println "  definition into dep " + fmt.fixed(df["ms"], 1) + " ms"
+    println "  rss " + readProcRss(client["pid"])["VmRSS"] + " kB"
+    clientShutdown(client)
+}
+
+method findLineStarting(array<string> lines, string prefix, integer fallback): integer {
+    var i = 0
+    while (i < lines.length()) {
+        if (lines[i].trim().startsWith(prefix)) { return i }
+        i = i + 1
+    }
+    return fallback
+}
+
+method scenIndex(string binary, string root, string relPath) {
+    var filePath = path.join(root, relPath)
+    var text = os.readFile(filePath)
+    var uri = "file://" + filePath
+    var client = clientStart(binary, {}, "")
+    clientInitialize(client, root, offOpts())
+    var t1 = os.monotonic()
+    clientOpen(client, filePath, text)
+    var lines = text.split("\n")
+    var ln = findLineStarting(lines, "var ", 5)
+    var p = tdp(uri, ln, lines[ln].length())
+    p["context"] = {"triggerKind": 1}
+    var r1 = clientRequest(client, "textDocument/completion", p, 120.0)
+    println "first completion " + fmt.fixed(r1["ms"], 0) + " ms (items " + countCompletionItems(r1["msg"]) + ") rss " + readProcRss(client["pid"])["VmRSS"]
+    var diagAt = clientWaitDiag(client, uri, 0, 120.0)
+    if (diagAt >= 0.0) { println "first diagnostics " + fmt.fixed((diagAt - t1) * 1000.0, 0) + " ms after open" }
+    println "second completion " + fmt.fixed(clientRequest(client, "textDocument/completion", p, 120.0)["ms"], 1) + " ms"
+    println "workspace/symbol Thing " + fmt.fixed(clientRequest(client, "workspace/symbol", {"query": "Thing"}, 120.0)["ms"], 1) + " ms"
+    reportStats(measureAll(client, uri, text, 40), "")
+    var lat = []
+    var t0 = os.monotonic()
+    while (os.monotonic() - t0 < 45.0) {
+        lat.append(clientRequest(client, "textDocument/completion", p, 120.0)["ms"])
+        thread.sleep(20)
+    }
+    println "steady completion 45s: " + summarize(lat)
+    clientShutdown(client)
+}
+
+method scenRebuild(string binary, string root, string relPath) {
+    var filePath = path.join(root, relPath)
+    var text = os.readFile(filePath)
+    var uri = "file://" + filePath
+    var client = clientStart(binary, {}, "")
+    clientInitialize(client, root, offOpts())
+    clientOpen(client, filePath, text)
+    clientWaitDiag(client, uri, 0, 60.0)
+    var lines = text.split("\n")
+    var varLine = findLineStarting(lines, "var names", 10)
+    var cp = tdp(uri, varLine, 12)
+    cp["context"] = {"triggerKind": 1}
+    clientRequest(client, "textDocument/completion", cp, 120.0)
+    println "warm completion " + fmt.fixed(clientRequest(client, "textDocument/completion", cp, 120.0)["ms"], 1) + " ms"
+    clientNotify(client, "textDocument/didChange", editParams(uri, 2, 10, 0, 0, "    "))
+    println "body-only edit then completion: " + fmt.fixed(clientRequest(client, "textDocument/completion", cp, 120.0)["ms"], 1) + " ms"
+    var k = findLineStarting(lines, "// Computes step 0", 12)
+    clientNotify(client, "textDocument/didChange", editParams(uri, 3, k, 0, 0, "    method added(): integer {\n        return 1\n    }\n\n"))
+    println "declaration edit then completion: " + fmt.fixed(clientRequest(client, "textDocument/completion", cp, 120.0)["ms"], 1) + " ms"
+    clientNotify(client, "textDocument/didChange", editParams(uri, 4, 2, 0, 0, "import strings\n"))
+    println "import edit then completion: " + fmt.fixed(clientRequest(client, "textDocument/completion", cp, 120.0)["ms"], 1) + " ms"
+    var newFile = path.join(root, "pkg040", "f_new.nv")
+    os.writeFile(newFile, "package pkg040\n\nmethod freshHelper(): integer {\n    return 1\n}\n")
+    clientNotify(client, "workspace/didChangeWatchedFiles", {"changes": [{"uri": "file://" + newFile, "type": 1}]})
+    println "didChangeWatchedFiles(new) then completion: " + fmt.fixed(clientRequest(client, "textDocument/completion", cp, 120.0)["ms"], 1) + " ms"
+    os.remove(newFile)
+    clientNotify(client, "workspace/didChangeWatchedFiles", {"changes": [{"uri": "file://" + newFile, "type": 3}]})
+    println "after delete: " + fmt.fixed(clientRequest(client, "textDocument/completion", cp, 120.0)["ms"], 1) + " ms"
+    clientShutdown(client)
+}

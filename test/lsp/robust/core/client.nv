@@ -1,0 +1,191 @@
+package core
+
+import json
+import os
+import path
+import thread
+
+// Strict JSON-RPC LSP client for robustness, fuzzing and scaling suites.
+
+method uriOf(string fsPath): string {
+    return "file://" + fsPath
+}
+
+method rssKb(integer pid): integer {
+    var statusPath = "/proc/" + pid + "/status"
+    if (os.isFile(statusPath) == false) { return 0 }
+    for (line in os.readFile(statusPath).split("\n")) {
+        if (line.startsWith("VmRSS:")) {
+            var rest = line.substring(6, line.length()).trim()
+            var sp = rest.indexOf(" ")
+            if (sp > 0) { rest = rest.substring(0, sp) }
+            return parseInt(rest)
+        }
+    }
+    return 0
+}
+
+method robustSendRaw(map<string, object> srv, string raw): bool {
+    var wmu = srv["writeMu"]
+    sync (wmu) {
+        return os.procWrite(srv["proc"], raw)
+    }
+}
+
+method robustSend(map<string, object> srv, map<string, object> msg): bool {
+    var body = json.stringify(msg)
+    return robustSendRaw(srv, "Content-Length: " + body.length() + "\r\n\r\n" + body)
+}
+
+method expandInvalidMarkers(string body): string {
+    var out = body
+    out = out.replace("\ue000", chr(255))
+    out = out.replace("\ue001", chr(192) + chr(175))
+    out = out.replace("\ue002", chr(237) + chr(160) + chr(128))
+    out = out.replace("\ue003", chr(240) + chr(159) + chr(152))
+    out = out.replace("\ue004", "\\ud800")
+    out = out.replace("\ue005", "\\udc00\\ud83d")
+    return out
+}
+
+method robustSendWithMarkers(map<string, object> srv, map<string, object> msg): bool {
+    var body = expandInvalidMarkers(json.stringify(msg))
+    return robustSendRaw(srv, "Content-Length: " + body.length() + "\r\n\r\n" + body)
+}
+
+method robustReadLoop(map<string, object> srv) {
+    var proc = srv["proc"]
+    var mu = srv["mu"]
+    while (true) {
+        var length = 0 - 1
+        var eofHit = false
+        var headerBytes = 0
+        while (true) {
+            var line = os.procReadLine(proc, 5000)
+            if (line == "") {
+                if (os.procEof(proc)) { eofHit = true; break }
+                continue
+            }
+            headerBytes = headerBytes + line.length()
+            if (headerBytes > 4096) {
+                sync (mu) { srv["violations"].append("header longer than 4096 bytes") }
+                eofHit = true
+                break
+            }
+            var clean = line.trim()
+            if (clean == "") { break }
+            if (clean.toLower().startsWith("content-length:")) {
+                length = parseInt(clean.substring(15, clean.length()).trim())
+                continue
+            }
+            sync (mu) { srv["violations"].append("unexpected header line: " + clean) }
+        }
+        if (eofHit || length < 0) {
+            sync (mu) { srv["eof"] = true }
+            return
+        }
+        var body = os.procReadExact(proc, length, 30000)
+        if (body.length() != length) {
+            sync (mu) { srv["eof"] = true }
+            return
+        }
+        var msg = json.tryParse(body)
+        if (typeOf(msg) != "map" || msg.has("jsonrpc") == false || "" + msg["jsonrpc"] != "2.0") {
+            sync (mu) { srv["violations"].append("invalid JSON-RPC 2.0 frame") }
+            continue
+        }
+        if (msg.has("method") && msg.has("id")) {
+            robustSend(srv, {"jsonrpc": "2.0", "id": msg["id"], "result": null})
+            sync (mu) { srv["notifications"].append(msg) }
+            continue
+        }
+        if (msg.has("method")) {
+            sync (mu) { srv["notifications"].append(msg) }
+            continue
+        }
+        if (msg.has("id") == false || msg.has("result") == msg.has("error")) {
+            sync (mu) { srv["violations"].append("response must have id and exactly one of result/error") }
+            continue
+        }
+        sync (mu) {
+            srv["responses"]["" + msg["id"]] = msg
+        }
+    }
+}
+
+method startServer(string binary, string root, map<string, object> envExtra, string stderrPath): map<string, object> {
+    var absBin = binary
+    if (absBin.startsWith("/") == false && os.isFile(absBin)) { absBin = path.join(os.cwd(), absBin) }
+    var opts = {"cwd": root, "stderrPath": stderrPath}
+    if (stderrPath == "") { opts["stderrPath"] = "/dev/null" }
+    if (envExtra.length() > 0) { opts["env"] = envExtra }
+    var proc = os.procStart(absBin, [], opts)
+    var srv = {
+        "proc": proc, "pid": os.procPid(proc), "root": root, "nextId": 1,
+        "mu": thread.mutex(), "writeMu": thread.mutex(), "eof": false,
+        "responses": {}, "notifications": [], "violations": [], "legendTypes": 0, "legendMods": 0
+    }
+    thread robustReadLoop(srv)
+    return srv
+}
+
+method serverCall(map<string, object> srv, string methodName, object params): integer {
+    var id = srv["nextId"]
+    srv["nextId"] = id + 1
+    robustSend(srv, {"jsonrpc": "2.0", "id": id, "method": methodName, "params": params})
+    return id
+}
+
+method serverWait(map<string, object> srv, integer reqId, float timeoutSec): map<string, object> {
+    var key = "" + reqId
+    var deadline = os.monotonic() + timeoutSec
+    var mu = srv["mu"]
+    while (true) {
+        sync (mu) {
+            if (srv["responses"].has(key)) {
+                var resp = srv["responses"][key]
+                srv["responses"].remove(key)
+                return resp
+            }
+            if (srv["eof"]) { return null }
+        }
+        if (os.monotonic() >= deadline) { return null }
+        thread.sleep(2)
+    }
+    return null
+}
+
+method serverRequest(map<string, object> srv, string methodName, object params, float timeoutSec): map<string, object> {
+    return serverWait(srv, serverCall(srv, methodName, params), timeoutSec)
+}
+
+method serverNotify(map<string, object> srv, string methodName, object params) {
+    robustSend(srv, {"jsonrpc": "2.0", "method": methodName, "params": params})
+}
+
+method serverInitialize(map<string, object> srv, string rootUri, object initOpts): map<string, object> {
+    var uri = rootUri
+    if (uri == "") { uri = uriOf("" + srv["root"]) }
+    var params = {"processId": null, "rootUri": uri, "capabilities": {"textDocument": {"completion": {"completionItem": {"snippetSupport": true}}}}}
+    if (initOpts != null) { params["initializationOptions"] = initOpts }
+    var resp = serverRequest(srv, "initialize", params, 10.0)
+    if (resp != null && resp.has("result") && typeOf(resp["result"]) == "map") {
+        var caps = resp["result"]["capabilities"]
+        if (typeOf(caps) == "map" && caps.has("semanticTokensProvider")) {
+            var leg = caps["semanticTokensProvider"]["legend"]
+            if (typeOf(leg) == "map") {
+                srv["legendTypes"] = leg["tokenTypes"].length()
+                srv["legendMods"] = leg["tokenModifiers"].length()
+            }
+        }
+    }
+    serverNotify(srv, "initialized", {})
+    return resp
+}
+
+method serverOpen(map<string, object> srv, string uri, string text, integer ver) {
+    robustSendWithMarkers(srv, {"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": uri, "languageId": "novus", "version": ver, "text": text}}})
+}
+
+method serverAlive(map<string, object> srv): bool { return os.procWait(srv["proc"], 0)["exited"] == false }
+method serverClose(map<string, object> srv) { os.procClose(srv["proc"]) }

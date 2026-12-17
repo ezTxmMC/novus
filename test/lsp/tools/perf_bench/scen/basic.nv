@@ -1,0 +1,167 @@
+package scen
+
+import arrays
+import fmt
+import os
+import path
+import random
+import thread
+
+import core
+
+// Core latency scenarios: startup, sizes, edit, diag, block.
+
+method scenStartup(string binary, string scriptDir) {
+    var repoRoot = repoRootFrom(scriptDir)
+    var times = []
+    var lastRss = 0
+    var i = 0
+    while (i < 15) {
+        var client = clientStart(binary, {}, "")
+        clientInitialize(client, "", null)
+        times.append((os.monotonic() - client["spawnAt"]) * 1000.0)
+        lastRss = readProcRss(client["pid"])["VmRSS"]
+        clientShutdown(client)
+        i = i + 1
+    }
+    println "startup spawn->initialize response (no root): " + summarize(times) + " RSS kB " + lastRss
+    var rootTimes = []
+    i = 0
+    while (i < 15) {
+        var client = clientStart(binary, {}, "")
+        clientInitialize(client, repoRoot, null)
+        rootTimes.append((os.monotonic() - client["spawnAt"]) * 1000.0)
+        clientShutdown(client)
+        i = i + 1
+    }
+    println "startup spawn->initialize response (root=repo): " + summarize(rootTimes)
+}
+
+method scenSizes(string binary, string workDir) {
+    for (n in [200, 2000, 10000]) {
+        var root = path.join(workDir, "size" + n)
+        var filePath = path.join(root, "main.nv")
+        var text = os.readFile(filePath)
+        var uri = "file://" + filePath
+        var client = clientStart(binary, {}, "")
+        clientInitialize(client, root, offOpts())
+        clientOpen(client, filePath, text)
+        clientWaitDiag(client, uri, 0, 30.0)
+        println "size " + n + " lines (" + text.length() + " bytes):"
+        println " warm:"
+        reportStats(measureAll(client, uri, text, 40), "  ")
+        var lines = text.split("\n")
+        random.seed(5)
+        var after = {"completion": [], "hover": [], "definition": [], "documentSymbol": [], "semanticTokens/full": [], "formatting": []}
+        var ver = 2
+        for (item in samplePositions(text, 25, 9)) {
+            for (kind in ["completion", "hover", "definition", "documentSymbol", "semanticTokens/full", "formatting"]) {
+                var eln = random.int(0, lines.length() - 1)
+                var curLen = lines[eln].length()
+                clientNotify(client, "textDocument/didChange", editParams(uri, ver, eln, curLen, curLen, " "))
+                ver = ver + 1
+                lines[eln] = lines[eln] + " "
+                var mid = (item["start"] + item["end"]) / 2
+                if (kind == "completion") {
+                    var cp = tdp(uri, item["line"], item["end"])
+                    cp["context"] = {"triggerKind": 1}
+                    after[kind].append(clientRequest(client, "textDocument/completion", cp, 120.0)["ms"])
+                }
+                if (kind == "hover") { after[kind].append(clientRequest(client, "textDocument/hover", tdp(uri, item["line"], mid), 120.0)["ms"]) }
+                if (kind == "definition") { after[kind].append(clientRequest(client, "textDocument/definition", tdp(uri, item["line"], mid), 120.0)["ms"]) }
+                if (kind == "documentSymbol") { after[kind].append(clientRequest(client, "textDocument/documentSymbol", {"textDocument": {"uri": uri}}, 120.0)["ms"]) }
+                if (kind == "semanticTokens/full") { after[kind].append(clientRequest(client, "textDocument/semanticTokens/full", {"textDocument": {"uri": uri}}, 120.0)["ms"]) }
+                if (kind == "formatting") { after[kind].append(clientRequest(client, "textDocument/formatting", {"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": true}}, 120.0)["ms"]) }
+            }
+        }
+        println " cold (one didChange immediately before each request):"
+        reportStats(after, "  ")
+        println "  rss " + readProcRss(client["pid"])["VmRSS"] + " kB"
+        clientShutdown(client)
+    }
+}
+
+method scenEdit(string binary, string workDir) {
+    var sizesCsv = os.envOr("SIZES", "200,2000")
+    for (tok in sizesCsv.split(",")) {
+        var n = parseInt(tok.trim())
+        var root = path.join(workDir, "size" + n)
+        var filePath = path.join(root, "main.nv")
+        var text = os.readFile(filePath)
+        var uri = "file://" + filePath
+        var client = clientStart(binary, {}, "")
+        clientInitialize(client, root, offOpts())
+        clientOpen(client, filePath, text)
+        clientRequest(client, "textDocument/documentSymbol", {"textDocument": {"uri": uri}}, 120.0)
+        clientWaitDiag(client, uri, 0, 30.0)
+        var lines = text.split("\n")
+        random.seed(3)
+        var ver = 2
+        var base = clientRequest(client, "nope/ping", {}, 30.0)["ms"]
+        for (burst in [1, 10, 100]) {
+            var times = []
+            var rep = 0
+            while (rep < 5) {
+                var started = os.monotonic()
+                var i = 0
+                while (i < burst) {
+                    var ln = random.int(0, lines.length() - 1)
+                    var curLen = lines[ln].length()
+                    clientNotify(client, "textDocument/didChange", editParams(uri, ver, ln, curLen, curLen, "x"))
+                    ver = ver + 1
+                    clientNotify(client, "textDocument/didChange", editParams(uri, ver, ln, curLen, curLen + 1, ""))
+                    ver = ver + 1
+                    i = i + 1
+                }
+                clientRequest(client, "nope/ping", {}, 30.0)
+                times.append((os.monotonic() - started) * 1000.0 / (2.0 * burst))
+                thread.sleep(400)
+                rep = rep + 1
+            }
+            var sorted = arrays.sort(times)
+            println "" + n + " lines: " + burst + " x2 didChange then ping: " + fmt.fixed(sorted[2], 2) + " ms per didChange (ping alone " + fmt.fixed(base, 2) + ")"
+        }
+        clientShutdown(client)
+    }
+}
+
+method scenDiag(string binary, string workDir) {
+    for (n in [200, 2000, 10000]) {
+        var root = path.join(workDir, "size" + n)
+        var filePath = path.join(root, "main.nv")
+        var text = os.readFile(filePath)
+        var uri = "file://" + filePath
+        var client = clientStart(binary, {}, "")
+        clientInitialize(client, root, offOpts())
+        clientOpen(client, filePath, text)
+        clientWaitDiag(client, uri, 0, 30.0)
+        thread.sleep(1200)
+        var lines = text.split("\n")
+        random.seed(3)
+        var ver = 2
+        var errTimes = []
+        var fixTimes = []
+        var rep = 0
+        while (rep < 6) {
+            var ln = random.int(5, lines.length() - 6)
+            var curLen = lines[ln].length()
+            var seq0 = clientDiagSeq(client, uri)
+            var t0 = os.monotonic()
+            clientNotify(client, "textDocument/didChange", editParams(uri, ver, ln, curLen, curLen, " )"))
+            ver = ver + 1
+            var d = clientWaitDiag(client, uri, seq0, 10.0)
+            if (d >= 0.0) { errTimes.append((d - t0) * 1000.0) }
+            thread.sleep(500)
+            seq0 = clientDiagSeq(client, uri)
+            t0 = os.monotonic()
+            clientNotify(client, "textDocument/didChange", editParams(uri, ver, ln, curLen, curLen + 2, ""))
+            ver = ver + 1
+            d = clientWaitDiag(client, uri, seq0, 10.0)
+            if (d >= 0.0) { fixTimes.append((d - t0) * 1000.0) }
+            thread.sleep(500)
+            rep = rep + 1
+        }
+        println "" + n + " lines: didChange(syntax error) -> publish " + summarize(errTimes) + " | fix -> publish " + summarize(fixTimes)
+        clientShutdown(client)
+    }
+}

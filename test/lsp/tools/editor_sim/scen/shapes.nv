@@ -1,0 +1,144 @@
+package scen
+
+import os
+import path
+import random
+
+import core
+
+// Real-file response shape validation and keystroke typing simulation (UTF-16 & UTF-8, Unicode, CRLF).
+
+private final UNICODE_MAIN = "package main\n\nimport geo\n\n// 中文 🎉 comment before code\nmethod main() {\n    var label = \"😀é\" + \"中文\"; var count = 3 // 😀\n    println(\"😀é\" + count + label)\n    var shape = Shape(\"😀\", 2.5); println(shape.name + \"👨‍👩‍👧\" + count)\n    var again = describe(shape) + \"e\u0301\" + label\n    println(again.length())\n}\n"
+
+method isWordStart(string ch): bool {
+    return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch == "_"
+}
+
+method isWordPart(string ch): bool {
+    return isWordStart(ch) || (ch >= "0" && ch <= "9")
+}
+
+method exerciseShapes(map<string, object> rep, string enc, string root, array<string> files) {
+    var params = initializeParams("vscode", root)
+    params["capabilities"]["general"] = {"positionEncodings": [enc]}
+    var sess = startSession("vscode", root, params, {}, true, "default", null)
+    var c = sess["client"]
+    var legend = sess["initResult"]["result"]["capabilities"]["semanticTokensProvider"]["legend"]
+    var problems = []
+    random.seed(7)
+    for (rel in files) {
+        var fp = path.join(root, rel)
+        if (os.isFile(fp) == false) { continue }
+        var text = os.readFile(fp)
+        var lines = splitLines(text)
+        var uri = sessionOpen(sess, rel, text, "novus", 1)
+        var rSym = clientRequest(c, "textDocument/documentSymbol", {"textDocument": {"uri": uri}}, false, 20.0)
+        if (rSym != null && typeOf(rSym["result"]) == "array") { checkSymbols(rSym["result"], lines, enc, problems, rel) }
+        var rTok = clientRequest(c, "textDocument/semanticTokens/full", {"textDocument": {"uri": uri}}, false, 20.0)
+        if (rTok != null && typeOf(rTok["result"]) == "map") { checkSemanticTokens(rTok["result"]["data"], lines, enc, legend, problems, rel) }
+        var rFmt = clientRequest(c, "textDocument/formatting", {"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": true}}, false, 20.0)
+        if (rFmt != null && typeOf(rFmt["result"]) == "array") { checkEdits(rFmt["result"], lines, enc, problems, rel + " fmt") }
+        var hits = []
+        var ln = 0
+        while (ln < lines.length()) {
+            var line = lines[ln]
+            var i = 0
+            while (i < line.length()) {
+                if (isWordStart(line.charAt(i))) {
+                    var start = i
+                    while (i < line.length() && isWordPart(line.charAt(i))) { i = i + 1 }
+                    hits.append({"line": ln, "start": start, "end": i})
+                    continue
+                }
+                i = i + 1
+            }
+            ln = ln + 1
+        }
+        var sampled = random.shuffle(hits)
+        var k = 0
+        while (k < sampled.length() && k < 20) {
+            var item = sampled[k]
+            var lineStr = lines[item["line"]]
+            var col = colInLine(lineStr, item["start"], enc)
+            var endCol = colInLine(lineStr, item["end"], enc)
+            var pos = {"line": item["line"], "character": col + 1}
+            if (col + 1 > endCol) { pos["character"] = col }
+            var rH = clientRequest(c, "textDocument/hover", {"textDocument": {"uri": uri}, "position": pos}, false, 15.0)
+            if (rH != null && typeOf(rH["result"]) == "map") { checkHover(rH["result"], lines, enc, problems, rel) }
+            var rC = clientRequest(c, "textDocument/completion", {"textDocument": {"uri": uri}, "position": {"line": item["line"], "character": endCol}, "context": {"triggerKind": 1}}, false, 15.0)
+            var items = completionItems(rC)
+            var j = 0
+            while (j < items.length() && j < 30) {
+                checkCompletionItem(items[j], lines, enc, item["line"], endCol, problems, rel)
+                j = j + 1
+            }
+            k = k + 1
+        }
+        clientNotify(c, "textDocument/didClose", {"textDocument": {"uri": uri}}, false)
+    }
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+    reportCheck(rep, problems.length() == 0, enc + ": " + problems.length() + " shape problems")
+}
+
+method scenShapesReal(map<string, object> rep, string enc) {
+    var root = path.join(repoRoot(), "lsp")
+    var sample = ["server/jobs/scheduler.nv", "base/text/lineindex.nv", "server/protocol/params.nv", "main.nv"]
+    exerciseShapes(rep, enc, root, sample)
+}
+
+method scenShapesUnicodeAndCrlf(map<string, object> rep, bool crlf) {
+    var text = UNICODE_MAIN
+    if (crlf) { text = text.replace("\n", "\r\n") }
+    for (enc in ["utf-16", "utf-8"]) {
+        var root = makeWorkspace("ws", {"main.nv": text})
+        exerciseShapes(rep, enc, root, ["main.nv"])
+    }
+}
+
+method scenTypingSim(map<string, object> rep, string enc, integer seedVal) {
+    var fragments = ["{", "}", "(", ")", "[", "]", "\"", ".", ",", " ", "\n", "var x = ", "//", "/*", "*/", "😀", "é", "method ", "if (", "return ", "Shape", "this."]
+    var root = path.join(repoRoot(), "lsp")
+    var params = initializeParams("vscode", root)
+    params["capabilities"]["general"] = {"positionEncodings": [enc]}
+    var sess = startSession("vscode", root, params, {}, true, "default", null)
+    var c = sess["client"]
+    var legend = sess["initResult"]["result"]["capabilities"]["semanticTokensProvider"]["legend"]
+    random.seed(seedVal)
+    var problems = []
+    for (rel in ["base/text/lineindex.nv", "main.nv"]) {
+        var fp = path.join(root, rel)
+        if (os.isFile(fp) == false) { continue }
+        var text = os.readFile(fp)
+        var uri = sessionOpen(sess, rel, text, "novus", 1)
+        var lines = splitLines(text)
+        var ln = random.int(0, lines.length() - 1)
+        var col = random.int(0, lineWidth(lines[ln], enc))
+        var step = 0
+        while (step < 25) {
+            var frag = fragments[random.int(0, fragments.length() - 1)]
+            var off = modelOffset(text, ln, col, enc)
+            text = modelApply(text, ln, col, ln, col, frag, enc)
+            var nextPos = modelPosition(text, off + frag.length(), enc)
+            clientNotify(c, "textDocument/didChange", {
+                "textDocument": {"uri": uri, "version": 2 + step},
+                "contentChanges": [{"range": {"start": {"line": ln, "character": col}, "end": {"line": ln, "character": col}}, "text": frag}]
+            }, false)
+            ln = nextPos["line"]
+            col = nextPos["character"]
+            var curLines = splitLines(text)
+            var pos = {"line": ln, "character": col}
+            var rH = clientRequest(c, "textDocument/hover", {"textDocument": {"uri": uri}, "position": pos}, false, 15.0)
+            if (rH == null || rH.has("error")) { problems.append("hover error/timeout at step " + step) }
+            var rS = clientRequest(c, "textDocument/documentSymbol", {"textDocument": {"uri": uri}}, false, 15.0)
+            if (rS != null && typeOf(rS["result"]) == "array") { checkSymbols(rS["result"], curLines, enc, problems, rel) }
+            var rT = clientRequest(c, "textDocument/semanticTokens/full", {"textDocument": {"uri": uri}}, false, 15.0)
+            if (rT != null && typeOf(rT["result"]) == "map") { checkSemanticTokens(rT["result"]["data"], curLines, enc, legend, problems, rel) }
+            step = step + 1
+        }
+        clientNotify(c, "textDocument/didClose", {"textDocument": {"uri": uri}}, false)
+    }
+    var sd = sessionShutdown(sess)
+    reportCheck(rep, sd["code"] == 0 && problems.length() == 0, enc + " typing sim: code=" + sd["code"] + " problems=" + problems.length())
+    sessionClose(sess, rep)
+}

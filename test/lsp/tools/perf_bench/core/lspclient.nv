@@ -1,0 +1,183 @@
+package core
+
+import json
+import os
+import thread
+
+// Interactive JSON-RPC LSP client backed by os.procStart and background OS reader threads.
+
+method lspReadLoop(map<string, object> state) {
+    var proc = state["proc"]
+    var mu = state["mu"]
+    var writeMu = state["writeMu"]
+    while (true) {
+        var length = 0 - 1
+        var eofHit = false
+        while (true) {
+            var line = os.procReadLine(proc, 5000)
+            if (line == "") {
+                if (os.procEof(proc)) { eofHit = true; break }
+                continue
+            }
+            var clean = line.trim()
+            if (clean == "") { break }
+            if (clean.toLower().startsWith("content-length:")) {
+                length = parseInt(clean.substring(15, clean.length()).trim())
+            }
+        }
+        if (eofHit || length < 0) {
+            sync (mu) { state["alive"] = false }
+            return
+        }
+        var body = os.procReadExact(proc, length, 30000)
+        if (body.length() != length) {
+            sync (mu) { state["alive"] = false }
+            return
+        }
+        var now = os.monotonic()
+        var msg = json.tryParse(body)
+        if (typeOf(msg) != "map") { continue }
+        if (msg.has("id") && msg.has("method")) {
+            lspSendRaw(proc, writeMu, {"jsonrpc": "2.0", "id": msg["id"], "result": null})
+            continue
+        }
+        sync (mu) {
+            if (msg.has("id") && msg.has("method") == false) {
+                state["responses"]["" + msg["id"]] = {"t": now, "msg": msg}
+            }
+            if (msg.has("method") && "" + msg["method"] == "textDocument/publishDiagnostics") {
+                var uri = "" + msg["params"]["uri"]
+                state["diags"][uri] = {"t": now, "list": msg["params"]["diagnostics"]}
+                var prev = 0
+                if (state["diagSeq"].has(uri)) { prev = state["diagSeq"][uri] }
+                state["diagSeq"][uri] = prev + 1
+            }
+        }
+    }
+}
+
+method lspErrLoop(map<string, object> state) {
+    var proc = state["proc"]
+    var mu = state["mu"]
+    while (true) {
+        var chunk = os.procReadErr(proc, 4096, 1000)
+        if (chunk != "") {
+            sync (mu) { state["stderrBuf"].append(chunk) }
+            continue
+        }
+        var alive = false
+        sync (mu) { alive = state["alive"] }
+        if (alive == false) { return }
+    }
+}
+
+method clientStart(string binary, map<string, object> env, string cwd): map<string, object> {
+    var opts = {}
+    if (env.length() > 0) { opts["env"] = env }
+    if (cwd != "") { opts["cwd"] = cwd }
+    var spawnAt = os.monotonic()
+    var proc = os.procStart(binary, [], opts)
+    var state = {
+        "proc": proc, "pid": os.procPid(proc), "spawnAt": spawnAt, "nextId": 1,
+        "mu": thread.mutex(), "writeMu": thread.mutex(), "alive": true,
+        "responses": {}, "diags": {}, "diagSeq": {}, "stderrBuf": []
+    }
+    thread lspReadLoop(state)
+    thread lspErrLoop(state)
+    return state
+}
+
+method clientNotify(map<string, object> client, string methodName, object params) {
+    lspSendRaw(client["proc"], client["writeMu"], {"jsonrpc": "2.0", "method": methodName, "params": params})
+}
+
+method clientSendId(map<string, object> client, string methodName, object params): integer {
+    var id = client["nextId"]
+    client["nextId"] = id + 1
+    lspSendRaw(client["proc"], client["writeMu"], {"jsonrpc": "2.0", "id": id, "method": methodName, "params": params})
+    return id
+}
+
+method clientRequest(map<string, object> client, string methodName, object params, float timeoutSec): map<string, object> {
+    var id = clientSendId(client, methodName, params)
+    var key = "" + id
+    var started = os.monotonic()
+    var deadline = started + timeoutSec
+    var mu = client["mu"]
+    while (true) {
+        sync (mu) {
+            if (client["responses"].has(key)) {
+                var entry = client["responses"][key]
+                client["responses"].remove(key)
+                return {"msg": entry["msg"], "ms": (entry["t"] - started) * 1000.0}
+            }
+            if (client["alive"] == false) {
+                return {"msg": null, "ms": (os.monotonic() - started) * 1000.0}
+            }
+        }
+        if (os.monotonic() >= deadline) {
+            return {"msg": null, "ms": timeoutSec * 1000.0}
+        }
+        thread.sleep(1)
+    }
+    return {"msg": null, "ms": 0.0}
+}
+
+method clientWaitDiag(map<string, object> client, string uri, integer afterSeq, float timeoutSec): float {
+    var deadline = os.monotonic() + timeoutSec
+    var mu = client["mu"]
+    while (true) {
+        sync (mu) {
+            var cur = 0
+            if (client["diagSeq"].has(uri)) { cur = client["diagSeq"][uri] }
+            if (cur > afterSeq) {
+                return client["diags"][uri]["t"]
+            }
+        }
+        if (os.monotonic() >= deadline) { return 0.0 - 1.0 }
+        thread.sleep(2)
+    }
+    return 0.0 - 1.0
+}
+
+method clientDiagSeq(map<string, object> client, string uri): integer {
+    var mu = client["mu"]
+    sync (mu) {
+        if (client["diagSeq"].has(uri)) { return client["diagSeq"][uri] }
+    }
+    return 0
+}
+
+method clientInitialize(map<string, object> client, string root, object options): map<string, object> {
+    var rootUri = null
+    if (root != "") { rootUri = "file://" + root }
+    var params = {
+        "processId": null,
+        "rootUri": rootUri,
+        "capabilities": {"textDocument": {"completion": {"completionItem": {"snippetSupport": true, "labelDetailsSupport": true}}}}
+    }
+    if (options != null) { params["initializationOptions"] = options }
+    if (root != "") { params["workspaceFolders"] = [{"uri": "file://" + root, "name": "w"}] }
+    var res = clientRequest(client, "initialize", params, 120.0)
+    clientNotify(client, "initialized", {})
+    return res
+}
+
+method clientOpen(map<string, object> client, string filePath, string text) {
+    clientNotify(client, "textDocument/didOpen", {
+        "textDocument": {"uri": "file://" + filePath, "languageId": "novus", "version": 1, "text": text}
+    })
+}
+
+method clientShutdown(map<string, object> client): integer {
+    clientRequest(client, "shutdown", null, 10.0)
+    clientNotify(client, "exit", null)
+    os.procCloseStdin(client["proc"])
+    var st = os.procWait(client["proc"], 5000)
+    if (st["exited"] == false) {
+        os.procKill(client["proc"])
+        st = os.procWait(client["proc"], 2000)
+    }
+    os.procClose(client["proc"])
+    return st["code"]
+}

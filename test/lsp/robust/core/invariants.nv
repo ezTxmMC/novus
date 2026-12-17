@@ -1,0 +1,184 @@
+package core
+
+import unicode
+
+// Semantic invariants for LSP fuzzing & robustness checks.
+
+method docSplitLines(string text): array<string> {
+    var out = []
+    var start = 0
+    var i = 0
+    while (i < text.length()) {
+        var ch = text.charAt(i)
+        if (ch == "\r" && i + 1 < text.length() && text.charAt(i + 1) == "\n") {
+            out.append(text.substring(start, i))
+            i = i + 2
+            start = i
+            continue
+        }
+        if (ch == "\n" || ch == "\r") {
+            out.append(text.substring(start, i))
+            i = i + 1
+            start = i
+            continue
+        }
+        i = i + 1
+    }
+    out.append(text.substring(start, text.length()))
+    return out
+}
+
+method docValidPos(array<string> lines, object pos): bool {
+    if (typeOf(pos) != "map" || pos.has("line") == false || pos.has("character") == false) {
+        return false
+    }
+    var ln = pos["line"]
+    var ch = pos["character"]
+    if (ln < 0 || ln >= lines.length() || ch < 0) { return false }
+    return ch <= unicode.utf16Length(lines[ln])
+}
+
+method posLessOrEq(map<string, object> a, map<string, object> b): bool {
+    if (a["line"] != b["line"]) { return a["line"] < b["line"] }
+    return a["character"] <= b["character"]
+}
+
+method checkDocRange(array<string> lines, object rng, string what, array<string> problems): bool {
+    if (typeOf(rng) != "map" || docValidPos(lines, rng["start"]) == false || docValidPos(lines, rng["end"]) == false) {
+        problems.append(what + ": range outside document or malformed")
+        return false
+    }
+    if (posLessOrEq(rng["start"], rng["end"]) == false) {
+        problems.append(what + ": reversed range")
+        return false
+    }
+    return true
+}
+
+method checkSnippetSyntax(string text, string label, array<string> problems) {
+    var depth = 0
+    var i = 0
+    while (i < text.length()) {
+        var ch = text.charAt(i)
+        if (ch == "\\") { i = i + 2; continue }
+        if (ch == "$" && i + 1 < text.length() && text.charAt(i + 1) == "{") {
+            depth = depth + 1
+            i = i + 2
+            continue
+        }
+        if (ch == "}" && depth > 0) { depth = depth - 1 }
+        i = i + 1
+    }
+    if (depth != 0) {
+        problems.append("completion item " + label + ": unbalanced snippet placeholder")
+    }
+}
+
+method checkCompletionInvariants(array<string> lines, object res, array<string> problems) {
+    var items = res
+    if (typeOf(res) == "map" && res.has("items")) { items = res["items"] }
+    if (typeOf(items) != "array") { return }
+    var limit = items.length()
+    if (limit > 300) { limit = 300 }
+    var i = 0
+    while (i < limit) {
+        var item = items[i]
+        if (typeOf(item) != "map" || item.has("label") == false || typeOf(item["label"]) != "string" || "" + item["label"] == "") {
+            problems.append("completion item without label")
+            i = i + 1
+            continue
+        }
+        var label = "" + item["label"]
+        var body = label
+        if (item.has("textEdit") && typeOf(item["textEdit"]) == "map") {
+            var rng = item["textEdit"]["range"]
+            if (checkDocRange(lines, rng, "completion " + label + " textEdit", problems)) {
+                if (rng["start"]["line"] != rng["end"]["line"]) {
+                    problems.append("completion " + label + ": textEdit spans lines")
+                }
+            }
+            if (item["textEdit"].has("newText")) { body = "" + item["textEdit"]["newText"] }
+        }
+        if (item.has("insertText") && item.has("textEdit") == false) { body = "" + item["insertText"] }
+        if (item.has("insertTextFormat") && item["insertTextFormat"] == 2) {
+            checkSnippetSyntax(body, label, problems)
+        }
+        i = i + 1
+    }
+}
+
+method checkSymbolInvariants(array<string> lines, object res, array<string> problems) {
+    if (typeOf(res) != "array") { return }
+    for (sym in res) {
+        if (typeOf(sym) != "map" || sym.has("name") == false) {
+            problems.append("symbol without name")
+            continue
+        }
+        if (sym.has("location")) { continue }
+        var name = "" + sym["name"]
+        if (checkDocRange(lines, sym["range"], "symbol " + name + " range", problems)) {
+            if (checkDocRange(lines, sym["selectionRange"], "symbol " + name + " selectionRange", problems)) {
+                var r = sym["range"]
+                var sel = sym["selectionRange"]
+                if (posLessOrEq(r["start"], sel["start"]) == false || posLessOrEq(sel["end"], r["end"]) == false) {
+                    problems.append("symbol " + name + ": selectionRange not inside range")
+                }
+            }
+        }
+        if (sym.has("children") && typeOf(sym["children"]) == "array") {
+            checkSymbolInvariants(lines, sym["children"], problems)
+        }
+    }
+}
+
+method checkSemTokInvariants(array<string> lines, object res, integer maxTypes, integer maxMods, array<string> problems) {
+    if (typeOf(res) != "map" || res.has("data") == false || typeOf(res["data"]) != "array") { return }
+    var data = res["data"]
+    if (data.length() % 5 != 0) { problems.append("semantic tokens length not multiple of 5"); return }
+    var modCap = 1 << maxMods
+    var line = 0
+    var col = 0
+    var i = 0
+    while (i < data.length()) {
+        var dl = data[i]
+        var dc = data[i + 1]
+        var len = data[i + 2]
+        var kind = data[i + 3]
+        var mods = data[i + 4]
+        if (dl < 0 || dc < 0 || len <= 0) { problems.append("semantic tokens negative delta or zero len"); return }
+        line = line + dl
+        if (dl > 0) { col = dc }
+        if (dl == 0) { col = col + dc }
+        if (line >= lines.length() || col + len > unicode.utf16Length(lines[line])) {
+            problems.append("semantic tokens outside document text")
+            return
+        }
+        if (maxTypes > 0 && kind >= maxTypes) { problems.append("semantic tokens kind outside legend"); return }
+        if (maxMods > 0 && mods >= modCap) { problems.append("semantic tokens mod outside legend"); return }
+        i = i + 5
+    }
+}
+
+method checkFoldingInvariants(array<string> lines, object res, array<string> problems) {
+    if (typeOf(res) != "array") { return }
+    for (fold in res) {
+        if (typeOf(fold) != "map" || fold["startLine"] < 0 || fold["endLine"] < fold["startLine"] || fold["endLine"] >= lines.length()) {
+            problems.append("foldingRange outside document")
+        }
+    }
+}
+
+method checkInvariants(string methodName, object res, array<string> lines, integer maxTypes, integer maxMods): array<string> {
+    var problems = []
+    if (res == null) { return problems }
+    if (methodName == "textDocument/completion") { checkCompletionInvariants(lines, res, problems) }
+    if (methodName == "textDocument/documentSymbol") { checkSymbolInvariants(lines, res, problems) }
+    if (methodName == "textDocument/semanticTokens/full" || methodName == "textDocument/semanticTokens/range") {
+        checkSemTokInvariants(lines, res, maxTypes, maxMods, problems)
+    }
+    if (methodName == "textDocument/foldingRange") { checkFoldingInvariants(lines, res, problems) }
+    if (methodName == "textDocument/hover" && typeOf(res) == "map" && res.has("range")) {
+        checkDocRange(lines, res["range"], "hover range", problems)
+    }
+    return problems
+}

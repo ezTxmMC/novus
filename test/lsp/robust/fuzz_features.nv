@@ -1,0 +1,190 @@
+package main
+
+import arrays
+import json
+import os
+import path
+import random
+import thread
+import unicode
+
+import core
+
+// Mutating feature fuzzer for novus-lsp (replaces test/lsp/robust/fuzz_features.py).
+// Usage: novusc run fuzz_features.nv --bin <novus-lsp> --out <dir> [--jobs 8] [--stride 12] [--per-file-variants 3] [--known file]
+
+method parseFuzzArgs(array<string> arguments): map<string, object> {
+    var opts = {"bin": "", "out": "", "jobs": 4, "stride": 1, "perFile": 6, "known": "", "seed": 1, "limit": 0}
+    var i = 0
+    while (i < arguments.length()) {
+        var arg = arguments[i]
+        if ((arg == "--bin" || arg == "--out" || arg == "--known") && i + 1 < arguments.length()) {
+            opts[arg.substring(2, arg.length())] = arguments[i + 1]
+            i = i + 2
+            continue
+        }
+        if (arg == "--jobs" && i + 1 < arguments.length()) { opts["jobs"] = parseInt(arguments[i + 1]); i = i + 2; continue }
+        if (arg == "--stride" && i + 1 < arguments.length()) { opts["stride"] = parseInt(arguments[i + 1]); i = i + 2; continue }
+        if (arg == "--per-file-variants" && i + 1 < arguments.length()) { opts["perFile"] = parseInt(arguments[i + 1]); i = i + 2; continue }
+        if (arg == "--seed" && i + 1 < arguments.length()) { opts["seed"] = parseInt(arguments[i + 1]); i = i + 2; continue }
+        if (arg == "--limit" && i + 1 < arguments.length()) { opts["limit"] = parseInt(arguments[i + 1]); i = i + 2; continue }
+        i = i + 1
+    }
+    if (opts["jobs"] < 1) { opts["jobs"] = 1 }
+    if (opts["stride"] < 1) { opts["stride"] = 1 }
+    return opts
+}
+
+method loadKnownFindings(string filePath): array<object> {
+    var out = []
+    if (filePath == "" || os.isFile(filePath) == false) { return out }
+    for (line in os.readFile(filePath).split("\n")) {
+        var trimmed = line.trim()
+        if (trimmed == "" || trimmed.startsWith("#")) { continue }
+        var bar = trimmed.indexOf("|")
+        if (bar > 0) {
+            out.append({"method": trimmed.substring(0, bar), "prefix": trimmed.substring(bar + 1, trimmed.length())})
+        }
+    }
+    return out
+}
+
+method isKnownFinding(array<object> known, string methodName, string problem): bool {
+    for (entry in known) {
+        if ("" + entry["method"] == methodName && problem.startsWith("" + entry["prefix"])) {
+            return true
+        }
+    }
+    return false
+}
+
+method collectCorpusFiles(string repoRoot): array<string> {
+    var found = []
+    for (fp in os.walk(repoRoot)) {
+        if (fp.contains("/.git/") || fp.contains("/build/") || fp.contains("/node_modules/") || fp.contains("/dist/")) { continue }
+        if (fp.endsWith(".nv") || fp.endsWith(".nvh")) { found.append(fp) }
+    }
+    return arrays.sort(found)
+}
+
+method makeVariants(string text, integer perFile): array<object> {
+    var odd = ["😀", "中文", "\r\n", "é", "\"", "{", "}", "(", ")", "/*", "//", "\\", "\t"]
+    var markers = ["\ue000", "\ue001", "\ue002", "\ue003", "\ue004", "\ue005"]
+    var out = [{"label": "original", "text": text, "deep": true}]
+    var size = text.length()
+    if (size > 16) {
+        out.append({"label": "truncate-half", "text": text.substring(0, size / 2), "deep": true})
+    }
+    var i = 0
+    while (i < perFile && size > 0) {
+        var at = random.int(0, size)
+        var frag = odd[random.int(0, odd.length() - 1)]
+        var mutated = text.substring(0, at) + frag + text.substring(at, size)
+        out.append({"label": "mutate#" + i, "text": mutated, "deep": true})
+        i = i + 1
+    }
+    if (size > 0) {
+        var at = random.int(0, size)
+        var m = markers[random.int(0, markers.length() - 1)]
+        out.append({"label": "invalid-utf8#0", "text": text.substring(0, at) + m + text.substring(at, size), "deep": false})
+    }
+    return out
+}
+
+method fuzzWorker(string binary, string outDir, array<string> files, integer perFile, array<object> known, integer nextIdx, integer outMu, map<string, object> summary) {
+    var workRoot = path.join(outDir, "w-" + thread.id())
+    os.mkdir(workRoot)
+    var srv = startServer(binary, workRoot, {"TMPDIR": workRoot}, "")
+    serverInitialize(srv, "", null)
+    while (true) {
+        var idx = thread.add(nextIdx, 1) - 1
+        if (idx >= files.length()) { break }
+        var fp = files[idx]
+        var text = os.readFile(fp)
+        var uri = uriOf(path.join(workRoot, "fuzz_" + idx + ".nv"))
+        var variants = makeVariants(text, perFile)
+        var ver = 1
+        for (v in variants) {
+            var vtext = "" + v["text"]
+            if (ver == 1) { serverOpen(srv, uri, vtext, ver) }
+            if (ver > 1) {
+                robustSendWithMarkers(srv, {"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {"textDocument": {"uri": uri, "version": ver}, "contentChanges": [{"text": vtext}]}})
+            }
+            var lines = docSplitLines(vtext)
+            var midLine = lines.length() / 2
+            var pos = {"line": midLine, "character": 4}
+            var reqs = [
+                {"m": "textDocument/completion", "p": {"textDocument": {"uri": uri}, "position": pos, "context": {"triggerKind": 1}}},
+                {"m": "textDocument/hover", "p": {"textDocument": {"uri": uri}, "position": pos}},
+                {"m": "textDocument/documentSymbol", "p": {"textDocument": {"uri": uri}}},
+                {"m": "textDocument/foldingRange", "p": {"textDocument": {"uri": uri}}},
+                {"m": "textDocument/semanticTokens/full", "p": {"textDocument": {"uri": uri}}}
+            ]
+            for (req in reqs) {
+                var mname = "" + req["m"]
+                var resp = serverRequest(srv, mname, req["p"], 5.0)
+                var probs = []
+                if (resp == null) { probs.append("timeout") }
+                if (resp != null && resp.has("error") && resp["error"]["code"] == 0 - 32603) { probs.append("internal-error") }
+                if (v["deep"] && resp != null && resp.has("result")) {
+                    for (p in checkInvariants(mname, resp["result"], lines, srv["legendTypes"], srv["legendMods"])) {
+                        probs.append(p)
+                    }
+                }
+                sync (outMu) {
+                    summary["requests"] = summary["requests"] + 1
+                    for (p in probs) {
+                        if (isKnownFinding(known, mname, p)) {
+                            summary["known"] = summary["known"] + 1
+                            continue
+                        }
+                        summary["findings"].append(fp + " [" + v["label"] + "] " + mname + ": " + p)
+                    }
+                }
+            }
+            ver = ver + 1
+        }
+        serverNotify(srv, "textDocument/didClose", {"textDocument": {"uri": uri}})
+    }
+    serverClose(srv)
+}
+
+method main(array<string> arguments): integer {
+    var opts = parseFuzzArgs(arguments)
+    var binary = "" + opts["bin"]
+    var outDir = "" + opts["out"]
+    if (binary == "" || outDir == "") {
+        eprintln "usage: fuzz_features --bin <novus-lsp> --out <dir> [--jobs N] [--stride N] [--per-file-variants N] [--known file]"
+        return 2
+    }
+    os.mkdir(outDir)
+    random.seed(opts["seed"])
+    var repoRoot = path.absolute()
+    var allFiles = collectCorpusFiles(repoRoot)
+    var selected = []
+    var i = 0
+    while (i < allFiles.length()) {
+        selected.append(allFiles[i])
+        if (opts["limit"] > 0 && selected.length() >= opts["limit"]) { break }
+        i = i + opts["stride"]
+    }
+    var known = loadKnownFindings("" + opts["known"])
+    var nextIdx = thread.counter(0)
+    var outMu = thread.mutex()
+    var summary = {"requests": 0, "known": 0, "findings": []}
+    var tasks = []
+    var workers = opts["jobs"]
+    if (workers > selected.length()) { workers = selected.length() }
+    i = 0
+    while (i < workers) {
+        tasks.append(thread fuzzWorker(binary, outDir, selected, opts["perFile"], known, nextIdx, outMu, summary))
+        i = i + 1
+    }
+    thread.joinAll(tasks)
+    println "fuzz: " + selected.length() + " files, " + summary["requests"] + " requests, " + summary["known"] + " known, " + summary["findings"].length() + " unexpected findings"
+    for (f in summary["findings"]) {
+        println "  FINDING: " + f
+    }
+    if (summary["findings"].length() > 0) { return 1 }
+    return 0
+}

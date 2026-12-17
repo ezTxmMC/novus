@@ -1,0 +1,150 @@
+package scen
+
+import arrays
+import os
+import path
+import thread
+
+import core
+
+// Load/latency scenarios (flood, burst, large doc, real project) + tracked known-defect guards (D05..D11).
+
+method scenRequestFlood(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var sess = startSession("vscode", root, null, {}, true, "default", null)
+    var c = sess["client"]
+    var uri = sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+    var i = 0
+    while (i < 500) {
+        clientSendRaw(c, {"jsonrpc": "2.0", "id": 1000 + i, "method": "textDocument/hover", "params": {"textDocument": {"uri": uri}, "position": {"line": 4 + (i % 5), "character": 6}}})
+        i = i + 1
+    }
+    var missing = 0
+    i = 0
+    while (i < 500) {
+        var r = clientWaitResponse(c, 1000 + i, 25.0)
+        if (r == null || r.has("result") == false) { missing = missing + 1 }
+        i = i + 1
+    }
+    reportCheck(rep, missing == 0, "all 500 pipelined hovers answered")
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+}
+
+method scenTypingBurst(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var sess = startSession("vscode", root, null, {}, true, "default", null)
+    var c = sess["client"]
+    var uri = sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+    var i = 0
+    while (i < 150) {
+        clientNotify(c, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 2 + i}, "contentChanges": [{"range": {"start": {"line": 9, "character": 18}, "end": {"line": 9, "character": 18}}, "text": "x"}]}, false)
+        clientSendRaw(c, {"jsonrpc": "2.0", "id": 2000 + i, "method": "textDocument/completion", "params": {"textDocument": {"uri": uri}, "position": {"line": 9, "character": 19 + i}, "context": {"triggerKind": 1}}})
+        i = i + 1
+    }
+    var missing = 0
+    var badCode = 0
+    i = 0
+    while (i < 150) {
+        var r = clientWaitResponse(c, 2000 + i, 20.0)
+        if (r == null) { missing = missing + 1; i = i + 1; continue }
+        if (r.has("error") && errCodeOf(r) != 0 - 32801) { badCode = badCode + 1 }
+        i = i + 1
+    }
+    reportCheck(rep, missing == 0 && badCode == 0, "150 burst didChange+completion answered with result or -32801")
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+}
+
+method scenLatencyAndLargeDoc(map<string, object> rep) {
+    var lspRoot = path.join(repoRoot(), "lsp")
+    var sess = startSession("vscode", lspRoot, null, {}, true, "default", null)
+    var c = sess["client"]
+    var text = os.readFile(path.join(lspRoot, "server/jobs/scheduler.nv"))
+    var uri = sessionOpen(sess, "server/jobs/scheduler.nv", text, "novus", 1)
+    var lines = text.split("\n")
+    var target = 10
+    var i = 0
+    while (i < lines.length()) {
+        if (lines[i].contains("revalidate(now)")) { target = i; break }
+        i = i + 1
+    }
+    var col = lines[target].indexOf("revalidate")
+    if (col < 0) { col = 4 }
+    var t0 = os.monotonic()
+    clientRequest(c, "textDocument/completion", {"textDocument": {"uri": uri}, "position": {"line": target, "character": col}, "context": {"triggerKind": 2, "triggerCharacter": "."}}, false, 30.0)
+    var firstMs = (os.monotonic() - t0) * 1000.0
+    reportCheck(rep, firstMs < 1500.0, "first lsp/ completion under 1500ms")
+    var samples = []
+    i = 0
+    while (i < 30) {
+        var ts = os.monotonic()
+        clientRequest(c, "textDocument/completion", {"textDocument": {"uri": uri}, "position": {"line": target, "character": col}, "context": {"triggerKind": 2, "triggerCharacter": "."}}, false, 20.0)
+        samples.append((os.monotonic() - ts) * 1000.0)
+        i = i + 1
+    }
+    var sorted = arrays.sort(samples)
+    var p95 = sorted[parseInt("" + (sorted.length() * 95 / 100))]
+    reportCheck(rep, p95 < 50.0, "warm lsp/ completion p95 under 50ms")
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+}
+
+method scenKnownDefects(map<string, object> rep) {
+    // D05: completion items carry VS Code command for non-VSCode clients
+    var root = makeWorkspace("ws", {})
+    var s5 = startSession("nvim", root, null, {}, true, "default", null)
+    var cmds = s5["initResult"]["result"]["capabilities"]["executeCommandProvider"]["commands"]
+    var u5 = sessionOpen(s5, "main.nv", "package main\n\nimport geo\n\nmethod main() {\n    var shape = Shape(\"a\", 1.5)\n    describe\n}\n", "novus", 1)
+    var r5 = clientRequest(s5["client"], "textDocument/completion", {"textDocument": {"uri": u5}, "position": {"line": 6, "character": 12}, "context": {"triggerKind": 1}}, false, 10.0)
+    var hasForeignCmd = false
+    for (it in completionItems(r5)) {
+        if (it.has("command") && typeOf(it["command"]) == "map") {
+            var cname = "" + it["command"]["command"]
+            if (cmds.contains(cname) == false) { hasForeignCmd = true }
+        }
+    }
+    reportDefect(rep, "D05-vscode-command", hasForeignCmd == false, "nvim completion items omit VS Code-only commands")
+    sessionShutdown(s5)
+    sessionClose(s5, rep)
+
+    // D07: nonexistent novusc path produces no window/showMessage
+    var s7 = sessionWithCheck(root, "/nonexistent/novusc", "onSave", 10, {})
+    sessionOpen(s7, "main.nv", MAIN_TEXT, "novus", 1)
+    thread.sleep(600)
+    var msgs7 = notificationsNamed(s7["client"], "window/showMessage").length() + notificationsNamed(s7["client"], "window/logMessage").length()
+    reportDefect(rep, "D07-silent-check-setup", msgs7 > 0, "missing novusc path reported to client")
+    sessionShutdown(s7)
+    sessionClose(s7, rep)
+
+    // D09: unwrapped Helix initializationOptions ignored
+    var p9 = initializeParams("helix", root)
+    p9["initializationOptions"] = {"pureline": {"enabled": true, "maxLinesPerFile": 5}}
+    var s9 = startSession("helix", root, p9, {}, true, "custom-config", [null])
+    var u9 = sessionOpen(s9, "main.nv", MAIN_TEXT, "novus", 1)
+    reportDefect(rep, "D09-unwrapped-init-options", waitDiag(s9["client"], u9, 2.0, "pureline") != null, "unwrapped Helix init options applied")
+    sessionShutdown(s9)
+    sessionClose(s9, rep)
+
+    // D10: kinds above 18 sent without client valueSet
+    var p10 = initializeParams("vscode", root)
+    p10["capabilities"]["textDocument"]["documentSymbol"].remove("symbolKind")
+    var s10 = startSession("vscode", root, p10, {}, true, "default", null)
+    var u10 = sessionOpen(s10, "geo/shape.nv", "", "novus", 1)
+    var r10 = clientRequest(s10["client"], "textDocument/documentSymbol", {"textDocument": {"uri": u10}}, false, 10.0)
+    var flat10 = []
+    if (r10 != null && typeOf(r10["result"]) == "array") { flattenSymbols(r10["result"], flat10) }
+    var maxKind = 0
+    for (sym in flat10) { if (sym["kind"] > maxKind) { maxKind = sym["kind"] } }
+    reportDefect(rep, "D10-kinds-valueset", maxKind <= 18, "symbol kinds stay <= 18 without valueSet")
+    sessionShutdown(s10)
+    sessionClose(s10, rep)
+
+    // D11: trigger character '/' in division opens completion popup
+    var s11 = startSession("vscode", root, null, {}, true, "default", null)
+    var u11 = sessionOpen(s11, "main.nv", "package main\n\nimport geo\n\nmethod main() {\n    var a = 4 /\n}\n", "novus", 1)
+    var r11 = clientRequest(s11["client"], "textDocument/completion", {"textDocument": {"uri": u11}, "position": {"line": 5, "character": 15}, "context": {"triggerKind": 2, "triggerCharacter": "/"}}, false, 10.0)
+    reportDefect(rep, "D11-trigger-noise", completionItems(r11).length() == 0, "typing '/' in division yields no completion noise")
+    sessionShutdown(s11)
+    sessionClose(s11, rep)
+}

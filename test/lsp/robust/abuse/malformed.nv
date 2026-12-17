@@ -1,0 +1,79 @@
+package abuse
+
+import os
+import path
+
+import core
+
+// Malformed params, message shapes, invalid UTF-8 JSON, odd URIs, garbage manifests and executeCommand.
+
+method runMalformedScenario(string name, string binary, string workDir): string {
+    var root = makeWs(workDir, name)
+    var uri = uriOf(path.join(root, "main.nv"))
+    var err = ""
+
+    if (name == "manifest_garbage") {
+        os.writeFile(path.join(root, "project.nv"), "project\nrequire \"\" \"\"\nreplace 123\n" + chr(255) + "\n")
+        var srv = startServer(binary, root, {"TMPDIR": workDir}, "")
+        serverInitialize(srv, "", null)
+        serverOpen(srv, uri, "package main\nmethod main() {}\n", 1)
+        err = assertAlive(srv, uri, name)
+        serverClose(srv)
+        return err
+    }
+    if (name == "root_uri_variants") {
+        for (ru in ["file:///nonexistent/path/xyz", "untitled:foo", "not-a-uri"]) {
+            var srv = startServer(binary, root, {"TMPDIR": workDir}, "")
+            serverInitialize(srv, ru, null)
+            var e = assertAlive(srv, uri, name + " " + ru)
+            serverClose(srv)
+            if (e != "") { return e }
+        }
+        return ""
+    }
+
+    var srv = startServer(binary, root, {"TMPDIR": workDir}, "")
+    serverInitialize(srv, "", null)
+    if (name == "uri_variants") {
+        for (u in ["", "not-a-uri", "file://", "file:///etc/passwd", "untitled:1", "file:///a%ZZb.nv"]) {
+            serverOpen(srv, u, "package main\nmethod main() {}\n", 1)
+            serverRequest(srv, "textDocument/hover", {"textDocument": {"uri": u}, "position": {"line": 0, "character": 0}}, 5.0)
+            serverNotify(srv, "textDocument/didClose", {"textDocument": {"uri": u}})
+        }
+        err = assertAlive(srv, uri, name)
+    }
+    if (name == "malformed_params_for_every_method") {
+        var methods = [
+            "textDocument/hover", "textDocument/completion", "textDocument/definition",
+            "textDocument/references", "textDocument/documentSymbol", "textDocument/semanticTokens/full",
+            "textDocument/formatting", "textDocument/rename", "workspace/symbol", "workspace/executeCommand"
+        ]
+        for (m in methods) {
+            for (bad in [null, [], 5, "x", {}]) {
+                serverRequest(srv, m, bad, 5.0)
+            }
+        }
+        err = assertAlive(srv, uri, name)
+    }
+    if (name == "malformed_message_shapes") {
+        for (raw in ["{}", "[]", "null", "123", "{\"jsonrpc\":\"1.0\",\"id\":9,\"method\":\"x\"}", "{\"jsonrpc\":\"2.0\",\"id\":null}"]) {
+            robustSendRaw(srv, "Content-Length: " + raw.length() + "\r\n\r\n" + raw)
+        }
+        err = assertAlive(srv, uri, name)
+    }
+    if (name == "invalid_utf8_and_odd_json_bodies") {
+        var badBodies = ["{not json", "{\"jsonrpc\":\"2.0\",\"method\":\"x\",\"params\":\"" + chr(255) + chr(254) + "\"}"]
+        for (b in badBodies) {
+            robustSendRaw(srv, "Content-Length: " + b.length() + "\r\n\r\n" + b)
+        }
+        err = assertAlive(srv, uri, name)
+    }
+    if (name == "execute_command_variants") {
+        for (p in [{}, {"command": ""}, {"command": "nope"}, {"command": "novus.rerunChecks", "arguments": [123, null]}]) {
+            serverRequest(srv, "workspace/executeCommand", p, 5.0)
+        }
+        err = assertAlive(srv, uri, name)
+    }
+    serverClose(srv)
+    return err
+}

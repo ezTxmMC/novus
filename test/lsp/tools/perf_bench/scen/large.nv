@@ -1,0 +1,113 @@
+package scen
+
+import fmt
+import os
+import path
+import thread
+
+import core
+
+// Large-workspace and real-file scenarios: refs, real, huge, huge2.
+
+method scenRefs(string binary, string root, string relPath, array<string> names) {
+    var filePath = path.join(root, relPath)
+    var text = os.readFile(filePath)
+    var uri = "file://" + filePath
+    var client = clientStart(binary, {}, "")
+    clientInitialize(client, root, offOpts())
+    clientOpen(client, filePath, text)
+    clientWaitDiag(client, uri, 0, 30.0)
+    var lines = text.split("\n")
+    for (name in names) {
+        var foundLine = 0 - 1
+        var foundCol = 0
+        var ln = 0
+        while (ln < lines.length()) {
+            var idx = lines[ln].indexOf(name)
+            if (idx >= 0) { foundLine = ln; foundCol = idx + 1; break }
+            ln = ln + 1
+        }
+        if (foundLine < 0) { println "name not found: " + name; continue }
+        var rp = tdp(uri, foundLine, foundCol)
+        rp["context"] = {"includeDeclaration": true}
+        var r = clientRequest(client, "textDocument/references", rp, 120.0)
+        var ren = tdp(uri, foundLine, foundCol)
+        ren["newName"] = name + "Renamed"
+        var rn = clientRequest(client, "textDocument/rename", ren, 120.0)
+        var hl = clientRequest(client, "textDocument/documentHighlight", tdp(uri, foundLine, foundCol), 120.0)
+        println name + ": refs " + fmt.fixed(r["ms"], 0) + "ms | rename " + fmt.fixed(rn["ms"], 0) + "ms | highlight " + fmt.fixed(hl["ms"], 1) + "ms"
+    }
+    clientShutdown(client)
+}
+
+method scenReal(string binary, string root, string relPath) {
+    var filePath = path.join(root, relPath)
+    var text = os.readFile(filePath)
+    var uri = "file://" + filePath
+    var client = clientStart(binary, {}, "")
+    clientInitialize(client, root, offOpts())
+    clientOpen(client, filePath, text)
+    clientWaitDiag(client, uri, 0, 30.0)
+    println relPath + ": " + text.split("\n").length() + " lines " + text.length() + " bytes"
+    println " warm:"
+    reportStats(measureAll(client, uri, text, 60), "  ")
+    println " rss " + readProcRss(client["pid"])["VmRSS"] + " kB"
+    clientShutdown(client)
+}
+
+method scenHuge(string binary, string workDir, string subDir, float seconds) {
+    var root = path.join(workDir, subDir)
+    var filePath = path.join(root, "main.nv")
+    var uri = "file://" + filePath
+    var client = clientStart(binary, {}, "")
+    var t0 = os.monotonic()
+    clientInitialize(client, root, offOpts())
+    clientOpen(client, filePath, os.readFile(filePath))
+    var cp = tdp(uri, 5, 12)
+    cp["context"] = {"triggerKind": 1}
+    var r1 = clientRequest(client, "textDocument/completion", cp, 120.0)
+    println "first completion " + fmt.fixed(r1["ms"], 0) + " ms (items " + countCompletionItems(r1["msg"]) + ") rss " + readProcRss(client["pid"])["VmRSS"] + " kB"
+    var d = clientWaitDiag(client, uri, 0, 60.0)
+    if (d >= 0.0) { println "first diagnostics " + fmt.fixed((d - t0) * 1000.0, 0) + " ms" }
+    var lat = []
+    var startLoop = os.monotonic()
+    while (os.monotonic() - startLoop < seconds) {
+        lat.append(clientRequest(client, "textDocument/completion", cp, 120.0)["ms"])
+        thread.sleep(20)
+    }
+    println "steady: " + summarize(lat)
+    clientShutdown(client)
+}
+
+method scenHuge2(string binary, string workDir, string subDir) {
+    var root = path.join(workDir, subDir)
+    var filePath = path.join(root, "main.nv")
+    var uri = "file://" + filePath
+    var cases = [
+        {"label": "empty prefix", "line": "    var x = "},
+        {"label": "prefix f", "line": "    var x = f"},
+        {"label": "prefix fn12x", "line": "    var x = fn12x"},
+        {"label": "prefix zz", "line": "    var x = zzq"}
+    ]
+    for (item in cases) {
+        var line = "" + item["line"]
+        var text = "package main\n\nimport dir000\n\nmethod main() {\n" + line + "\n}\n"
+        var client = clientStart(binary, {}, "")
+        clientInitialize(client, root, offOpts())
+        clientOpen(client, filePath, text)
+        var cp = tdp(uri, 5, line.length())
+        cp["context"] = {"triggerKind": 1}
+        var first = clientRequest(client, "textDocument/completion", cp, 120.0)["ms"]
+        var warm = []
+        var items = 0
+        var i = 0
+        while (i < 8) {
+            var res = clientRequest(client, "textDocument/completion", cp, 120.0)
+            warm.append(res["ms"])
+            items = countCompletionItems(res["msg"])
+            i = i + 1
+        }
+        println "" + item["label"] + ": first " + fmt.fixed(first, 0) + " ms, warm p50 " + fmt.fixed(pct(warm, 50.0), 1) + " ms (items " + items + ") rss " + readProcRss(client["pid"])["VmRSS"]
+        clientShutdown(client)
+    }
+}

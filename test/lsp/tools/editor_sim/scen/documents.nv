@@ -1,0 +1,165 @@
+package scen
+
+import os
+import random
+import thread
+
+import core
+
+// Document sync property tests (UTF-16 & UTF-8, LF & CRLF), lone CR, misuse and diagnostics debounce timeline.
+
+method buildSymbolText(integer count, string nl): string {
+    var parts = []
+    var i = 0
+    while (i < count) {
+        parts.append("/* pad */ method f" + i + "() {}")
+        i = i + 1
+    }
+    return parts.join(nl) + nl
+}
+
+method flattenSymbols(array<object> syms, array<object> out) {
+    for (entry in syms) {
+        out.append(entry)
+        if (entry.has("children") && typeOf(entry["children"]) == "array") {
+            flattenSymbols(entry["children"], out)
+        }
+    }
+}
+
+method findLastSubstr(string text, string needle, integer limit): integer {
+    var pos = 0 - 1
+    var i = 0
+    while (i + needle.length() <= limit) {
+        if (text.substring(i, i + needle.length()) == needle) { pos = i }
+        i = i + 1
+    }
+    return pos
+}
+
+method runSyncProperty(map<string, object> rep, string enc, string nl, string label, integer seedVal) {
+    var pads = ["", "a", "é", "中文", "😀", "x😀éy", "e\u0301"]
+    var root = makeWorkspace("ws", {})
+    var params = initializeParams("vscode", root)
+    params["capabilities"]["general"] = {"positionEncodings": [enc]}
+    var sess = startSession("vscode", root, params, {}, true, "default", null)
+    var text = buildSymbolText(12, nl)
+    var uri = sessionOpen(sess, "main.nv", text, "novus", 1)
+    random.seed(seedVal)
+    var ver = 1
+    var mismatches = 0
+    var step = 0
+    while (step < 40) {
+        ver = ver + 1
+        var edits = []
+        var editsCount = random.int(1, 3)
+        var k = 0
+        while (k < editsCount) {
+            var idx = random.int(0, 11)
+            var off = text.indexOf("method f" + idx + "(")
+            var copen = findLastSubstr(text, "/*", off)
+            var iStart = copen + 3
+            var iEnd = text.indexOf(" */")
+            var searchRest = text.substring(iStart, text.length())
+            iEnd = iStart + searchRest.indexOf(" */")
+            var pStart = modelPosition(text, iStart, enc)
+            var pEnd = modelPosition(text, iEnd, enc)
+            var repl = pads[random.int(0, pads.length() - 1)] + pads[random.int(0, pads.length() - 1)]
+            if (random.int(0, 9) == 0) { repl = repl + nl + pads[random.int(0, pads.length() - 1)] }
+            edits.append({"range": {"start": pStart, "end": pEnd}, "text": repl})
+            text = modelApply(text, pStart["line"], pStart["character"], pEnd["line"], pEnd["character"], repl, enc)
+            k = k + 1
+        }
+        clientNotify(sess["client"], "textDocument/didChange", {"textDocument": {"uri": uri, "version": ver}, "contentChanges": edits}, false)
+        if (step % 8 == 7) {
+            var resp = clientRequest(sess["client"], "textDocument/documentSymbol", {"textDocument": {"uri": uri}}, false, 15.0)
+            var flat = []
+            if (resp != null && typeOf(resp["result"]) == "array") { flattenSymbols(resp["result"], flat) }
+            for (sym in flat) {
+                var sname = ("" + sym["name"]).replace("()", "")
+                if (sname.startsWith("f")) {
+                    var needle = "method " + sname + "("
+                    var noff = text.indexOf(needle)
+                    if (noff >= 0) {
+                        var exp = modelPosition(text, noff + 7, enc)
+                        var sel = sym["selectionRange"]["start"]
+                        if (sel["line"] != exp["line"] || sel["character"] != exp["character"]) {
+                            mismatches = mismatches + 1
+                        }
+                    }
+                }
+            }
+        }
+        step = step + 1
+    }
+    reportCheck(rep, mismatches == 0, label + ": " + mismatches + " symbol position mismatches after incremental edits")
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+}
+
+method scenLoneCr(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var sess = startSession("vscode", root, null, {}, true, "default", null)
+    var uri = sessionOpen(sess, "main.nv", "package main\rmethod main() {\r}\r", "novus", 1)
+    var resp = clientRequest(sess["client"], "textDocument/documentSymbol", {"textDocument": {"uri": uri}}, false, 10.0)
+    var flat = []
+    if (resp != null && typeOf(resp["result"]) == "array") { flattenSymbols(resp["result"], flat) }
+    var atLine1 = false
+    for (sym in flat) {
+        if (("" + sym["name"]).startsWith("main") && sym["selectionRange"]["start"]["line"] == 1) {
+            atLine1 = true
+        }
+    }
+    reportDefect(rep, "D02-lone-cr", atLine1, "lone CR line break places main at line 1")
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+}
+
+method scenSyncMisuse(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var sess = startSession("vscode", root, null, {}, true, "default", null)
+    var c = sess["client"]
+    var uri = sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+    sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+    clientNotify(c, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 0}, "contentChanges": [{"text": MAIN_TEXT}]}, false)
+    clientNotify(c, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 5}, "contentChanges": []}, false)
+    clientNotify(c, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 6}, "contentChanges": [{"range": {"start": {"line": 500, "character": 3}, "end": {"line": 600, "character": 1}}, "text": "zz"}]}, false)
+    clientNotify(c, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 7}, "contentChanges": [{"range": {"start": {"line": 3, "character": 9}, "end": {"line": 1, "character": 0}}, "text": "rev"}]}, false)
+    clientNotify(c, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 9}, "contentChanges": [{"range": null, "text": MAIN_TEXT}]}, false)
+    clientNotify(c, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 10}, "contentChanges": "nope"}, false)
+    clientNotify(c, "textDocument/didClose", {"textDocument": {"uri": uri}}, false)
+    clientNotify(c, "textDocument/didClose", {"textDocument": {"uri": uri}}, false)
+    var r = clientRequest(c, "textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 4, "character": 8}}, false, 10.0)
+    reportCheck(rep, r != null && r.has("error") == false, "alive after sync misuse")
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+}
+
+method scenDiagnosticsTimeline(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var sess = startSession("vscode", root, null, {}, true, "default", null)
+    var c = sess["client"]
+    var uri = sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+    reportCheck(rep, waitDiag(c, uri, 3.0, "empty") != null, "initial publish empty")
+    var before = notificationsNamed(c, "textDocument/publishDiagnostics").length()
+    var bad = "package main\n\nmethod main() {\n    var x = (\n}\n"
+    var t0 = os.monotonic()
+    clientNotify(c, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": bad}]}, false)
+    var got = waitDiag(c, uri, 4.0, "nonempty")
+    var lat = os.monotonic() - t0
+    reportCheck(rep, got != null && lat < 1.0, "syntax error published within 1s debounce")
+    var i = 0
+    while (i < 100) {
+        var txt = MAIN_TEXT
+        if (i % 2 == 0) { txt = bad }
+        clientNotify(c, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 10 + i}, "contentChanges": [{"text": txt}]}, false)
+        i = i + 1
+    }
+    reportCheck(rep, waitDiag(c, uri, 4.0, "empty") != null, "typing storm settles on clean diagnostics")
+    var pubCount = notificationsNamed(c, "textDocument/publishDiagnostics").length() - before
+    reportCheck(rep, pubCount <= 25, "100 rapid changes coalesced into " + pubCount + " publishes")
+    clientNotify(c, "textDocument/didClose", {"textDocument": {"uri": uri}}, false)
+    reportCheck(rep, waitDiag(c, uri, 3.0, "empty") != null, "didClose clears diagnostics")
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+}

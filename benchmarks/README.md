@@ -1,13 +1,13 @@
 # Benchmarks
 
-Twelve workloads, implemented once per language, measured on one machine.
+27 workloads across 6 categories, implemented once per language, measured on one machine.
 
 ```sh
-python3 run.py                 # everything, writes results.json
-python3 run.py --only primes   # a single workload
-python3 run.py --langs novus,rust,cpp
-python3 run.py --previous alpha5=/path/to/old/novusc
-                               # an older novusc as one more column
+../build/novusc run run.nv                 # everything, writes results.json
+../build/novusc run run.nv --only primes   # a single workload
+../build/novusc run run.nv --langs novus,rust,cpp
+../build/novusc run run.nv --previous alpha5=/path/to/old/novusc
+                                           # an older novusc as one more column
 ```
 
 `--previous` measures an older Novus release in the same run, with the same
@@ -17,7 +17,7 @@ of the wins). An older `novusc` is one `cc bootstrap/novusc.c` of the
 corresponding commit away.
 
 `make bench` from the repository root does the same. The results are rendered
-on [the website](../website/src/routes/Benchmarks.tsx).
+on [the website](../website/pages/Benchmarks.nvh).
 
 ## Ground rules
 

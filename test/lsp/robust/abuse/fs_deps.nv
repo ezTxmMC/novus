@@ -1,0 +1,84 @@
+package abuse
+
+import os
+import path
+
+import core
+
+// Filesystem edge cases (symlink cycles, unreadable dirs) and broken dependency trees.
+
+method runFsDepsScenario(string name, string binary, string workDir): string {
+    var root = makeWs(workDir, name)
+    var uri = uriOf(path.join(root, "main.nv"))
+    var envExtra = {"TMPDIR": workDir}
+
+    if (name == "symlink_cycle_in_workspace") {
+        os.mkdir(path.join(root, "a"))
+        os.spawn("ln", ["-s", root, path.join(root, "a", "loop")])
+    }
+    if (name == "unreadable_directory_and_files") {
+        var secret = path.join(root, "secret")
+        os.mkdir(secret)
+        os.writeFile(path.join(secret, "x.nv"), "package secret\n")
+        os.chmod(path.join(secret, "x.nv"), 0)
+        os.chmod(secret, 0)
+    }
+    if (name == "deps_missing") {
+        os.writeFile(path.join(root, "project.nv"), "project \"abuse\"\nmain \"main.nv\"\nrequire \"github.com/no/such\" \"v1.0.0\"\n")
+        envExtra["NOVUS_DEPS"] = path.join(workDir, "empty-deps")
+    }
+    if (name == "deps_novus_deps_nowhere") {
+        os.writeFile(path.join(root, "project.nv"), "project \"abuse\"\nmain \"main.nv\"\nrequire \"github.com/no/such\" \"v1.0.0\"\n")
+        envExtra["NOVUS_DEPS"] = "/nonexistent/deps/dir"
+    }
+    if (name == "deps_novus_deps_is_a_file") {
+        var f = path.join(workDir, "deps-file")
+        os.writeFile(f, "not a dir")
+        os.writeFile(path.join(root, "project.nv"), "project \"abuse\"\nmain \"main.nv\"\nrequire \"github.com/no/such\" \"v1.0.0\"\n")
+        envExtra["NOVUS_DEPS"] = f
+    }
+    if (name == "deps_novus_deps_empty_string") {
+        os.writeFile(path.join(root, "project.nv"), "project \"abuse\"\nmain \"main.nv\"\nrequire \"github.com/no/such\" \"v1.0.0\"\n")
+        envExtra["NOVUS_DEPS"] = ""
+    }
+    if (name == "deps_malformed_dependency_manifest") {
+        var deps = path.join(workDir, "bad-manifest-deps")
+        var modDir = path.join(deps, "github.com", "bad", "mod@v1.0.0")
+        os.mkdir(modDir)
+        os.writeFile(path.join(modDir, "project.nv"), "broken garbage !!!\n")
+        os.writeFile(path.join(root, "project.nv"), "project \"abuse\"\nmain \"main.nv\"\nrequire \"github.com/bad/mod\" \"v1.0.0\"\n")
+        envExtra["NOVUS_DEPS"] = deps
+    }
+    if (name == "deps_dependency_requires_itself_cycle") {
+        var deps = path.join(workDir, "cycle-deps")
+        var modDir = path.join(deps, "github.com", "cyc", "mod@v1.0.0")
+        os.mkdir(modDir)
+        os.writeFile(path.join(modDir, "project.nv"), "project \"github.com/cyc/mod\"\nlib \"lib.nv\"\nrequire \"github.com/cyc/mod\" \"v1.0.0\"\n")
+        os.writeFile(path.join(modDir, "lib.nv"), "package mod\n")
+        os.writeFile(path.join(root, "project.nv"), "project \"abuse\"\nmain \"main.nv\"\nrequire \"github.com/cyc/mod\" \"v1.0.0\"\n")
+        envExtra["NOVUS_DEPS"] = deps
+    }
+    if (name == "deps_dependency_dir_is_symlink_cycle") {
+        var deps = path.join(workDir, "sym-deps")
+        var parent = path.join(deps, "github.com", "sym")
+        os.mkdir(parent)
+        os.spawn("ln", ["-s", deps, path.join(parent, "mod@v1.0.0")])
+        os.writeFile(path.join(root, "project.nv"), "project \"abuse\"\nmain \"main.nv\"\nrequire \"github.com/sym/mod\" \"v1.0.0\"\n")
+        envExtra["NOVUS_DEPS"] = deps
+    }
+    if (name == "deps_replace_points_outside_and_to_files") {
+        os.writeFile(path.join(root, "project.nv"), "project \"abuse\"\nmain \"main.nv\"\nrequire \"github.com/x/y\" \"v1.0.0\"\nreplace \"github.com/x/y\" \"/etc/hosts\"\n")
+    }
+
+    var srv = startServer(binary, root, envExtra, "")
+    serverInitialize(srv, "", null)
+    serverOpen(srv, uri, "package main\nmethod main() {\n    var x = 1\n}\n", 1)
+    serverRequest(srv, "textDocument/completion", {"textDocument": {"uri": uri}, "position": {"line": 2, "character": 8}}, 5.0)
+    var err = assertAlive(srv, uri, name)
+    serverClose(srv)
+    if (name == "unreadable_directory_and_files") {
+        os.chmod(path.join(root, "secret"), 493)
+        os.chmod(path.join(root, "secret", "x.nv"), 420)
+    }
+    return err
+}

@@ -1,0 +1,58 @@
+package core
+
+import arrays
+import fmt
+import json
+import math
+import os
+
+// Percentile stats, /proc RSS reader and framed JSON-RPC writer for perf_bench.
+
+method pct(array<float> values, float percent): float {
+    if (values.length() == 0) { return 0.0 }
+    var sorted = arrays.sort(values)
+    var idx = parseInt("" + math.round((percent / 100.0) * (sorted.length() - 1)))
+    if (idx < 0) { idx = 0 }
+    if (idx >= sorted.length()) { idx = sorted.length() - 1 }
+    return sorted[idx]
+}
+
+method summarize(array<float> values): string {
+    var mx = 0.0
+    for (val in values) {
+        if (val > mx) { mx = val }
+    }
+    return "n=" + values.length() + " p50=" + fmt.fixed(pct(values, 50.0), 1) +
+        "ms p95=" + fmt.fixed(pct(values, 95.0), 1) + "ms max=" + fmt.fixed(mx, 1) + "ms"
+}
+
+method readProcRss(integer pid): map<string, integer> {
+    var out = {"VmRSS": 0, "VmHWM": 0, "VmSize": 0, "Threads": 0, "fds": 0}
+    var statusPath = "/proc/" + pid + "/status"
+    if (os.isFile(statusPath)) {
+        for (line in os.readFile(statusPath).split("\n")) {
+            var colon = line.indexOf(":")
+            if (colon < 0) { continue }
+            var key = line.substring(0, colon)
+            if (key == "VmRSS" || key == "VmHWM" || key == "VmSize" || key == "Threads") {
+                var rest = line.substring(colon + 1, line.length()).trim()
+                var sp = rest.indexOf(" ")
+                if (sp > 0) { rest = rest.substring(0, sp) }
+                out[key] = parseInt(rest)
+            }
+        }
+    }
+    var fdDir = "/proc/" + pid + "/fd"
+    if (os.isDir(fdDir)) {
+        out["fds"] = os.listDir(fdDir).length()
+    }
+    return out
+}
+
+method lspSendRaw(integer proc, integer writeMu, map<string, object> payload): bool {
+    var body = json.stringify(payload)
+    var frame = "Content-Length: " + body.length() + "\r\n\r\n" + body
+    sync (writeMu) {
+        return os.procWrite(proc, frame)
+    }
+}

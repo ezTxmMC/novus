@@ -1,0 +1,74 @@
+package main
+
+import os
+import path
+
+import core
+import scen
+
+// Unified Novus entry point for LSP performance & memory benchmarks (replaces all perf_bench/*.py).
+// Usage:
+//   perf_bench prepare <workdir>
+//   perf_bench budgets <binary> <scriptDir>
+//   perf_bench run <name> <binary> <workdir> <scriptDir> [extra...]
+
+method dispatchScenario(string name, string binary, string workDir, string scriptDir, array<string> extra): integer {
+    if (name == "startup") { scenStartup(binary, scriptDir); return 0 }
+    if (name == "sizes") { scenSizes(binary, workDir); return 0 }
+    if (name == "edit") { scenEdit(binary, workDir); return 0 }
+    if (name == "diag") { scenDiag(binary, workDir); return 0 }
+    if (name == "block") {
+        var n = 2000
+        if (extra.length() >= 1) { n = parseInt(extra[0]) }
+        scenBlock(binary, workDir, n)
+        return 0
+    }
+    if (name == "deps") { scenDeps(binary, workDir); return 0 }
+    if (name == "index") { scenIndex(binary, extra[0], extra[1]); return 0 }
+    if (name == "rebuild") { scenRebuild(binary, extra[0], extra[1]); return 0 }
+    if (name == "refs") {
+        var names = []
+        var i = 2
+        while (i < extra.length()) { names.append(extra[i]); i = i + 1 }
+        scenRefs(binary, extra[0], extra[1], names)
+        return 0
+    }
+    if (name == "real") { scenReal(binary, extra[0], extra[1]); return 0 }
+    if (name == "huge") { scenHuge(binary, workDir, extra[0], parseFloat(extra[1])); return 0 }
+    if (name == "huge2") { scenHuge2(binary, workDir, extra[0]); return 0 }
+    if (name == "checks") { scenChecks(binary, workDir, parseInt(extra[0]), extra[1]); return 0 }
+    if (name == "storm") { scenStorm(binary, workDir, parseInt(extra[0])); return 0 }
+    if (name == "openclose") { scenOpenclose(binary, workDir); return 0 }
+    if (name == "mem") { scenMem(binary, workDir); return 0 }
+    if (name == "mem2") { scenMem2(binary, workDir, parseInt(extra[0])); return 0 }
+    if (name == "leak") { scenLeak(binary, workDir, parseInt(extra[0]), extra[1], parseInt(extra[2])); return 0 }
+    if (name == "repomem") { scenRepomem(binary, scriptDir); return 0 }
+    if (name == "session") { scenSession(binary, extra[0], extra[1], parseInt(extra[2])); return 0 }
+    eprintln "perf_bench: unknown scenario '${name}'"
+    return 2
+}
+
+method main(array<string> arguments): integer {
+    if (arguments.length() < 2) {
+        eprintln "usage: perf_bench <prepare|budgets|run> ..."
+        return 2
+    }
+    var cmd = arguments[0]
+    if (cmd == "prepare") {
+        prepareWorkloads(arguments[1])
+        return 0
+    }
+    if (cmd == "budgets") {
+        var scriptDir = path.absolute()
+        if (arguments.length() >= 3) { scriptDir = arguments[2] }
+        return runBudgets(arguments[1], scriptDir)
+    }
+    if (cmd == "run" && arguments.length() >= 5) {
+        var extra = []
+        var i = 5
+        while (i < arguments.length()) { extra.append(arguments[i]); i = i + 1 }
+        return dispatchScenario(arguments[1], arguments[2], arguments[3], arguments[4], extra)
+    }
+    eprintln "perf_bench: invalid arguments"
+    return 2
+}

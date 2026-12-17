@@ -1,0 +1,177 @@
+package scen
+
+import regex
+
+import core
+
+// Capability negotiation scenarios: position encodings, snippets, markup/labels, flat symbols, init shapes.
+
+private final EMOJI_TEXT = "package main\n\nmethod main() {\n    var s = \"😀é\" )\n    var count = 1\n    println(\"😀é\" + count)\n}\n"
+
+method expectedParenCol(string enc): integer {
+    if (enc == "utf-8") { return 21 }
+    return 18
+}
+
+method expectedCountCol(string enc): integer {
+    if (enc == "utf-8") { return 23 }
+    return 20
+}
+
+method scenPositionEncodings(map<string, object> rep) {
+    var cases = [
+        {"offered": [], "expected": "utf-16"},
+        {"offered": ["utf-16"], "expected": "utf-16"},
+        {"offered": ["utf-8", "utf-16"], "expected": "utf-8"},
+        {"offered": ["utf-32"], "expected": "utf-16"},
+        {"offered": ["utf-32", "utf-8", "utf-16"], "expected": "utf-8"},
+        {"offered": ["utf-8"], "expected": "utf-8"}
+    ]
+    for (item in cases) {
+        var root = makeWorkspace("ws", {})
+        var params = initializeParams("vscode", root)
+        params["capabilities"]["general"] = {"positionEncodings": item["offered"]}
+        var sess = startSession("vscode", root, params, {}, true, "default", null)
+        var enc = "" + sess["initResult"]["result"]["capabilities"]["positionEncoding"]
+        reportCheck(rep, enc == "" + item["expected"], "encoding expected " + item["expected"] + " got " + enc)
+        var uri = sessionOpen(sess, "main.nv", EMOJI_TEXT, "novus", 1)
+        var diag = waitDiag(sess["client"], uri, 6.0, "nonempty")
+        var foundParen = false
+        if (diag != null) {
+            for (d in diag["diagnostics"]) {
+                if (d["range"]["start"]["line"] == 3 && d["range"]["start"]["character"] == expectedParenCol(enc)) {
+                    foundParen = true
+                }
+            }
+        }
+        reportCheck(rep, foundParen, "encoding " + enc + ": ')' diagnostic at col " + expectedParenCol(enc))
+        var hov = clientRequest(sess["client"], "textDocument/hover", {
+            "textDocument": {"uri": uri}, "position": {"line": 5, "character": expectedCountCol(enc) + 1}
+        }, false, 10.0)
+        reportCheck(rep, hov != null && hov.has("result") && hov["result"] != null, "encoding " + enc + ": hover on count")
+        sessionShutdown(sess)
+        sessionClose(sess, rep)
+    }
+}
+
+method scenSnippetsOff(map<string, object> rep) {
+    for (editor in ["vscode", "nvim", "helix"]) {
+        var root = makeWorkspace("ws", {})
+        var params = initializeParams(editor, root)
+        params["capabilities"]["textDocument"]["completion"]["completionItem"]["snippetSupport"] = false
+        var sess = startSession(editor, root, params, {}, true, "default", null)
+        var uri = sessionOpen(sess, "main.nv", "package main\n\nmethod main() {\n    sout\n    fori\n}\n", "novus", 1)
+        var resp = clientRequest(sess["client"], "textDocument/completion", {
+            "textDocument": {"uri": uri}, "position": {"line": 3, "character": 8}, "context": {"triggerKind": 1}
+        }, false, 10.0)
+        var items = completionItems(resp)
+        var hasSnippetFmt = false
+        var hasDollar = false
+        for (it in items) {
+            if (it.has("insertTextFormat") && it["insertTextFormat"] == 2) { hasSnippetFmt = true }
+            var body = ""
+            if (it.has("insertText")) { body = body + it["insertText"] }
+            if (it.has("textEdit") && typeOf(it["textEdit"]) == "map") { body = body + it["textEdit"]["newText"] }
+            if (regex.test("\\$([0-9]|\\{[0-9])", body)) { hasDollar = true }
+        }
+        reportCheck(rep, items.length() > 0 && hasSnippetFmt == false && hasDollar == false, editor + ": snippets disabled cleanly")
+        sessionShutdown(sess)
+        sessionClose(sess, rep)
+    }
+}
+
+method scenSnippetsOn(map<string, object> rep) {
+    for (editor in ["vscode", "nvim", "helix"]) {
+        var root = makeWorkspace("ws", {})
+        var sess = startSession(editor, root, null, {}, true, "default", null)
+        var uri = sessionOpen(sess, "main.nv", "package main\n\nmethod main() {\n    sout\n}\n", "novus", 1)
+        var resp = clientRequest(sess["client"], "textDocument/completion", {
+            "textDocument": {"uri": uri}, "position": {"line": 3, "character": 8}, "context": {"triggerKind": 1}
+        }, false, 10.0)
+        var foundSout = false
+        for (it in completionItems(resp)) {
+            if ("" + it["label"] == "sout" && it.has("insertTextFormat") && it["insertTextFormat"] == 2) {
+                foundSout = true
+            }
+        }
+        reportCheck(rep, foundSout, editor + ": sout snippet offered with insertTextFormat=2")
+        sessionShutdown(sess)
+        sessionClose(sess, rep)
+    }
+}
+
+method scenMarkupAndLabels(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var params = initializeParams("vscode", root)
+    params["capabilities"]["textDocument"]["hover"]["contentFormat"] = ["plaintext"]
+    params["capabilities"]["textDocument"]["completion"]["completionItem"]["documentationFormat"] = ["plaintext"]
+    params["capabilities"]["textDocument"]["completion"]["completionItem"].remove("labelDetailsSupport")
+    var sess = startSession("vscode", root, params, {}, true, "default", null)
+    var uri = sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+    var hov = clientRequest(sess["client"], "textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 4, "character": 8}}, false, 10.0)
+    var contents = hov["result"]["contents"]
+    reportCheck(rep, contents != null, "hover on main returned")
+    reportDefect(rep, "D01-plaintext-hover", typeOf(contents) != "string", "plaintext client receives bare string hover contents")
+    var comp = clientRequest(sess["client"], "textDocument/completion", {"textDocument": {"uri": uri}, "position": {"line": 9, "character": 18}, "context": {"triggerKind": 1}}, false, 10.0)
+    var leaked = false
+    for (it in completionItems(comp)) {
+        if (it.has("labelDetails")) { leaked = true }
+    }
+    reportCheck(rep, leaked == false, "no labelDetails sent when unsupported")
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+}
+
+method scenFlatSymbols(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var params = initializeParams("vscode", root)
+    params["capabilities"]["textDocument"]["documentSymbol"]["hierarchicalDocumentSymbolSupport"] = false
+    var sess = startSession("vscode", root, params, {}, true, "default", null)
+    var uri = sessionOpen(sess, "geo/shape.nv", "", "novus", 1)
+    var resp = clientRequest(sess["client"], "textDocument/documentSymbol", {"textDocument": {"uri": uri}}, false, 10.0)
+    var items = resp["result"]
+    var allFlat = items.length() > 0
+    for (it in items) {
+        if (it.has("location") == false || it.has("range")) { allFlat = false }
+    }
+    reportCheck(rep, allFlat, "flat SymbolInformation returned when hierarchical=false")
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+}
+
+method scenNoServerRequests(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var params = initializeParams("vscode", root)
+    params["capabilities"]["workspace"]["configuration"] = false
+    params["capabilities"]["workspace"]["didChangeWatchedFiles"] = {"dynamicRegistration": false}
+    var sess = startSession("vscode", root, params, {}, true, "default", null)
+    var uri = sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+    clientRequest(sess["client"], "textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 4, "character": 8}}, false, 10.0)
+    reportCheck(rep, sess["client"]["serverRequests"].length() == 0, "no server requests when client declines configuration & watchers")
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+}
+
+method scenInitializeShapes(map<string, object> rep) {
+    var modes = ["foldersNull", "rootNull", "noOpts", "nullOpts", "arrayOpts", "emptyCaps", "trailingSlash", "missingRoot"]
+    for (mode in modes) {
+        var root = makeWorkspace("ws", {})
+        var p = initializeParams("vscode", root)
+        if (mode == "foldersNull") { p["workspaceFolders"] = null }
+        if (mode == "rootNull") { p["rootUri"] = null; p["rootPath"] = null; p["workspaceFolders"] = null }
+        if (mode == "noOpts") { p.remove("initializationOptions") }
+        if (mode == "nullOpts") { p["initializationOptions"] = null }
+        if (mode == "arrayOpts") { p["initializationOptions"] = [] }
+        if (mode == "emptyCaps") { p["capabilities"] = {} }
+        if (mode == "trailingSlash") { p["rootUri"] = fileUri(root) + "/" }
+        if (mode == "missingRoot") { p["rootUri"] = "file:///nonexistent/dir/test"; p["workspaceFolders"] = [] }
+        var sess = startSession("vscode", root, p, {}, true, "default", null)
+        reportCheck(rep, sess["initResult"] != null && sess["initResult"].has("result"), mode + ": initialize ok")
+        var uri = sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+        var hov = clientRequest(sess["client"], "textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 8, "character": 10}}, false, 10.0)
+        reportCheck(rep, hov != null && hov.has("result"), mode + ": hover ok")
+        var sd = sessionShutdown(sess)
+        reportCheck(rep, sd["code"] == 0, mode + ": exit 0")
+        sessionClose(sess, rep)
+    }
+}

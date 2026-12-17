@@ -1,0 +1,91 @@
+package scen
+
+import os
+import thread
+
+import core
+
+// Full end-to-end editor flows for VS Code, Neovim 0.10 and Helix 24.
+
+method waitServerReq(map<string, object> client, string methodName, float timeoutSec): bool {
+    var deadline = os.monotonic() + timeoutSec
+    while (os.monotonic() < deadline) {
+        if (requestsNamed(client, methodName).length() > 0) { return true }
+        thread.sleep(15)
+    }
+    return false
+}
+
+method labelsOf(map<string, object> resp): array<string> {
+    var out = []
+    for (item in completionItems(resp)) {
+        if (item.has("label")) { out.append("" + item["label"]) }
+    }
+    return out
+}
+
+method runFullFlow(map<string, object> rep, string editor) {
+    var root = makeWorkspace("ws", {})
+    var sess = startSession(editor, root, null, {}, true, "default", null)
+    var c = sess["client"]
+    var init = sess["initResult"]
+    reportCheck(rep, init != null && init.has("result"), "initialize answered")
+    if (init != null && init.has("result")) {
+        var caps = init["result"]["capabilities"]
+        var expEnc = "utf-8"
+        if (editor == "vscode") { expEnc = "utf-16" }
+        reportCheck(rep, "" + caps["positionEncoding"] == expEnc, "positionEncoding expected " + expEnc)
+        reportCheck(rep, caps.has("diagnosticProvider") == false, "no pull diagnostics offered")
+        var syncCap = caps["textDocumentSync"]
+        reportCheck(rep, typeOf(syncCap) == "map" && syncCap["openClose"] == true, "openClose sync")
+    }
+    reportCheck(rep, waitServerReq(c, "workspace/configuration", 5.0), "server pulled workspace/configuration")
+    reportCheck(rep, waitServerReq(c, "client/registerCapability", 5.0), "server registered file watchers")
+
+    var uri = sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+    var diag = waitDiag(c, uri, 8.0, "any")
+    reportCheck(rep, diag != null && diag["diagnostics"].length() == 0, "clean file publishes empty diagnostics")
+
+    clientNotify(c, "textDocument/didChange", {
+        "textDocument": {"uri": uri, "version": 2},
+        "contentChanges": [{"range": {"start": {"line": 9, "character": 18}, "end": {"line": 9, "character": 22}}, "text": "", "rangeLength": 4}]
+    }, false)
+    var comp = clientRequest(c, "textDocument/completion", {
+        "textDocument": {"uri": uri}, "position": {"line": 9, "character": 18},
+        "context": {"triggerKind": 2, "triggerCharacter": "."}, "workDoneToken": "tok-1"
+    }, false, 20.0)
+    var labels = labelsOf(comp)
+    reportCheck(rep, labels.contains("area") && labels.contains("name"), "member completion lists area/name")
+
+    var hov = clientRequest(c, "textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 8, "character": 10}, "workDoneToken": 7}, false, 20.0)
+    reportCheck(rep, hov != null && hov.has("result"), "hover answered")
+    var defn = clientRequest(c, "textDocument/definition", {"textDocument": {"uri": uri}, "position": {"line": 8, "character": 17}}, false, 20.0)
+    reportCheck(rep, defn != null && defn.has("result") && defn["result"] != null, "definition of Shape")
+    var sym = clientRequest(c, "textDocument/documentSymbol", {"textDocument": {"uri": uri}}, false, 20.0)
+    reportCheck(rep, sym != null && typeOf(sym["result"]) == "array" && sym["result"].length() >= 1, "documentSymbol")
+    var tok = clientRequest(c, "textDocument/semanticTokens/full", {"textDocument": {"uri": uri}}, false, 20.0)
+    var data = tok["result"]["data"]
+    reportCheck(rep, data.length() > 0 && data.length() % 5 == 0, "semantic tokens multiple of 5")
+    var rng = clientRequest(c, "textDocument/semanticTokens/range", {
+        "textDocument": {"uri": uri}, "range": {"start": {"line": 4, "character": 0}, "end": {"line": 10, "character": 0}}
+    }, false, 20.0)
+    reportCheck(rep, rng != null && rng.has("result"), "semanticTokens/range answered")
+
+    clientNotify(c, "textDocument/didSave", {"textDocument": {"uri": uri}, "text": MAIN_TEXT}, false)
+    clientNotify(c, "$/setTrace", {"value": "verbose"}, false)
+    clientNotify(c, "$/progress", {"token": "tok-1", "value": {"kind": "end"}}, false)
+    clientNotify(c, "window/workDoneProgress/cancel", {"token": "tok-1"}, false)
+    clientNotify(c, "$/cancelRequest", {"id": 9999}, false)
+    clientNotify(c, "workspace/didChangeConfiguration", {"settings": {"novus": {"pureline": {"enabled": true}}}}, false)
+    var after = clientRequest(c, "textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 8, "character": 6}}, false, 20.0)
+    reportCheck(rep, after != null && after.has("result"), "alive after $/ notifications")
+    var unk = clientRequest(c, "$/nonexistent", {}, false, 20.0)
+    reportCheck(rep, unk != null && unk.has("error") && unk["error"]["code"] == 0 - 32601, "unknown $/ -> -32601")
+
+    clientNotify(c, "textDocument/didClose", {"textDocument": {"uri": uri}}, false)
+    reportCheck(rep, waitDiag(c, uri, 5.0, "empty") != null, "didClose publishes empty diagnostics")
+    var sd = sessionShutdown(sess)
+    reportCheck(rep, sd["resp"] != null && sd["resp"].has("result") && sd["resp"]["result"] == null, "shutdown result null")
+    reportCheck(rep, sd["code"] == 0, "exit code 0 after shutdown+exit")
+    sessionClose(sess, rep)
+}

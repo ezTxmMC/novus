@@ -1,0 +1,172 @@
+package scen
+
+import json
+import os
+import path
+
+import core
+
+// Lifecycle, exit codes, error codes, transport framing and request cancellation scenarios.
+
+method errCodeOf(map<string, object> resp): integer {
+    if (resp != null && resp.has("error") && typeOf(resp["error"]) == "map") {
+        return resp["error"]["code"]
+    }
+    return 0
+}
+
+method scenBeforeInitialize(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var sess = startSession("vscode", root, null, {}, false, "default", null)
+    var c = sess["client"]
+    var uri = fileUri(path.join(root, "main.nv"))
+    var r1 = clientRequest(c, "textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 0, "character": 0}}, false, 5.0)
+    reportCheck(rep, errCodeOf(r1) == 0 - 32002, "hover before initialize -> -32002")
+    clientNotify(c, "textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "novus", "version": 1, "text": MAIN_TEXT}}, false)
+    var r2 = clientRequest(c, "shutdown", null, true, 5.0)
+    reportCheck(rep, errCodeOf(r2) == 0 - 32002, "shutdown before initialize -> -32002")
+    var r3 = clientRequest(c, "initialize", initializeParams("vscode", root), false, 10.0)
+    reportCheck(rep, r3 != null && r3.has("result"), "initialize succeeds after rejected calls")
+    clientNotify(c, "initialized", {}, false)
+    var r4 = clientRequest(c, "initialize", initializeParams("vscode", root), false, 5.0)
+    reportCheck(rep, errCodeOf(r4) == 0 - 32600, "second initialize -> -32600")
+    reportCheck(rep, notificationsNamed(c, "textDocument/publishDiagnostics").length() == 0, "didOpen before init dropped")
+    sessionClose(sess, rep)
+}
+
+method scenExitCodes(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var s1 = startSession("vscode", root, null, {}, false, "default", null)
+    clientNotify(s1["client"], "exit", null, true)
+    reportCheck(rep, os.procWait(s1["client"]["proc"], 4000)["code"] == 1, "exit before init -> 1")
+    sessionClose(s1, rep)
+
+    var s2 = startSession("vscode", root, null, {}, true, "default", null)
+    clientNotify(s2["client"], "exit", null, true)
+    reportCheck(rep, os.procWait(s2["client"]["proc"], 4000)["code"] == 1, "exit without shutdown -> 1")
+    sessionClose(s2, rep)
+
+    var s3 = startSession("vscode", root, null, {}, true, "default", null)
+    os.procCloseStdin(s3["client"]["proc"])
+    reportCheck(rep, os.procWait(s3["client"]["proc"], 4000)["code"] == 1, "EOF without shutdown -> 1")
+    sessionClose(s3, rep)
+
+    var s4 = startSession("vscode", root, null, {}, true, "default", null)
+    clientRequest(s4["client"], "shutdown", null, true, 5.0)
+    os.procCloseStdin(s4["client"]["proc"])
+    reportCheck(rep, os.procWait(s4["client"]["proc"], 4000)["code"] == 0, "shutdown then EOF -> 0")
+    sessionClose(s4, rep)
+
+    var s5 = startSession("helix", root, null, {}, true, "default", null)
+    var r5 = clientRequest(s5["client"], "shutdown", null, false, 5.0)
+    reportCheck(rep, r5 != null && r5.has("error") == false, "shutdown with params:null")
+    clientNotify(s5["client"], "exit", null, false)
+    reportCheck(rep, os.procWait(s5["client"]["proc"], 4000)["code"] == 0, "exit with params:null -> 0")
+    sessionClose(s5, rep)
+}
+
+method scenAfterShutdown(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var sess = startSession("vscode", root, null, {}, true, "default", null)
+    var c = sess["client"]
+    var uri = sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+    clientRequest(c, "shutdown", null, true, 5.0)
+    var r1 = clientRequest(c, "textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 4, "character": 8}}, false, 5.0)
+    var r2 = clientRequest(c, "shutdown", null, false, 5.0)
+    var r3 = clientRequest(c, "workspace/symbol", {"query": "a"}, false, 5.0)
+    reportCheck(rep, errCodeOf(r1) == 0 - 32600 && errCodeOf(r2) == 0 - 32600 && errCodeOf(r3) == 0 - 32600, "requests after shutdown -> -32600")
+    clientNotify(c, "exit", null, true)
+    reportCheck(rep, os.procWait(c["proc"], 4000)["code"] == 0, "exit 0")
+    sessionClose(sess, rep)
+}
+
+method scenErrorCodes(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var sess = startSession("vscode", root, null, {}, true, "default", null)
+    var c = sess["client"]
+    var uri = sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+    reportCheck(rep, errCodeOf(clientRequest(c, "textDocument/nonexistent", {}, false, 8.0)) == 0 - 32601, "unknown method -> -32601")
+    reportDefect(rep, "D06-lenient-params", errCodeOf(clientRequest(c, "textDocument/hover", null, true, 8.0)) == 0 - 32602, "hover without params -> -32602")
+    reportCheck(rep, errCodeOf(clientRequest(c, "textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 0 - 1, "character": 0 - 5}}, false, 8.0)) == 0, "negative pos no error")
+    reportCheck(rep, errCodeOf(clientRequest(c, "textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 99999, "character": 99999}}, false, 8.0)) == 0, "huge pos no error")
+    reportCheck(rep, errCodeOf(clientRequest(c, "workspace/executeCommand", {"command": "does.not.exist", "arguments": []}, false, 8.0)) == 0 - 32602, "unknown command -> -32602")
+    reportCheck(rep, errCodeOf(clientRequest(c, "workspace/executeCommand", {"command": "novus.rerunChecks"}, false, 8.0)) == 0, "executeCommand without arguments")
+    reportCheck(rep, errCodeOf(clientRequest(c, "completionItem/resolve", {"label": "x"}, false, 8.0)) == 0, "resolve without data")
+    for (m in ["textDocument/inlayHint", "textDocument/codeLens", "textDocument/declaration", "textDocument/diagnostic", "workspace/diagnostic"]) {
+        reportCheck(rep, errCodeOf(clientRequest(c, m, {"textDocument": {"uri": uri}}, false, 8.0)) == 0 - 32601, m + " -> -32601")
+    }
+    for (n in ["textDocument/willSave", "workspace/didCreateFiles", "$/anything", "telemetry/event"]) {
+        clientNotify(c, n, {"textDocument": {"uri": uri}}, false)
+    }
+    var alive = clientRequest(c, "textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 4, "character": 8}}, false, 8.0)
+    reportCheck(rep, alive != null && alive.has("result"), "alive after unknown notifications")
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+}
+
+method scenTransportShapes(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var sess = startSession("vscode", root, null, {}, false, "default", null)
+    var c = sess["client"]
+    var body = json.stringify({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": initializeParams("vscode", root)})
+    sendFrameRaw(c, "Content-Type: application/vscode-jsonrpc; charset=utf-8\r\ncontent-length: " + body.length() + "\r\n\r\n" + body)
+    reportCheck(rep, clientWaitResponse(c, 1, 10.0) != null, "Content-Type before lowercase content-length")
+    clientNotify(c, "initialized", {}, false)
+    var batch = ""
+    for (id in [2, 3, 4]) {
+        var m = json.stringify({"jsonrpc": "2.0", "id": id, "method": "textDocument/hover", "params": {"textDocument": {"uri": fileUri(path.join(root, "main.nv"))}, "position": {"line": 0, "character": 0}}})
+        batch = batch + "Content-Length: " + m.length() + "\r\n\r\n" + m
+    }
+    sendFrameRaw(c, batch)
+    reportCheck(rep, clientWaitResponse(c, 2, 5.0) != null && clientWaitResponse(c, 3, 5.0) != null && clientWaitResponse(c, 4, 5.0) != null, "three messages in one write")
+    var m5 = json.stringify({"jsonrpc": "2.0", "id": 5, "method": "textDocument/hover", "params": {"textDocument": {"uri": fileUri(path.join(root, "mäin😀.nv"))}, "position": {"line": 0, "character": 0}}})
+    var frame5 = "Content-Length: " + m5.length() + "\r\n\r\n" + m5
+    var i = 0
+    while (i < frame5.length()) {
+        sendFrameRaw(c, frame5.substring(i, i + 1))
+        i = i + 1
+    }
+    reportCheck(rep, clientWaitResponse(c, 5, 5.0) != null, "byte-at-a-time multibyte frame")
+    var sd = sessionShutdown(sess)
+    reportCheck(rep, sd["code"] == 0, "exit 0 after transport shapes")
+    sessionClose(sess, rep)
+}
+
+method scenCancel(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var sess = startSession("vscode", root, null, {}, true, "default", null)
+    var c = sess["client"]
+    var uri = sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+    var i = 0
+    while (i < 50) {
+        var rid = 100 + i
+        clientSendRaw(c, {"jsonrpc": "2.0", "id": rid, "method": "textDocument/completion", "params": {"textDocument": {"uri": uri}, "position": {"line": 9, "character": 18}}})
+        clientNotify(c, "$/cancelRequest", {"id": rid}, false)
+        i = i + 1
+    }
+    var allOk = true
+    i = 0
+    while (i < 50) {
+        var r = clientWaitResponse(c, 100 + i, 10.0)
+        var ok = r != null && (r.has("result") || errCodeOf(r) == 0 - 32800 || errCodeOf(r) == 0 - 32801)
+        if (ok == false) { allOk = false }
+        i = i + 1
+    }
+    reportCheck(rep, allOk, "all 50 cancelled requests answered cleanly")
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+}
+
+method scenNoInitialized(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var sess = startSession("vscode", root, null, {}, false, "default", null)
+    var c = sess["client"]
+    var r = clientRequestWithId(c, "init-1", "initialize", initializeParams("vscode", root), 10.0)
+    reportCheck(rep, r != null && "" + r["id"] == "init-1" && r.has("result"), "initialize with string id")
+    var uri = sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+    var h = clientRequest(c, "textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 4, "character": 8}}, false, 5.0)
+    reportCheck(rep, h != null && h.has("error") == false, "hover works without initialized notification")
+    reportCheck(rep, waitDiag(c, uri, 3.0, "any") != null, "diagnostics without initialized")
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+}

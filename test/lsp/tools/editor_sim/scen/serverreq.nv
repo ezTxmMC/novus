@@ -1,0 +1,144 @@
+package scen
+
+import os
+import path
+import thread
+
+import core
+
+// Server-initiated request handling: silent clients, errors, malformed config shapes, slow clients, id types.
+
+method checkHoverAlive(map<string, object> rep, map<string, object> sess, string uri, string label): bool {
+    var r = clientRequest(sess["client"], "textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 4, "character": 8}}, false, 10.0)
+    return reportCheck(rep, r != null && r.has("result"), label + ": hover answered")
+}
+
+method scenSilentClient(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var sess = startSession("vscode", root, null, {}, true, "silent", null)
+    var uri = sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+    var started = os.monotonic()
+    var i = 0
+    while (i < 10) {
+        checkHoverAlive(rep, sess, uri, "silent")
+        i = i + 1
+    }
+    reportCheck(rep, os.monotonic() - started < 5.0, "10 hovers fast with unanswered server requests")
+    clientNotify(sess["client"], "workspace/didChangeConfiguration", {"settings": null}, false)
+    thread.sleep(500)
+    checkHoverAlive(rep, sess, uri, "silent after config pull")
+    var sd = sessionShutdown(sess)
+    reportCheck(rep, sd["code"] == 0, "clean exit with silent client")
+    sessionClose(sess, rep)
+}
+
+method scenErrorResponses(map<string, object> rep) {
+    for (code in [0 - 32601, 0 - 32603, 0 - 32800]) {
+        var root = makeWorkspace("ws", {})
+        var sess = startSession("nvim", root, null, {}, true, "error", null)
+        sess["client"]["responderErrCode"] = code
+        var uri = sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+        checkHoverAlive(rep, sess, uri, "error " + code)
+        clientNotify(sess["client"], "workspace/didChangeConfiguration", {"settings": null}, false)
+        thread.sleep(400)
+        checkHoverAlive(rep, sess, uri, "error " + code + " after pull")
+        reportCheck(rep, requestsNamed(sess["client"], "client/registerCapability").length() == 1, "no retry loop on error " + code)
+        sessionShutdown(sess)
+        sessionClose(sess, rep)
+    }
+}
+
+method scenConfigShapes(map<string, object> rep) {
+    var shapes = [null, [], [null], ["x"], 5, [{}], [{"novus": {"check": {"mode": "off"}}}], {"a": 1}]
+    for (val in shapes) {
+        var root = makeWorkspace("ws", {})
+        var sess = startSession("vscode", root, null, {}, true, "custom-config", val)
+        var uri = sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+        thread.sleep(250)
+        checkHoverAlive(rep, sess, uri, "config shape")
+        var sd = sessionShutdown(sess)
+        reportCheck(rep, sd["code"] == 0, "exit 0 on config shape")
+        sessionClose(sess, rep)
+    }
+}
+
+method scenStrayResponses(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var sess = startSession("vscode", root, null, {}, true, "default", null)
+    var c = sess["client"]
+    var uri = sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+    clientSendRaw(c, {"jsonrpc": "2.0", "id": "novus-99", "result": null})
+    clientSendRaw(c, {"jsonrpc": "2.0", "id": 99, "result": []})
+    clientSendRaw(c, {"jsonrpc": "2.0", "id": null, "result": null})
+    clientSendRaw(c, {"jsonrpc": "2.0", "id": "novus-3", "error": {"code": 0 - 1, "message": "x"}})
+    checkHoverAlive(rep, sess, uri, "after stray responses")
+    var sd = sessionShutdown(sess)
+    reportCheck(rep, sd["code"] == 0, "exit 0 after stray responses")
+    sessionClose(sess, rep)
+}
+
+method scenResultOmittedAndSlow(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var s1 = startSession("nvim", root, null, {}, true, "omit-result", [{"pureline": {"enabled": true, "maxLinesPerFile": 3}}])
+    var uri1 = sessionOpen(s1, "main.nv", MAIN_TEXT, "novus", 1)
+    checkHoverAlive(rep, s1, uri1, "result omitted")
+    reportCheck(rep, waitDiag(s1["client"], uri1, 6.0, "pureline") != null, "pulled pureline settings reached diagnostics")
+    sessionShutdown(s1)
+    sessionClose(s1, rep)
+
+    var s2 = startSession("vscode", root, null, {}, true, "slow", null)
+    var uri2 = sessionOpen(s2, "main.nv", MAIN_TEXT, "novus", 1)
+    var t0 = os.monotonic()
+    checkHoverAlive(rep, s2, uri2, "slow client")
+    reportCheck(rep, os.monotonic() - t0 < 1.0, "hover does not block on slow client")
+    sessionShutdown(s2)
+    sessionClose(s2, rep)
+}
+
+method scenConfigEffects(map<string, object> rep) {
+    var cfg = [{"diagnostics": {"own": true}, "pureline": {"enabled": true, "maxLinesPerFile": 4}}]
+    var root = makeWorkspace("ws", {})
+    var sess = startSession("vscode", root, null, {}, true, "custom-config", cfg)
+    var uri = sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+    reportCheck(rep, waitDiag(sess["client"], uri, 6.0, "pureline") != null, "pulled pureline produces PL diagnostics")
+    cfg[0]["pureline"]["enabled"] = false
+    clientNotify(sess["client"], "workspace/didChangeConfiguration", {"settings": null}, false)
+    reportCheck(rep, waitDiag(sess["client"], uri, 6.0, "nopureline") != null, "disabling pureline clears PL diagnostics")
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+}
+
+method scenIdsAfterShutdownAndTypes(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var sess = startSession("vscode", root, null, {}, true, "default", null)
+    var c = sess["client"]
+    var uri = sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+    for (reqId in [0, 7, "abc", "7", "a bé", 0 - 5, 2147483648]) {
+        var r = clientRequestWithId(c, reqId, "textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 4, "character": 8}}, 5.0)
+        reportCheck(rep, r != null && r["id"] == reqId && typeOf(r["id"]) == typeOf(reqId), "id echoed with exact type")
+    }
+    clientRequest(c, "shutdown", null, true, 5.0)
+    var before = c["serverRequests"].length()
+    clientNotify(c, "workspace/didChangeConfiguration", {"settings": null}, false)
+    thread.sleep(400)
+    reportCheck(rep, c["serverRequests"].length() == before, "no server requests after shutdown")
+    clientNotify(c, "exit", null, true)
+    reportCheck(rep, os.procWait(c["proc"], 5000)["code"] == 0, "exit 0")
+    sessionClose(sess, rep)
+}
+
+method scenEmptyAnswersKeepInitOptions(map<string, object> rep) {
+    var answers = [[null], [{}], [], ["x"]]
+    for (ans in answers) {
+        var root = makeWorkspace("ws", {})
+        var params = initializeParams("nvim", root)
+        params["initializationOptions"] = {"novus": {"pureline": {"enabled": true, "maxLinesPerFile": 5}, "check": {"mode": "off"}}}
+        var sess = startSession("nvim", root, params, {}, true, "custom-config", ans)
+        clientNotify(sess["client"], "workspace/didChangeConfiguration", {"settings": {}}, false)
+        thread.sleep(300)
+        var uri = sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+        reportCheck(rep, waitDiag(sess["client"], uri, 4.0, "pureline") != null, "empty pull preserves initializationOptions")
+        sessionShutdown(sess)
+        sessionClose(sess, rep)
+    }
+}

@@ -1,0 +1,130 @@
+package abuse
+
+import os
+import path
+import thread
+
+import core
+
+// Multi-document, check-worker lifecycle, stdin EOF, signals and watched-folder abuse scenarios.
+
+private final EXEC_0755 = 493
+
+method runLifecycleIoScenario(string name, string binary, string workDir): string {
+    var root = makeWs(workDir, name)
+    var uri = uriOf(path.join(root, "main.nv"))
+
+    if (name == "many_open_documents") {
+        var srv = startServer(binary, root, {"TMPDIR": workDir}, "")
+        serverInitialize(srv, "", null)
+        var i = 0
+        while (i < 150) {
+            serverOpen(srv, uriOf(path.join(root, "f" + i + ".nv")), "package main\nmethod m" + i + "() {}\n", 1)
+            i = i + 1
+        }
+        var err = assertAlive(srv, uri, name)
+        serverClose(srv)
+        return err
+    }
+    if (name == "many_files_in_workspace") {
+        var dir = path.join(root, "pkg")
+        os.mkdir(dir)
+        var i = 0
+        while (i < 250) {
+            os.writeFile(path.join(dir, "f" + i + ".nv"), "package pkg\nmethod fn" + i + "(): integer { return " + i + " }\n")
+            i = i + 1
+        }
+        var srv = startServer(binary, root, {"TMPDIR": workDir}, "")
+        serverInitialize(srv, "", null)
+        serverOpen(srv, uri, "package main\nimport pkg\nmethod main() {}\n", 1)
+        var err = assertAlive(srv, uri, name)
+        serverClose(srv)
+        return err
+    }
+    if (name == "didchange_storm_during_running_check" || name == "shutdown_during_running_check" || name == "kill_checker_children_after_exit") {
+        var pidFile = path.join(root, "child.pid")
+        var fake = path.join(root, "slow-novusc.sh")
+        os.writeFile(fake, "#!/bin/sh\necho $$ > \"" + pidFile + "\"\nsleep 20\n")
+        os.chmod(fake, EXEC_0755)
+        var srv = startServer(binary, root, {"TMPDIR": workDir}, "")
+        serverInitialize(srv, "", {"novus": {"check": {"mode": "onSave", "novuscPath": fake}}})
+        serverOpen(srv, uri, "package main\nmethod main() {}\n", 1)
+        serverNotify(srv, "textDocument/didSave", {"textDocument": {"uri": uri}})
+        thread.sleep(400)
+        if (name == "didchange_storm_during_running_check") {
+            var i = 0
+            while (i < 40) {
+                serverNotify(srv, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 2 + i}, "contentChanges": [{"text": "package main\nmethod main() { var a = " + i + " }\n"}]})
+                i = i + 1
+            }
+            var err = assertAlive(srv, uri, name)
+            serverClose(srv)
+            return err
+        }
+        serverRequest(srv, "shutdown", null, 5.0)
+        serverNotify(srv, "exit", null)
+        var st = os.procWait(srv["proc"], 4000)
+        serverClose(srv)
+        if (st["exited"] == false) { return name + ": did not exit in 4s" }
+        if (name == "kill_checker_children_after_exit") {
+            thread.sleep(200)
+            var cpid = 0
+            if (os.isFile(pidFile)) { cpid = parseInt(os.readFile(pidFile).trim()) }
+            if (cpid > 0 && os.isDir("/proc/" + cpid)) {
+                os.spawn("kill", ["-9", "" + cpid])
+                return "checker child still alive after server exit"
+            }
+        }
+        return ""
+    }
+    if (name == "shutdown_during_running_deps_fetch") {
+        var fake = path.join(root, "slow-deps.sh")
+        os.writeFile(fake, "#!/bin/sh\nsleep 15\n")
+        os.chmod(fake, EXEC_0755)
+        var srv = startServer(binary, root, {"TMPDIR": workDir}, "")
+        serverInitialize(srv, "", {"novus": {"check": {"mode": "off", "novuscPath": fake}}})
+        serverOpen(srv, uri, "package main\nmethod main() {}\n", 1)
+        serverRequest(srv, "workspace/executeCommand", {"command": "novus.fetchDependencies", "arguments": [uri]}, 5.0)
+        thread.sleep(200)
+        serverRequest(srv, "shutdown", null, 5.0)
+        serverNotify(srv, "exit", null)
+        var st = os.procWait(srv["proc"], 4000)
+        serverClose(srv)
+        if (st["exited"] == false) { return name + ": stuck on shutdown" }
+        return ""
+    }
+    if (name == "stdin_closed_mid_frame" || name == "stdin_closed_after_open_documents_with_check") {
+        var srv = startServer(binary, root, {"TMPDIR": workDir}, "")
+        serverInitialize(srv, "", null)
+        serverOpen(srv, uri, "package main\nmethod main() {}\n", 1)
+        if (name == "stdin_closed_mid_frame") {
+            robustSendRaw(srv, "Content-Length: 500\r\n\r\n{\"jsonrpc\":")
+        }
+        os.procCloseStdin(srv["proc"])
+        var st = os.procWait(srv["proc"], 4000)
+        serverClose(srv)
+        if (st["exited"] == false) { return name + ": did not exit on stdin EOF" }
+        return ""
+    }
+    if (name == "signals_term_and_int") {
+        for (sig in [15, 2]) {
+            var srv = startServer(binary, root, {"TMPDIR": workDir}, "")
+            serverInitialize(srv, "", null)
+            os.procSignal(srv["proc"], sig)
+            var st = os.procWait(srv["proc"], 4000)
+            serverClose(srv)
+            if (st["exited"] == false) { return name + ": did not exit on signal " + sig }
+        }
+        return ""
+    }
+    if (name == "watched_files_and_folders") {
+        var srv = startServer(binary, root, {"TMPDIR": workDir}, "")
+        serverInitialize(srv, "", null)
+        serverNotify(srv, "workspace/didChangeWatchedFiles", {"changes": [{"uri": "file:///etc/passwd", "type": 1}, {"uri": "junk", "type": 9}]})
+        serverNotify(srv, "workspace/didChangeWorkspaceFolders", {"event": {"added": [{"uri": "file:///nonexistent", "name": "n"}], "removed": []}})
+        var err = assertAlive(srv, uri, name)
+        serverClose(srv)
+        return err
+    }
+    return "unknown lifecycle_io scenario: " + name
+}

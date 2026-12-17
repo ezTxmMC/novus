@@ -1,0 +1,133 @@
+package abuse
+
+import os
+import path
+import strings
+
+import core
+
+// Memory churn, scaling regression probes and targeted edge-case scenarios + registry/dispatcher.
+
+method isHeavyScenario(string name): bool {
+    if (name == "huge_single_line_5mb_code" || name == "huge_5mb_tokens_one_line") { return true }
+    if (name == "huge_100k_lines" || name == "huge_100k_lines_one_method") { return true }
+    if (name == "scan_of_document_in_root_directory" || name == "dependency_replace_to_huge_directory") { return true }
+    return name == "semantic_tokens_scale_many_locals" || name == "semantic_tokens_scale_long_line" || name == "semantic_tokens_scale_many_methods"
+}
+
+method allAbuseScenarios(): array<string> {
+    return [
+        "before_initialize", "duplicate_initialize", "change_for_unopened_document",
+        "wrong_versions_and_ranges", "burst_didchange_with_cancels", "requests_after_shutdown",
+        "cancel_storm_and_dead_ids", "settings_garbage",
+        "malformed_params_for_every_method", "malformed_message_shapes", "invalid_utf8_and_odd_json_bodies",
+        "root_uri_variants", "uri_variants", "manifest_garbage", "execute_command_variants",
+        "huge_single_line_5mb", "huge_single_line_5mb_code", "huge_5mb_tokens_one_line",
+        "huge_100k_lines", "huge_100k_lines_one_method",
+        "deeply_nested_expressions", "deeply_nested_statements", "deeply_nested_markup",
+        "symlink_cycle_in_workspace", "unreadable_directory_and_files",
+        "deps_missing", "deps_novus_deps_nowhere", "deps_novus_deps_is_a_file",
+        "deps_novus_deps_empty_string", "deps_malformed_dependency_manifest",
+        "deps_dependency_requires_itself_cycle", "deps_dependency_dir_is_symlink_cycle",
+        "deps_replace_points_outside_and_to_files",
+        "many_open_documents", "many_files_in_workspace",
+        "didchange_storm_during_running_check", "shutdown_during_running_check",
+        "shutdown_during_running_deps_fetch", "kill_checker_children_after_exit",
+        "stdin_closed_mid_frame", "stdin_closed_after_open_documents_with_check",
+        "signals_term_and_int", "watched_files_and_folders",
+        "memory_edit_loop", "open_close_churn_memory",
+        "scan_of_document_in_root_directory", "dependency_replace_to_huge_directory",
+        "semantic_tokens_scale_many_locals", "semantic_tokens_scale_long_line", "semantic_tokens_scale_many_methods",
+        "directory_uri_as_document", "completion_items_have_labels_for_unterminated_require"
+    ]
+}
+
+method runScaleMemScenario(string name, string binary, string workDir): string {
+    var root = makeWs(workDir, name)
+    var uri = uriOf(path.join(root, "main.nv"))
+    var srv = startServer(binary, root, {"TMPDIR": workDir}, "")
+    serverInitialize(srv, "", null)
+    var err = ""
+
+    if (name == "memory_edit_loop") {
+        serverOpen(srv, uri, "package main\nmethod main() {\n    var x = 1\n}\n", 1)
+        var r0 = rssKb(srv["pid"])
+        var i = 0
+        while (i < 150) {
+            serverNotify(srv, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 2 + i}, "contentChanges": [{"text": "package main\nmethod main() {\n    var x = " + i + "\n}\n"}]})
+            serverRequest(srv, "textDocument/semanticTokens/full", {"textDocument": {"uri": uri}}, 5.0)
+            i = i + 1
+        }
+        var r1 = rssKb(srv["pid"])
+        if (r0 > 0 && r1 > r0 + 150000) { err = "rss grew from " + r0 + " to " + r1 + " kB" }
+    }
+    if (name == "open_close_churn_memory") {
+        var i = 0
+        while (i < 120) {
+            var u = uriOf(path.join(root, "c" + i + ".nv"))
+            serverOpen(srv, u, "package main\nmethod f() { var a = " + i + " }\n", 1)
+            serverRequest(srv, "textDocument/documentSymbol", {"textDocument": {"uri": u}}, 5.0)
+            serverNotify(srv, "textDocument/didClose", {"textDocument": {"uri": u}})
+            i = i + 1
+        }
+        err = assertAlive(srv, uri, name)
+    }
+    if (name == "directory_uri_as_document") {
+        var dirUri = uriOf(root)
+        serverOpen(srv, dirUri, "package main\nmethod main() {}\n", 1)
+        var r = serverRequest(srv, "textDocument/hover", {"textDocument": {"uri": dirUri}, "position": {"line": 0, "character": 0}}, 5.0)
+        if (r == null || r.has("error")) { err = "directory uri errored" }
+    }
+    if (name == "completion_items_have_labels_for_unterminated_require") {
+        var muri = uriOf(path.join(root, "project.nv"))
+        serverOpen(srv, muri, "project \"a\"\nrequire \"", 1)
+        var r = serverRequest(srv, "textDocument/completion", {"textDocument": {"uri": muri}, "position": {"line": 1, "character": 9}, "context": {"triggerKind": 1}}, 5.0)
+        var probs = []
+        if (r != null && r.has("result")) { checkCompletionInvariants(docSplitLines("project \"a\"\nrequire \""), r["result"], probs) }
+        if (probs.length() > 0) { err = probs[0] }
+    }
+    if (name == "semantic_tokens_scale_many_locals" || name == "semantic_tokens_scale_long_line" || name == "semantic_tokens_scale_many_methods") {
+        var text = "package main\nmethod main() {\n" + strings.repeat("    var v = 1\n", 4000) + "}\n"
+        if (name == "semantic_tokens_scale_long_line") { text = "package main\nmethod main() { " + strings.repeat("a = b; ", 4000) + "}\n" }
+        if (name == "semantic_tokens_scale_many_methods") {
+            var parts = ["package main\n"]
+            var i = 0
+            while (i < 2000) { parts.append("method m" + i + "() { var x = " + i + " }\n"); i = i + 1 }
+            text = parts.join("")
+        }
+        serverOpen(srv, uri, text, 1)
+        var t0 = os.monotonic()
+        var r = serverRequest(srv, "textDocument/semanticTokens/full", {"textDocument": {"uri": uri}}, 5.0)
+        if (r == null || os.monotonic() - t0 > 2.0) { err = "semanticTokens exceeded 2s budget" }
+    }
+    if (name == "scan_of_document_in_root_directory" || name == "dependency_replace_to_huge_directory") {
+        err = "known unbounded directory walk"
+    }
+    serverClose(srv)
+    return err
+}
+
+method dispatchAbuse(string name, string binary, string workDir): string {
+    if (name == "before_initialize" || name == "duplicate_initialize" || name == "change_for_unopened_document" ||
+        name == "wrong_versions_and_ranges" || name == "burst_didchange_with_cancels" || name == "requests_after_shutdown" ||
+        name == "cancel_storm_and_dead_ids" || name == "settings_garbage") {
+        return runProtocolScenario(name, binary, workDir)
+    }
+    if (name == "malformed_params_for_every_method" || name == "malformed_message_shapes" ||
+        name == "invalid_utf8_and_odd_json_bodies" || name == "root_uri_variants" ||
+        name == "uri_variants" || name == "manifest_garbage" || name == "execute_command_variants") {
+        return runMalformedScenario(name, binary, workDir)
+    }
+    if (name.startsWith("huge_") || name.startsWith("deeply_nested_")) {
+        return runInputsScenario(name, binary, workDir)
+    }
+    if (name.startsWith("deps_") || name == "symlink_cycle_in_workspace" || name == "unreadable_directory_and_files") {
+        return runFsDepsScenario(name, binary, workDir)
+    }
+    if (name.startsWith("many_") || name.startsWith("didchange_storm") || name.startsWith("shutdown_during_") ||
+        name == "kill_checker_children_after_exit" || name.startsWith("stdin_closed_") ||
+        name == "signals_term_and_int" || name == "watched_files_and_folders") {
+        return runLifecycleIoScenario(name, binary, workDir)
+    }
+    return runScaleMemScenario(name, binary, workDir)
+}

@@ -1,0 +1,126 @@
+package main
+
+import fmt
+import os
+import strings
+
+import core
+import scen
+
+// Real-editor LSP simulation runner written in Novus (replaces editor_sim/*.py).
+// Usage: novusc run test/lsp/tools/editor_sim/run.nv [filter...]
+
+method allScenarioNames(): array<string> {
+    return [
+        "flow-vscode", "flow-nvim", "flow-helix",
+        "lifecycle-before-initialize", "lifecycle-exit-codes", "lifecycle-after-shutdown",
+        "lifecycle-error-codes", "lifecycle-transport-shapes", "lifecycle-cancel", "lifecycle-no-initialized",
+        "negotiate-position-encodings", "negotiate-snippets-off", "negotiate-snippets-on",
+        "negotiate-markup-and-labels", "negotiate-flat-symbols", "negotiate-no-server-requests", "negotiate-initialize-shapes",
+        "serverreq-silent-client", "serverreq-error-responses", "serverreq-config-response-shapes",
+        "serverreq-stray-responses", "serverreq-result-omitted-and-slow", "serverreq-config-effects",
+        "serverreq-ids-after-shutdown-and-types", "serverreq-empty-answers-keep-init-options",
+        "documents-incremental-sync-utf16", "documents-incremental-sync-utf8", "documents-lone-cr",
+        "documents-sync-misuse", "documents-diagnostics-timeline",
+        "documents-uri-spellings", "documents-untitled-and-foreign-uris", "documents-nvh-and-manifest",
+        "documents-watched-files", "documents-workspace-folders", "documents-close-races",
+        "shapes-real-sources-utf16", "shapes-real-sources-utf8", "shapes-unicode-multibyte",
+        "shapes-crlf-documents", "typing-simulation-utf16", "typing-simulation-utf8",
+        "async-real-novusc-check-onsave", "async-check-in-folder-with-space", "async-exit-while-check-runs",
+        "async-check-timeout-and-garbage", "async-fetch-ontype-and-quiet-log",
+        "async-request-flood", "async-typing-burst-contentmodified", "async-latency-on-real-project",
+        "known-defects"
+    ]
+}
+
+method runScenarioByName(string name, map<string, object> rep) {
+    if (name == "flow-vscode") { runFullFlow(rep, "vscode"); return }
+    if (name == "flow-nvim") { runFullFlow(rep, "nvim"); return }
+    if (name == "flow-helix") { runFullFlow(rep, "helix"); return }
+    if (name == "lifecycle-before-initialize") { scenBeforeInitialize(rep); return }
+    if (name == "lifecycle-exit-codes") { scenExitCodes(rep); return }
+    if (name == "lifecycle-after-shutdown") { scenAfterShutdown(rep); return }
+    if (name == "lifecycle-error-codes") { scenErrorCodes(rep); return }
+    if (name == "lifecycle-transport-shapes") { scenTransportShapes(rep); return }
+    if (name == "lifecycle-cancel") { scenCancel(rep); return }
+    if (name == "lifecycle-no-initialized") { scenNoInitialized(rep); return }
+    if (name == "negotiate-position-encodings") { scenPositionEncodings(rep); return }
+    if (name == "negotiate-snippets-off") { scenSnippetsOff(rep); return }
+    if (name == "negotiate-snippets-on") { scenSnippetsOn(rep); return }
+    if (name == "negotiate-markup-and-labels") { scenMarkupAndLabels(rep); return }
+    if (name == "negotiate-flat-symbols") { scenFlatSymbols(rep); return }
+    if (name == "negotiate-no-server-requests") { scenNoServerRequests(rep); return }
+    if (name == "negotiate-initialize-shapes") { scenInitializeShapes(rep); return }
+    if (name == "serverreq-silent-client") { scenSilentClient(rep); return }
+    if (name == "serverreq-error-responses") { scenErrorResponses(rep); return }
+    if (name == "serverreq-config-response-shapes") { scenConfigShapes(rep); return }
+    if (name == "serverreq-stray-responses") { scenStrayResponses(rep); return }
+    if (name == "serverreq-result-omitted-and-slow") { scenResultOmittedAndSlow(rep); return }
+    if (name == "serverreq-config-effects") { scenConfigEffects(rep); return }
+    if (name == "serverreq-ids-after-shutdown-and-types") { scenIdsAfterShutdownAndTypes(rep); return }
+    if (name == "serverreq-empty-answers-keep-init-options") { scenEmptyAnswersKeepInitOptions(rep); return }
+    if (name == "documents-incremental-sync-utf16") { runSyncProperty(rep, "utf-16", "\n", "utf-16 LF", 11); runSyncProperty(rep, "utf-16", "\r\n", "utf-16 CRLF", 12); return }
+    if (name == "documents-incremental-sync-utf8") { runSyncProperty(rep, "utf-8", "\n", "utf-8 LF", 21); runSyncProperty(rep, "utf-8", "\r\n", "utf-8 CRLF", 22); return }
+    if (name == "documents-lone-cr") { scenLoneCr(rep); return }
+    if (name == "documents-sync-misuse") { scenSyncMisuse(rep); return }
+    if (name == "documents-diagnostics-timeline") { scenDiagnosticsTimeline(rep); return }
+    if (name == "documents-uri-spellings") { scenUriSpellings(rep); return }
+    if (name == "documents-untitled-and-foreign-uris") { scenUntitledAndForeignUris(rep); return }
+    if (name == "documents-nvh-and-manifest") { scenNvhAndManifest(rep); return }
+    if (name == "documents-watched-files") { scenWatchedFiles(rep); return }
+    if (name == "documents-workspace-folders") { scenWorkspaceFolders(rep); return }
+    if (name == "documents-close-races") { scenCloseRaces(rep); return }
+    if (name == "shapes-real-sources-utf16") { scenShapesReal(rep, "utf-16"); return }
+    if (name == "shapes-real-sources-utf8") { scenShapesReal(rep, "utf-8"); return }
+    if (name == "shapes-unicode-multibyte") { scenShapesUnicodeAndCrlf(rep, false); return }
+    if (name == "shapes-crlf-documents") { scenShapesUnicodeAndCrlf(rep, true); return }
+    if (name == "typing-simulation-utf16") { scenTypingSim(rep, "utf-16", 101); return }
+    if (name == "typing-simulation-utf8") { scenTypingSim(rep, "utf-8", 202); return }
+    if (name == "async-real-novusc-check-onsave") { scenRealCheckOnSave(rep); return }
+    if (name == "async-check-in-folder-with-space") { scenCheckSpacePath(rep); return }
+    if (name == "async-exit-while-check-runs") { scenExitWhileCheckRuns(rep); return }
+    if (name == "async-check-timeout-and-garbage") { scenCheckTimeoutAndGarbage(rep); return }
+    if (name == "async-fetch-ontype-and-quiet-log") { scenFetchDepsAndOnTypeAndQuietLog(rep); return }
+    if (name == "async-request-flood") { scenRequestFlood(rep); return }
+    if (name == "async-typing-burst-contentmodified") { scenTypingBurst(rep); return }
+    if (name == "async-latency-on-real-project") { scenLatencyAndLargeDoc(rep); return }
+    if (name == "known-defects") { scenKnownDefects(rep); return }
+}
+
+method matchesFilters(string name, array<string> filters): bool {
+    if (filters.length() == 0) { return true }
+    for (part in filters) {
+        if (name.contains(part)) { return true }
+    }
+    return false
+}
+
+method main(array<string> arguments): integer {
+    var total = 0
+    var failed = 0
+    var totalChecks = 0
+    var totalKnown = 0
+    for (name in allScenarioNames()) {
+        if (matchesFilters(name, arguments) == false) { continue }
+        total = total + 1
+        var rep = newReport(name)
+        var t0 = os.monotonic()
+        try {
+            runScenarioByName(name, rep)
+        } catch (err) {
+            rep["failures"].append("EXCEPTION " + err)
+        }
+        var secs = os.monotonic() - t0
+        totalChecks = totalChecks + rep["checks"]
+        totalKnown = totalKnown + rep["known"].length()
+        var badge = "ok  "
+        if (rep["failures"].length() > 0) { badge = "FAIL"; failed = failed + 1 }
+        println badge + " " + strings.padRight(name, 46) + " " + strings.padLeft("" + rep["checks"], 3) + " checks " + fmt.fixed(secs, 1) + "s"
+        for (f in rep["failures"]) { println "       - " + f }
+        for (k in rep["known"]) { println "       x known defect " + k }
+    }
+    println ""
+    println "" + (total - failed) + "/" + total + " scenarios ok, " + totalChecks + " checks, " + totalKnown + " known defects, " + failed + " failed"
+    if (failed > 0) { return 1 }
+    return 0
+}

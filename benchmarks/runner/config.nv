@@ -1,0 +1,120 @@
+package runner
+
+import os
+import path
+
+// Benchmark catalog, language metadata and toolchain resolution.
+
+final REPEATS = 5
+
+method categories(): array<object> {
+    return [
+        {"id": "runtime", "title": "Runtime & Concurrency", "description": "Process startup time and parallel multi-core OS thread scaling"},
+        {"id": "compute", "title": "Numeric & Compute", "description": "Tight arithmetic loops, recursion, linear algebra, and numerical simulations"},
+        {"id": "memory", "title": "Data Structures & Memory", "description": "Arrays, sorting, hash maps, graphs, and allocation-heavy object workloads"},
+        {"id": "text", "title": "Text & Serialization", "description": "String building, JSON/CSV processing, tokenization, and file word frequency"},
+        {"id": "web", "title": "Web & Templating", "description": "HTML escaping, component rendering, and server-side document assembly"},
+        {"id": "crypto", "title": "Crypto & Hashing", "description": "Cryptographic digests, CRC-32 checksums, and non-cryptographic hashing"}
+    ]
+}
+
+method workloads(): array<object> {
+    return [
+        {"name": "startup", "title": "Process startup", "description": "initialize runtime, print one line, exit", "category": "runtime"},
+        {"name": "threads", "title": "Parallel OS threads", "description": "4 parallel workers summing 100 million arithmetic iterations total", "category": "runtime"},
+        {"name": "fib", "title": "Recursive Fibonacci", "description": "fib(30) - function call overhead, nothing else", "category": "compute"},
+        {"name": "loop", "title": "Integer loop", "description": "10 million iterations of add and modulo", "category": "compute"},
+        {"name": "primes", "title": "Primes by trial division", "description": "counting primes below 200,000", "category": "compute"},
+        {"name": "sieve", "title": "Sieve of Eratosthenes", "description": "boolean sieve counting primes up to 2,000,000", "category": "compute"},
+        {"name": "mandelbrot", "title": "Mandelbrot", "description": "400x400 grid, 50 iterations - floating point", "category": "compute"},
+        {"name": "matmul", "title": "Matrix multiplication", "description": "dense 200x200 floating-point matrix product", "category": "compute"},
+        {"name": "nbody", "title": "n-body", "description": "five planets, one million integration steps - floating point on objects", "category": "compute"},
+        {"name": "spectral", "title": "Spectral norm", "description": "ten power iterations over an implicit 500x500 matrix", "category": "compute"},
+        {"name": "montecarlo", "title": "Monte Carlo pi", "description": "10 million deterministic Park-Miller darts estimating pi", "category": "compute"},
+        {"name": "array", "title": "Dynamic array", "description": "two million appends, then a sum", "category": "memory"},
+        {"name": "sort", "title": "Sorting", "description": "300,000 integers through the standard sort", "category": "memory"},
+        {"name": "map", "title": "Hash map", "description": "300,000 string keys inserted and read back", "category": "memory"},
+        {"name": "objects", "title": "Object allocation", "description": "one million small objects, then a field read", "category": "memory"},
+        {"name": "bintree", "title": "Binary trees", "description": "allocate, walk and discard binary trees up to depth 15", "category": "memory"},
+        {"name": "bfs", "title": "Graph BFS", "description": "breadth-first search over a 150,000-node sparse directed graph", "category": "memory"},
+        {"name": "strings", "title": "String building", "description": "200,000 pieces, then split and join", "category": "text"},
+        {"name": "json", "title": "JSON round-trip", "description": "serialize and parse 20,000 JSON records, sum active scores", "category": "text"},
+        {"name": "csv", "title": "CSV aggregation", "description": "generate, parse and aggregate 100,000 CSV rows by department", "category": "text"},
+        {"name": "wordfreq", "title": "Word frequency", "description": "read a file, count words, rank them", "category": "text"},
+        {"name": "lexer", "title": "Source tokenizer", "description": "tokenize 100,000 lines into identifiers, numbers, strings and operators", "category": "text"},
+        {"name": "html", "title": "HTML escaping & SSR", "description": "escape and render 50,000 HTML cards into one document", "category": "web"},
+        {"name": "ssr_page", "title": "Dashboard SSR", "description": "render a 25,000-row escaped HTML dashboard table with badges and totals", "category": "web"},
+        {"name": "sha256", "title": "SHA-256 hashing", "description": "compute 50,000 SHA-256 hex digests", "category": "crypto"},
+        {"name": "crc32", "title": "CRC-32 checksums", "description": "compute 100,000 IEEE CRC-32 checksums over 128-byte payloads", "category": "crypto"},
+        {"name": "fnv1a", "title": "FNV-1a hashing", "description": "hash 500,000 generated session keys with 64-bit FNV-1a", "category": "crypto"}
+    ]
+}
+
+method languageOrder(): array<string> {
+    return ["novus", "cpp", "rust", "go", "crystal", "java", "node", "python"]
+}
+
+method languageMeta(): map<string, object> {
+    return {
+        "novus": {"ext": "nv", "label": "Novus"},
+        "cpp": {"ext": "cpp", "label": "C++"},
+        "rust": {"ext": "rs", "label": "Rust"},
+        "go": {"ext": "go", "label": "Go"},
+        "crystal": {"ext": "cr", "label": "Crystal"},
+        "java": {"ext": "java", "label": "Java"},
+        "node": {"ext": "js", "label": "Node.js"},
+        "python": {"ext": "py", "label": "Python"}
+    }
+}
+
+method javaClassNames(): map<string, string> {
+    return {
+        "startup": "Startup", "threads": "Threads", "fib": "Fib", "loop": "Loop",
+        "primes": "Primes", "sieve": "Sieve", "mandelbrot": "Mandelbrot", "matmul": "MatMul",
+        "nbody": "NBody", "spectral": "SpectralNorm", "montecarlo": "MonteCarlo",
+        "array": "Arr", "sort": "Sort", "map": "MapB", "objects": "Obj",
+        "bintree": "BinTree", "bfs": "Bfs", "strings": "Str", "json": "JsonB",
+        "csv": "Csv", "wordfreq": "WordFreq", "lexer": "Lexer",
+        "html": "Html", "ssr_page": "SsrPage",
+        "sha256": "Sha256", "crc32": "Crc32", "fnv1a": "Fnv1a"
+    }
+}
+
+method languageDir(string language): string {
+    if (language.startsWith("novus@")) {
+        return "novus"
+    }
+    return language
+}
+
+method resolveRustc(): string {
+    var envRustc = os.env("RUSTC")
+    if (envRustc != "" && os.isFile(envRustc)) {
+        return envRustc
+    }
+    if (os.hasCommand("rustc")) {
+        return "rustc"
+    }
+    var cargoBin = path.join(os.home(), ".cargo", "bin", "rustc")
+    if (os.isFile(cargoBin)) {
+        return cargoBin
+    }
+    var toolchains = os.envOr("RUSTUP_TOOLCHAINS", path.join(os.home(), ".rustup", "toolchains"))
+    if (os.isDir(toolchains)) {
+        for (entry in os.listDir(toolchains)) {
+            var candidate = path.join(toolchains, entry, "bin", "rustc")
+            if (os.isFile(candidate)) {
+                return candidate
+            }
+        }
+    }
+    return ""
+}
+
+method resolveNovusc(string repoRoot): string {
+    var configured = os.env("NOVUSC")
+    if (configured != "") {
+        return configured
+    }
+    return path.join(repoRoot, "build", "novusc")
+}

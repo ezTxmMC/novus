@@ -1,0 +1,141 @@
+package scen
+
+import os
+import path
+import thread
+
+import core
+
+// URI spellings, foreign URIs, .nvh & project.nv, watched files, workspace folders, close races.
+
+method scenUriSpellings(map<string, object> rep) {
+    var base = makeWorkspace("my project äö", {})
+    var sess = startSession("vscode", base, null, {}, true, "default", null)
+    var uri = sessionOpen(sess, "main.nv", MAIN_TEXT, "novus", 1)
+    reportCheck(rep, waitDiag(sess["client"], uri, 3.0, "any") != null, "publishDiagnostics preserves encoded URI")
+    var comp = clientRequest(sess["client"], "textDocument/completion", {"textDocument": {"uri": uri}, "position": {"line": 8, "character": 17}}, false, 10.0)
+    reportCheck(rep, labelsOf(comp).contains("Shape"), "project symbols found with space & umlauts")
+    var defn = clientRequest(sess["client"], "textDocument/definition", {"textDocument": {"uri": uri}, "position": {"line": 8, "character": 17}}, false, 10.0)
+    var shapeUri = fileUri(path.join(base, "geo", "shape.nv"))
+    var matchedUri = false
+    if (defn != null && defn.has("result") && defn["result"] != null) {
+        var res = defn["result"]
+        if (typeOf(res) == "map" && "" + res["uri"] == shapeUri) { matchedUri = true }
+        if (typeOf(res) == "array") {
+            for (loc in res) {
+                if (loc.has("uri") && "" + loc["uri"] == shapeUri) { matchedUri = true }
+                if (loc.has("targetUri") && "" + loc["targetUri"] == shapeUri) { matchedUri = true }
+            }
+        }
+    }
+    reportCheck(rep, matchedUri, "definition uri matches client encoding")
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+}
+
+method scenUntitledAndForeignUris(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var sess = startSession("vscode", root, null, {}, true, "default", null)
+    var c = sess["client"]
+    var uris = ["untitled:Untitled-1", "vscode-userdata:/x/y.nv", "file:///c%3A/Users/a/x.nv", "git:/x.nv?ref"]
+    for (uri in uris) {
+        clientNotify(c, "textDocument/didOpen", {
+            "textDocument": {"uri": uri, "languageId": "novus", "version": 1, "text": "package main\n\nmethod main() {\n    sout\n    var q = (\n}\n"}
+        }, false)
+        reportCheck(rep, waitDiag(c, uri, 3.0, "nonempty") != null, uri + ": diagnostics published")
+        var comp = clientRequest(c, "textDocument/completion", {"textDocument": {"uri": uri}, "position": {"line": 3, "character": 8}}, false, 10.0)
+        reportCheck(rep, labelsOf(comp).contains("sout"), uri + ": snippet completion works")
+        clientNotify(c, "textDocument/didClose", {"textDocument": {"uri": uri}}, false)
+    }
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+}
+
+method scenNvhAndManifest(map<string, object> rep) {
+    var root = makeWorkspace("ws", {"page.nvh": "<h1>" + chr(36) + "{title}</h1>\n<p>hello</p>\n"})
+    var sess = startSession("vscode", root, null, {}, true, "default", null)
+    var c = sess["client"]
+    var uri = sessionOpen(sess, "page.nvh", "", "novus-html", 1)
+    var r1 = clientRequest(c, "textDocument/semanticTokens/full", {"textDocument": {"uri": uri}}, false, 10.0)
+    var r2 = clientRequest(c, "textDocument/documentSymbol", {"textDocument": {"uri": uri}}, false, 10.0)
+    var r3 = clientRequest(c, "textDocument/formatting", {"textDocument": {"uri": uri}, "options": {"tabSize": 2, "insertSpaces": true}}, false, 10.0)
+    reportCheck(rep, r1 != null && r1.has("result") && r2 != null && r2.has("result"), ".nvh semantic tokens and symbols")
+    reportCheck(rep, r3 != null && (r3["result"] == null || (typeOf(r3["result"]) == "array" && r3["result"].length() == 0)), ".nvh formatting no-op")
+    var muri = sessionOpen(sess, "project.nv", "", "novus", 1)
+    clientNotify(c, "textDocument/didChange", {"textDocument": {"uri": muri, "version": 2}, "contentChanges": [{"text": "project \"demo\"\nversion \"x\"\nmain \"nope.nv\"\nrequire\n"}]}, false)
+    reportCheck(rep, waitDiag(c, muri, 3.0, "nonempty") != null, "manifest diagnostics published")
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+}
+
+method scenWatchedFiles(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var sess = startSession("vscode", root, null, {}, true, "default", null)
+    var c = sess["client"]
+    var uri = sessionOpen(sess, "main.nv", "package main\n\nimport geo\n\nmethod main() {\n    var z = 1\n    Ex\n}\n", "novus", 1)
+    var compBefore = clientRequest(c, "textDocument/completion", {"textDocument": {"uri": uri}, "position": {"line": 6, "character": 6}}, false, 10.0)
+    reportCheck(rep, labelsOf(compBefore).contains("Extra") == false, "Extra absent initially")
+    var extra = path.join(root, "geo", "extra.nv")
+    os.writeFile(extra, "package geo\n\ndefine class Extra {\n    string tag\n}\n")
+    clientNotify(c, "workspace/didChangeWatchedFiles", {"changes": [{"uri": fileUri(extra), "type": 1}]}, false)
+    thread.sleep(400)
+    var compAdd = clientRequest(c, "textDocument/completion", {"textDocument": {"uri": uri}, "position": {"line": 6, "character": 6}}, false, 10.0)
+    reportCheck(rep, labelsOf(compAdd).contains("Extra"), "created file indexed after didChangeWatchedFiles")
+    os.remove(extra)
+    clientNotify(c, "workspace/didChangeWatchedFiles", {"changes": [{"uri": fileUri(extra), "type": 3}]}, false)
+    thread.sleep(400)
+    var compDel = clientRequest(c, "textDocument/completion", {"textDocument": {"uri": uri}, "position": {"line": 6, "character": 6}}, false, 10.0)
+    reportCheck(rep, labelsOf(compDel).contains("Extra") == false, "deleted file removed")
+    os.writeFile(extra, "package geo\n\ndefine class ExSilent {\n}\n")
+    thread.sleep(1600)
+    var compSilent = clientRequest(c, "textDocument/completion", {"textDocument": {"uri": uri}, "position": {"line": 6, "character": 6}}, false, 10.0)
+    reportDefect(rep, "D03-new-file-without-watcher", labelsOf(compSilent).contains("ExSilent"), "new file discovered without watcher")
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+}
+
+method scenWorkspaceFolders(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var other = makeWorkspace("other", {
+        "main.nv": "package main\n\nmethod main() {\n}\n",
+        "project.nv": "project \"other\"\nversion \"0.1.0\"\nmain \"main.nv\"\n",
+        "lib/tool.nv": "package lib\n\ndefine class OtherTool {\n}\n"
+    })
+    var sess = startSession("vscode", root, null, {}, true, "default", null)
+    var c = sess["client"]
+    clientNotify(c, "workspace/didChangeWorkspaceFolders", {"event": {"added": [{"uri": fileUri(other), "name": "other"}], "removed": []}}, false)
+    var r1 = clientRequest(c, "workspace/symbol", {"query": "OtherTool"}, false, 10.0)
+    var hasOther = false
+    if (r1 != null && typeOf(r1["result"]) == "array") {
+        for (x in r1["result"]) { if ("" + x["name"] == "OtherTool") { hasOther = true } }
+    }
+    reportCheck(rep, hasOther, "added workspace folder indexed")
+    clientNotify(c, "workspace/didChangeWorkspaceFolders", {"event": {"added": [], "removed": [{"uri": fileUri(other), "name": "other"}]}}, false)
+    var r2 = clientRequest(c, "workspace/symbol", {"query": "OtherTool"}, false, 10.0)
+    var stillThere = false
+    if (r2 != null && typeOf(r2["result"]) == "array") {
+        for (x in r2["result"]) { if ("" + x["name"] == "OtherTool") { stillThere = true } }
+    }
+    reportDefect(rep, "D04-removed-folder-stays", stillThere == false, "removed folder symbols cleared")
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+}
+
+method scenCloseRaces(map<string, object> rep) {
+    var root = makeWorkspace("ws", {})
+    var sess = startSession("vscode", root, null, {}, true, "default", null)
+    var c = sess["client"]
+    var bad = "package main\n\nmethod main() {\n    var x = (\n}\n"
+    var uri = fileUri(path.join(root, "main.nv"))
+    clientNotify(c, "textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "novus", "version": 1, "text": bad}}, false)
+    clientNotify(c, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": bad + "\n"}]}, false)
+    clientNotify(c, "textDocument/didClose", {"textDocument": {"uri": uri}}, false)
+    thread.sleep(600)
+    reportCheck(rep, waitDiag(c, uri, 2.0, "empty") != null, "change then close ends with empty diagnostics")
+    clientNotify(c, "textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "novus", "version": 3, "text": MAIN_TEXT}}, false)
+    clientNotify(c, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 4}, "contentChanges": [{"text": bad}]}, false)
+    thread.sleep(600)
+    reportCheck(rep, waitDiag(c, uri, 3.0, "nonempty") != null, "reopen then break publishes diagnostics")
+    sessionShutdown(sess)
+    sessionClose(sess, rep)
+}

@@ -1,0 +1,34 @@
+package core
+
+// Outgoing JSON-RPC protocol validator for server-to-client messages.
+
+method validateOutgoing(map<string, object> msg): array<string> {
+    var problems = []
+    if (msg.has("jsonrpc") == false || "" + msg["jsonrpc"] != "2.0") {
+        problems.append("missing jsonrpc 2.0")
+    }
+    if (msg.has("method") == false) {
+        if (msg.has("result") == msg.has("error")) { problems.append("response needs exactly one of result/error") }
+        if (msg.has("id") == false) { problems.append("response without id") }
+        return problems
+    }
+    var mname = "" + msg["method"]
+    var params = null
+    if (msg.has("params")) { params = msg["params"] }
+    if (mname == "textDocument/publishDiagnostics") {
+        if (typeOf(params) != "map" || params.has("uri") == false || params.has("diagnostics") == false) {
+            problems.append("publishDiagnostics params")
+        }
+    }
+    if (mname == "workspace/configuration") {
+        if (typeOf(params) != "map" || params.has("items") == false || typeOf(params["items"]) != "array") {
+            problems.append("configuration items")
+        }
+    }
+    if (mname == "client/registerCapability") {
+        if (typeOf(params) != "map" || params.has("registrations") == false || typeOf(params["registrations"]) != "array") {
+            problems.append("registrations")
+        }
+    }
+    return problems
+}

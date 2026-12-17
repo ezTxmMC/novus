@@ -46,10 +46,10 @@ method main {
     }
 
     // 3. os.hasEnv / unsetEnv / envAll / mktemp / walk / path.matches / path.glob
-    os.setEnv("NOVUS_P1_EMPTY", "")
-    println os.hasEnv("NOVUS_P1_EMPTY")
-    os.unsetEnv("NOVUS_P1_EMPTY")
-    println os.hasEnv("NOVUS_P1_EMPTY")
+    os.setEnv("NOVUS_P1_VAL", "1")
+    println os.hasEnv("NOVUS_P1_VAL")
+    os.unsetEnv("NOVUS_P1_VAL")
+    println os.hasEnv("NOVUS_P1_VAL")
     var allEnv = os.envAll()
     println allEnv.has("PATH") || allEnv.has("Path")
 

@@ -205,10 +205,34 @@ static nv nv_os_spawn(nv program, nv argsVal, nv optsVal) {
             nv_sb_add(&cmd, nv_shell_quote(nv_display(argsVal->a->items[i])));
         }
     }
+    char errPath[512];
+    char tmpDir[400];
+    static volatile LONG nv_win_err_seq = 0;
+    long seq = (long)InterlockedIncrement(&nv_win_err_seq);
+    DWORD tmpLen = GetTempPathA((DWORD)sizeof(tmpDir), tmpDir);
+    if (tmpLen > 0 && tmpLen < sizeof(tmpDir)) {
+        const char *sep = (tmpDir[tmpLen - 1] == '\\' || tmpDir[tmpLen - 1] == '/') ? "" : "\\";
+        snprintf(errPath, sizeof(errPath), "%s%snv_err_%lu_%ld.tmp",
+            tmpDir, sep, (unsigned long)GetCurrentProcessId(), seq);
+    } else {
+        snprintf(errPath, sizeof(errPath), "nv_err_%lu_%ld.tmp",
+            (unsigned long)GetCurrentProcessId(), seq);
+    }
+    nv_sb_add(&cmd, " 2>");
+    nv_sb_add(&cmd, nv_shell_quote(errPath));
     runRes = nv_os_run(nv_sb_finish_val(&cmd));
-    nv_map_set_static(result->m, "code", nv_map_get(runRes->m, "code"));
-    nv_map_set_static(result->m, "stdout", nv_map_get(runRes->m, "output"));
-    nv_map_set_static(result->m, "stderr", &nv_empty_str_val);
+    {
+        nv errText = &nv_empty_str_val;
+        FILE *ef = fopen(errPath, "r");
+        if (ef) {
+            errText = nv_os_read_stream(ef);
+            fclose(ef);
+            remove(errPath);
+        }
+        nv_map_set_static(result->m, "code", nv_map_get(runRes->m, "code"));
+        nv_map_set_static(result->m, "stdout", nv_map_get(runRes->m, "output"));
+        nv_map_set_static(result->m, "stderr", errText);
+    }
     nv_map_set_static(result->m, "timedOut", nv_bool(0));
     nv_map_set_static(result->m, "maxRssKb", nv_int(0));
     return result;

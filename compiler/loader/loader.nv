@@ -51,6 +51,9 @@ method sourceFilesIn(string dir): array<string> {
         return out
     }
     for (entry in os.listDir(dir)) {
+        if (entry.endsWith("_test.nv") || entry.startsWith(".novusc_test_runner_")) {
+            continue
+        }
         if (isSourceName(entry)) {
             if (os.isFile(joinPath(dir, entry))) {
                 out.append(entry)

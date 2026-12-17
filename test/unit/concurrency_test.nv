@@ -1,0 +1,81 @@
+package main
+
+import test
+import thread
+
+// Concurrency self-tests: OS threads, virtual threads, async/await, mutex, counters, channels.
+
+method computeSquare(integer value): integer {
+    return value * value
+}
+
+async method asyncDouble(integer value): integer {
+    thread.sleep(2)
+    return value * 2
+}
+
+method bumpCounter(integer ctr, integer times) {
+    var i = 0
+    while (i < times) {
+        thread.add(ctr, 1)
+        i = i + 1
+    }
+}
+
+method produceChannel(integer chan, integer count) {
+    var i = 1
+    while (i <= count) {
+        thread.send(chan, i)
+        i = i + 1
+    }
+    thread.close(chan)
+}
+
+method testOsThreadsAndJoinAll() {
+    var tasks = []
+    var i = 1
+    while (i <= 4) {
+        tasks.append(thread computeSquare(i + 1))
+        i = i + 1
+    }
+    var results = thread.joinAll(tasks)
+    test.assertEqual(results, [4, 9, 16, 25], "thread joinAll order")
+}
+
+method testVirtualThreadsAndAsyncAwait() {
+    var vtask = virtual computeSquare(12)
+    test.assertEqual(await vtask, 144, "virtual thread await")
+    var first = asyncDouble(10)
+    var second = asyncDouble(25)
+    test.assertEqual(await first + await second, 70, "async method await")
+}
+
+method testCounterAndMutex() {
+    var ctr = thread.counter(0)
+    var tasks = [
+        thread bumpCounter(ctr, 500),
+        thread bumpCounter(ctr, 500),
+        thread bumpCounter(ctr, 500)
+    ]
+    thread.joinAll(tasks)
+    test.assertEqual(thread.get(ctr), 1500, "atomic counter across 3 OS threads")
+    var mu = thread.mutex()
+    test.assertTrue(thread.tryLock(mu), "tryLock succeeds")
+    thread.unlock(mu)
+}
+
+method testChannels() {
+    var chan = thread.channel(4)
+    var producer = thread produceChannel(chan, 10)
+    var total = 0
+    while (true) {
+        var val = thread.recv(chan)
+        if (thread.received() == false) {
+            break
+        }
+        total = total + val
+    }
+    await producer
+    test.assertEqual(total, 55, "channel sum 1..10")
+    test.assertTrue(thread.closed(chan), "channel is closed")
+}

@@ -78,12 +78,82 @@ static nv nv_os_run(nv cmd) {
     return result;
 }
 
+#ifndef _WIN32
+typedef struct {
+    char *key;
+    char *val;
+    int unset;
+} NvEnvEdit;
+
+static NvEnvEdit *nv_proc_extract_env(nv optsVal, int *outCount) {
+    *outCount = 0;
+    if (!optsVal || nv_type_of(optsVal) != NV_MAP) {
+        return 0;
+    }
+    nv envVal = nv_map_get(optsVal->m, "env");
+    if (!envVal || nv_type_of(envVal) != NV_MAP || envVal->m->len == 0) {
+        return 0;
+    }
+    NvMap *m = envVal->m;
+    NvEnvEdit *edits = (NvEnvEdit *)calloc((size_t)m->len, sizeof(NvEnvEdit));
+    if (!edits) {
+        nv_error("out of memory");
+    }
+    int n = 0;
+    for (int i = 0; i < m->len; i++) {
+        edits[n].key = strdup(m->items[i].key);
+        if (!m->items[i].val || nv_type_of(m->items[i].val) == NV_NULL) {
+            edits[n].unset = 1;
+            edits[n].val = 0;
+        } else {
+            edits[n].unset = 0;
+            edits[n].val = strdup(nv_display(m->items[i].val));
+        }
+        n++;
+    }
+    *outCount = n;
+    return edits;
+}
+
+static void nv_proc_apply_env(const NvEnvEdit *edits, int count) {
+    for (int i = 0; i < count; i++) {
+        if (!edits[i].key) {
+            continue;
+        }
+        if (edits[i].unset) {
+            unsetenv(edits[i].key);
+        } else if (edits[i].val) {
+            setenv(edits[i].key, edits[i].val, 1);
+        }
+    }
+}
+
+static void nv_proc_free_env(NvEnvEdit *edits, int count) {
+    if (!edits) {
+        return;
+    }
+    for (int i = 0; i < count; i++) {
+        free(edits[i].key);
+        free(edits[i].val);
+    }
+    free(edits);
+}
+
+static long long nv_rusage_max_rss_kb(const struct rusage *ru) {
+#ifdef __APPLE__
+    return (long long)(ru->ru_maxrss / 1024);
+#else
+    return (long long)ru->ru_maxrss;
+#endif
+}
+#endif
+
 /* Non-shell subprocess execution: `os.spawn(program, args, opts)`.
- * opts may include: "stdin" (string), "cwd" (string), "timeoutMs" (integer).
- * Returns {code, stdout, stderr, timedOut}. */
+ * opts may include: "stdin" (string), "cwd" (string), "timeoutMs" (integer), "env" (map).
+ * Returns {code, stdout, stderr, timedOut, maxRssKb}. */
 static nv nv_os_spawn(nv program, nv argsVal, nv optsVal) {
     const char *prog = nv_display(program);
-    nv result = nv_map_val_cap(4);
+    nv result = nv_map_val_cap(5);
 #ifdef _WIN32
     NvSb cmd;
     int i;
@@ -102,6 +172,7 @@ static nv nv_os_spawn(nv program, nv argsVal, nv optsVal) {
     nv_map_set_static(result->m, "stdout", nv_map_get(runRes->m, "output"));
     nv_map_set_static(result->m, "stderr", &nv_empty_str_val);
     nv_map_set_static(result->m, "timedOut", nv_bool(0));
+    nv_map_set_static(result->m, "maxRssKb", nv_int(0));
     return result;
 #else
     int argc = (argsVal && nv_type_of(argsVal) == NV_ARR) ? argsVal->a->len : 0;
@@ -109,6 +180,8 @@ static nv nv_os_spawn(nv program, nv argsVal, nv optsVal) {
     int stdinLen = 0;
     const char *cwdPath = 0;
     long long timeoutMs = 0;
+    int envCount = 0;
+    NvEnvEdit *envEdits = nv_proc_extract_env(optsVal, &envCount);
     int inPipe[2] = {-1, -1};
     int outPipe[2] = {-1, -1};
     int errPipe[2] = {-1, -1};
@@ -131,6 +204,7 @@ static nv nv_os_spawn(nv program, nv argsVal, nv optsVal) {
     }
     argv = (char **)malloc(sizeof(char *) * (size_t)(argc + 2));
     if (!argv) {
+        nv_proc_free_env(envEdits, envCount);
         nv_error("out of memory");
     }
     argv[0] = (char *)prog;
@@ -143,6 +217,7 @@ static nv nv_os_spawn(nv program, nv argsVal, nv optsVal) {
         if (outPipe[0] >= 0) { close(outPipe[0]); close(outPipe[1]); }
         if (errPipe[0] >= 0) { close(errPipe[0]); close(errPipe[1]); }
         free(argv);
+        nv_proc_free_env(envEdits, envCount);
         nv_error("os.spawn: pipe failed");
     }
     fflush(stdout);
@@ -164,6 +239,7 @@ static nv nv_os_spawn(nv program, nv argsVal, nv optsVal) {
         dup2(errPipe[1], STDERR_FILENO);
         close(outPipe[0]); close(outPipe[1]);
         close(errPipe[0]); close(errPipe[1]);
+        nv_proc_apply_env(envEdits, envCount);
         if (cwdPath && chdir(cwdPath) != 0) {
             _exit(126);
         }
@@ -171,6 +247,7 @@ static nv nv_os_spawn(nv program, nv argsVal, nv optsVal) {
         _exit(127);
     }
     free(argv);
+    nv_proc_free_env(envEdits, envCount);
     if (inPipe[0] >= 0) { close(inPipe[0]); }
     close(outPipe[1]);
     close(errPipe[1]);
@@ -182,6 +259,7 @@ static nv nv_os_spawn(nv program, nv argsVal, nv optsVal) {
         nv_map_set_static(result->m, "stdout", &nv_empty_str_val);
         nv_map_set_static(result->m, "stderr", nv_str("fork failed"));
         nv_map_set_static(result->m, "timedOut", nv_bool(0));
+        nv_map_set_static(result->m, "maxRssKb", nv_int(0));
         return result;
     }
     {
@@ -266,11 +344,14 @@ static nv nv_os_spawn(nv program, nv argsVal, nv optsVal) {
         if (inPipe[1] >= 0) { close(inPipe[1]); }
         close(outPipe[0]);
         close(errPipe[0]);
-        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        struct rusage ru;
+        memset(&ru, 0, sizeof(ru));
+        while (wait4(pid, &status, 0, &ru) < 0 && errno == EINTR) {}
         nv_map_set_static(result->m, "code", nv_int(timedOut ? -1 : nv_exit_status(status)));
         nv_map_set_static(result->m, "stdout", nv_sb_finish_val(&outSb));
         nv_map_set_static(result->m, "stderr", nv_sb_finish_val(&errSb));
         nv_map_set_static(result->m, "timedOut", nv_bool(timedOut));
+        nv_map_set_static(result->m, "maxRssKb", nv_int(nv_rusage_max_rss_kb(&ru)));
     }
     return result;
 #endif

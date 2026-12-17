@@ -1,0 +1,52 @@
+package main
+
+import cli
+import config
+import properties
+import test
+import time
+import toml
+import yaml
+
+// Configuration formats (TOML, YAML, properties), CLI parsing and time self-tests.
+
+method testTomlAndYaml() {
+    var doc = toml.parse("title = \"novus\"\n[server]\nport = 8080\ntls = true\n")
+    test.assertEqual(doc["title"], "novus", "toml root string")
+    test.assertEqual(doc["server"]["port"], 8080, "toml nested int")
+    test.assertTrue(doc["server"]["tls"], "toml nested bool")
+    var ydoc = yaml.parse("name: novus\nitems:\n  - one\n  - two\n")
+    test.assertEqual(ydoc["name"], "novus", "yaml scalar")
+    test.assertEqual(ydoc["items"], ["one", "two"], "yaml list")
+}
+
+method testPropertiesAndConfig() {
+    var props = properties.parse("host=localhost\nport=9000\n")
+    test.assertEqual(props["host"], "localhost", "properties host")
+    test.assertEqual(props["port"], "9000", "properties port")
+    var parsed = config.parse("[db]\nname = \"main\"\n", "toml")
+    test.assertEqual(config.get(parsed, "db.name", "none"), "main", "config.get nested")
+    test.assertEqual(config.get(parsed, "db.missing", "fallback"), "fallback", "config.get fallback")
+}
+
+method testCliParsing() {
+    var parsed = cli.parse(["input.nv", "--port", "8080", "--verbose"])
+    test.assertEqual(cli.option(parsed, "port", "80"), "8080", "cli.option")
+    test.assertTrue(cli.flag(parsed, "verbose"), "cli.flag")
+    test.assertEqual(cli.argument(parsed, 0, ""), "input.nv", "cli.argument")
+    var app = cli.app("demo", "demo tool")
+    app.flag("v", "verbose", "verbose output")
+    app.option("p", "port", "80", "listen port")
+    var res = app.parseArgs(["--verbose", "--port", "9090", "run.nv"])
+    test.assertTrue(res["flags"]["verbose"], "cli.app flag")
+    test.assertEqual(res["opts"]["port"], "9090", "cli.app option")
+    test.assertEqual(res["args"], ["run.nv"], "cli.app positionals")
+}
+
+method testTimeModule() {
+    var ts = time.parseIso("2026-06-15T12:30:45Z")
+    test.assertGreater(ts, 1700000000, "parseIso unix timestamp")
+    test.assertEqual(time.iso(ts), "2026-06-15T12:30:45Z", "time.iso round-trip")
+    test.assertEqual(time.duration(3661), "1h 1m", "time.duration positive")
+    test.assertEqual(time.duration(0 - 65), "-1m 5s", "time.duration negative")
+}

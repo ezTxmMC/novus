@@ -127,7 +127,7 @@ novusc emit [file.nv] [-o out.c]   write the generated C (single file, runtime i
 novusc check [file.nv] [--offline] parse and analyze only (starts no C compiler)
 novusc fmt [--check] [paths...]    format .nv files via novus-lsp
 novusc lint [paths...]             run Pureline & semantic lints via novus-lsp
-novusc test [dir | file.nv]        discover and run *_test.nv files
+novusc test [options] [paths...]   discover and run *_test.nv / test_*.nv tests (-k, -v, -j, --list, --json)
 novusc watch [file.nv] [args...]   re-run automatically on file changes
 novusc update [module]             re-fetch all (or one) project.nv dependencies
 novusc upgrade [options] [tag]     self-update novusc (and novus-lsp)
@@ -735,7 +735,7 @@ implemented by the C runtime, everything else is plain Novus you can read.
 | [csv](std/csv.nv) | `parse`/`parseWith`, `stringify`/`stringifyWith` |
 | [io](std/io.nv) | `readLine`, `readAll`, `readLines`, `readBytes(n)` (exactly n bytes, NUL safe - protocol framing), `eof` (both block a virtual thread's carrier: read on an OS `thread`), `write`, `writeErr`, `flush`, `prompt` |
 | [unicode](std/unicode.nv) | UTF-8 text and UTF-16 positions: `utf16Length`, `byteToUtf16`, `utf16ToByte`, `codePointAt`, `fromCodePoint`, `isValidUtf8`, `charLength` |
-| [test](std/test.nv) | `assert`, `assertEqual`, `report` |
+| [test](std/test.nv) | `assert`, `assertTrue`/`assertFalse`, `assertEqual`/`assertNotEqual` (deep equality for arrays/maps), `assertNull`/`assertNotNull`, `assertContains`/`assertStartsWith`/`assertEndsWith`, `assertGreater`/`assertLess`/`assertNear`, `assertThrows`/`assertThrowsContaining`, `suite`, `skip`, `tempDir`, `report` |
 | [toml](std/toml.nv) | `.toml` files: `parse`, `parseOr`, `isValid`, `errorOf`, `stringify`, `load`, `save` (tables, arrays of tables, inline tables, all string and number forms) |
 | [yaml](std/yaml.nv) | `.yaml`/`.yml` files: the same functions - block and flow collections, quoted and block scalars (`\|`, `>`), comments; no anchors or multiple documents |
 | [properties](std/properties.nv) | `.properties`/`.cfg`/`.ini` files: `parse` (flat, `[section]` prefixes keys), `sections`, `stringify`, `stringifySections`, `load`, `loadSections`, `save` |
@@ -936,7 +936,8 @@ make examples                    # run all 258
 ## Tests
 
 ```sh
-make test              # golden tests, examples and the self-hosting ladder
+make test              # Novus unit tests (`novusc test`), golden tests, examples and the self-hosting ladder
+make novus-test        # only the Novus self-tests under test/unit/ via `novusc test -j 4`
 test/run_tests.sh      # only the golden tests (filter: test/run_tests.sh classes)
 test/run_examples.sh   # only the examples (filter: test/run_examples.sh maps)
 make lsp-test          # novus-lsp: lint, golden cases, protocol scenarios, corpus, snippets

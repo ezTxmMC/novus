@@ -9,7 +9,8 @@
 #include "nv_shell.h"   /* shell quoting */
 #include "nv_os_stat.h" /* file times, realpath, symlinks (needs nv_path.h) */
 #include "nv_os_fs.h"   /* files and directories */
-#include "nv_os_proc.h" /* os.output, os.run */
+#include "nv_os_proc.h" /* os.output, os.run, os.spawn */
+#include "nv_os_pipe.h" /* interactive child process pipes */
 
 static nv nv_os_set_env(nv name, nv value) {
 #ifdef _WIN32

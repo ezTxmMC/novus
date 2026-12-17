@@ -1,0 +1,173 @@
+package tester
+
+import arrays
+import os
+import path
+
+// Discovery and static method inspection for `novusc test`.
+
+method isSkippedDir(string name): bool {
+    if (name == ".git" || name == "build" || name == "dist" || name == "node_modules") {
+        return true
+    }
+    return name == ".cache" || name == "bootstrap" || name == "snapshot"
+}
+
+method isTestFileName(string name): bool {
+    if (name.startsWith(".novusc_test_runner_") || name.endsWith(".nv") == false) {
+        return false
+    }
+    return name.endsWith("_test.nv") || name.startsWith("test_")
+}
+
+method walkTests(string target, array<string> out) {
+    if (os.isFile(target)) {
+        if (target.endsWith(".nv")) {
+            out.append(target)
+        }
+        return
+    }
+    if (os.isDir(target) == false) {
+        return
+    }
+    for (entry in os.listDir(target)) {
+        if (isSkippedDir(entry)) {
+            continue
+        }
+        var full = path.join(target, entry)
+        if (os.isDir(full)) {
+            walkTests(full, out)
+            continue
+        }
+        if (isTestFileName(entry)) {
+            out.append(full)
+        }
+    }
+}
+
+method discoverTestFiles(array<string> targets): array<string> {
+    var out = []
+    for (target in targets) {
+        walkTests(target, out)
+    }
+    return arrays.sort(out)
+}
+
+method stripLineComment(string line): string {
+    var inStr = false
+    var i = 0
+    while (i < line.length()) {
+        var ch = line.charAt(i)
+        if (inStr) {
+            if (ch == "\\") { i = i + 2; continue }
+            if (ch == "\"") { inStr = false }
+            i = i + 1
+            continue
+        }
+        if (ch == "\"") { inStr = true; i = i + 1; continue }
+        if (ch == "/" && i + 1 < line.length() && line.charAt(i + 1) == "/") {
+            return line.substring(0, i)
+        }
+        i = i + 1
+    }
+    return line
+}
+
+method braceDelta(string code): integer {
+    var delta = 0
+    var inStr = false
+    var i = 0
+    while (i < code.length()) {
+        var ch = code.charAt(i)
+        if (inStr) {
+            if (ch == "\\") { i = i + 2; continue }
+            if (ch == "\"") { inStr = false }
+            i = i + 1
+            continue
+        }
+        if (ch == "\"") { inStr = true; i = i + 1; continue }
+        if (ch == "{") { delta = delta + 1 }
+        if (ch == "}") { delta = delta - 1 }
+        i = i + 1
+    }
+    return delta
+}
+
+method parseMethodDeclName(string trimmed): string {
+    if (trimmed.startsWith("method ") == false) {
+        return ""
+    }
+    var rest = trimmed.substring(7, trimmed.length()).trim()
+    var i = 0
+    while (i < rest.length()) {
+        var ch = rest.charAt(i)
+        var ok = (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9") || ch == "_"
+        if (ok == false) {
+            break
+        }
+        i = i + 1
+    }
+    if (i == 0) {
+        return ""
+    }
+    var name = rest.substring(0, i)
+    var after = rest.substring(i, rest.length()).trim()
+    if (name == "main") {
+        return "main"
+    }
+    if (after.startsWith("()") || after.startsWith("{")) {
+        return name
+    }
+    return ""
+}
+
+method isTestMethodName(string name): bool {
+    if (name.startsWith("test_") && name.length() > 5) {
+        return true
+    }
+    if (name.startsWith("test") && name.length() > 4) {
+        var ch = name.charAt(4)
+        return ch >= "A" && ch <= "Z"
+    }
+    return false
+}
+
+method inspectTestFile(string filePath): map<string, object> {
+    var text = os.readFile(filePath).replace("\r\n", "\n")
+    var tests = []
+    var hooks = {}
+    var hasMain = false
+    var hasTestImport = false
+    var hasOsImport = false
+    var pkgName = ""
+    var depth = 0
+    for (rawLine in text.split("\n")) {
+        var code = stripLineComment(rawLine)
+        var trimmed = code.trim()
+        if (depth == 0) {
+            if (trimmed.startsWith("package ")) {
+                pkgName = trimmed.substring(8, trimmed.length()).trim()
+            }
+            if (trimmed == "import test") { hasTestImport = true }
+            if (trimmed == "import os") { hasOsImport = true }
+            var name = parseMethodDeclName(trimmed)
+            if (name == "main") { hasMain = true }
+            if (name == "beforeAll" || name == "afterAll" || name == "beforeEach" || name == "afterEach") {
+                hooks[name] = true
+            }
+            if (isTestMethodName(name)) {
+                tests.append(name)
+            }
+        }
+        depth = depth + braceDelta(code)
+        if (depth < 0) { depth = 0 }
+    }
+    return {
+        "hasMain": hasMain,
+        "tests": tests,
+        "hooks": hooks,
+        "hasTestImport": hasTestImport,
+        "hasOsImport": hasOsImport,
+        "pkgName": pkgName
+    }
+}

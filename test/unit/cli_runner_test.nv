@@ -1,0 +1,107 @@
+package main
+
+import json
+import os
+import path
+import test
+
+// End-to-end integration tests for the `novusc` CLI and `novusc test` runner itself.
+
+method novuscBin(): string {
+    var envBin = os.env("NOVUSC")
+    if (envBin != "" && os.isFile(envBin)) {
+        return envBin
+    }
+    var local = path.join(os.cwd(), "build", "novusc")
+    if (os.isFile(local)) {
+        return local
+    }
+    return "novusc"
+}
+
+method testCliEvalAndVersion() {
+    var bin = novuscBin()
+    var ver = os.spawn(bin, ["version"])
+    test.assertEqual(ver["code"], 0, "version exit code")
+    test.assertStartsWith(("" + ver["stdout"]).trim(), "novusc ", "version prefix")
+    var ev = os.spawn(bin, ["-e", "println 6 * 7"])
+    test.assertEqual(ev["code"], 0, "-e exit code")
+    test.assertEqual(("" + ev["stdout"]).trim(), "42", "-e output")
+    var up = os.spawn(bin, ["upgrade", "--help"])
+    test.assertEqual(up["code"], 0, "upgrade --help exit code")
+    test.assertContains("" + up["stdout"], "--from-source", "upgrade help mentions --from-source")
+}
+
+method testProjectTestingWithAutoHarness() {
+    var bin = novuscBin()
+    var dir = test.tempDir("nv-proj-test")
+    os.mkdir(path.join(dir, "calc"))
+    os.writeFile(path.join(dir, "project.nv"), "project \"example.com/demo\"\nmain \"main.nv\"\n")
+    os.writeFile(path.join(dir, "main.nv"), "package main\nimport calc\nmethod main { println add(2, 3) }\n")
+    os.writeFile(path.join(dir, "calc", "ops.nv"), "package calc\nmethod add(integer a, integer b): integer { return a + b }\n")
+    os.writeFile(path.join(dir, "calc", "ops_test.nv"),
+        "package calc\nimport test\n" +
+        "var hooks = []\n" +
+        "method beforeAll() { hooks.append(\"ba\") }\n" +
+        "method beforeEach() { hooks.append(\"be\") }\n" +
+        "method testAdd() { test.assertEqual(add(20, 22), 42, \"add\") }\n" +
+        "method testHooksOrder() { test.assertEqual(hooks.length(), 3, \"beforeAll + 2x beforeEach\") }\n")
+    // Production build must ignore calc/ops_test.nv cleanly!
+    var built = os.spawnWith(bin, ["run"], {"cwd": dir})
+    test.assertEqual(built["code"], 0, "project run ignores *_test.nv")
+    test.assertEqual(("" + built["stdout"]).trim(), "5", "project run output")
+    // novusc test --list
+    var listed = os.spawnWith(bin, ["test", "--list"], {"cwd": dir})
+    test.assertEqual(listed["code"], 0, "test --list exit 0")
+    test.assertContains("" + listed["stdout"], "testAdd", "list discovers testAdd")
+    // novusc test --json
+    var ran = os.spawnWith(bin, ["test", "--json"], {"cwd": dir})
+    test.assertEqual(ran["code"], 0, "project test passes")
+    var report = json.parse("" + ran["stdout"])
+    test.assertEqual(report["passed"], 1, "json report passed count")
+    test.assertEqual(report["failed"], 0, "json report failed count")
+    // novusc test --filter
+    var filtered = os.spawnWith(bin, ["test", "--filter", "testAdd", "--verbose"], {"cwd": dir})
+    test.assertEqual(filtered["code"], 0, "filtered test passes")
+    test.assertContains("" + filtered["stdout"], "PASS testAdd", "filtered ran testAdd")
+    // Failing test must exit 1
+    os.writeFile(path.join(dir, "broken_test.nv"),
+        "package main\nimport test\nmethod testFail() { test.assertEqual(1, 2, \"boom\") }\n")
+    var failing = os.spawnWith(bin, ["test", "broken_test.nv"], {"cwd": dir})
+    test.assertEqual(failing["code"], 1, "failing test exits 1")
+    os.removeAll(dir)
+}
+
+method testNovuscUpdateCommand() {
+    if (os.platform() == "windows") {
+        test.skip("git file:// update test on POSIX")
+        return
+    }
+    var bin = novuscBin()
+    var dir = test.tempDir("nv-update-test")
+    var repo = path.join(dir, "repo")
+    var app = path.join(dir, "app")
+    var deps = path.join(dir, "deps")
+    os.mkdir(repo)
+    os.mkdir(app)
+    os.mkdir(deps)
+    os.spawnWith("git", ["init", "-q"], {"cwd": repo})
+    os.spawnWith("git", ["config", "user.email", "t@example.com"], {"cwd": repo})
+    os.spawnWith("git", ["config", "user.name", "Test"], {"cwd": repo})
+    os.writeFile(path.join(repo, "project.nv"), "project \"file://local/m\"\nlib \"lib.nv\"\n")
+    os.writeFile(path.join(repo, "lib.nv"), "package lib\nmethod ver(): string { return \"v1\" }\n")
+    os.spawnWith("git", ["add", "."], {"cwd": repo})
+    os.spawnWith("git", ["commit", "-q", "-m", "v1"], {"cwd": repo})
+    os.writeFile(path.join(app, "project.nv"), "project \"example.com/a\"\nmain \"main.nv\"\nrequire \"file://" + repo + "\" \"latest\"\n")
+    os.writeFile(path.join(app, "main.nv"), "package main\nimport \"file://" + repo + "\"\nmethod main { println ver() }\n")
+    var r1 = os.spawnWith(bin, ["run"], {"cwd": app, "env": {"NOVUS_DEPS": deps}})
+    test.assertEqual(("" + r1["stdout"]).trim(), "v1", "initial fetched version v1")
+    os.writeFile(path.join(repo, "lib.nv"), "package lib\nmethod ver(): string { return \"v2\" }\n")
+    os.spawnWith("git", ["add", "."], {"cwd": repo})
+    os.spawnWith("git", ["commit", "-q", "-m", "v2"], {"cwd": repo})
+    var upd = os.spawnWith(bin, ["update"], {"cwd": app, "env": {"NOVUS_DEPS": deps}})
+    test.assertEqual(upd["code"], 0, "novusc update exits 0")
+    var r2 = os.spawnWith(bin, ["run"], {"cwd": app, "env": {"NOVUS_DEPS": deps}})
+    test.assertEqual(("" + r2["stdout"]).trim(), "v2", "updated fetched version v2")
+    os.removeAll(dir)
+}

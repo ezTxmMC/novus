@@ -1,0 +1,86 @@
+package main
+
+import io
+import os
+import path
+import test
+
+// System, filesystem, subprocess spawn, interactive pipes and streaming I/O self-tests.
+
+method testOsFilesWalkAndPath() {
+    var dir = test.tempDir("nv-unit-fs")
+    var sub = path.join(dir, "sub")
+    os.mkdir(sub)
+    var first = path.join(dir, "a.nv")
+    var second = path.join(sub, "b.nv")
+    os.writeFile(first, "hello")
+    os.appendFile(first, " world")
+    os.writeFile(second, "nested")
+    test.assertEqual(os.readFile(first), "hello world", "write + append + read")
+    var walked = os.walk(dir)
+    test.assertEqual(walked.length(), 2, "os.walk file count")
+    test.assertTrue(path.matches("*.nv", "main.nv"), "path.matches glob")
+    test.assertFalse(path.matches("*.nv", "main.txt"), "path.matches non-match")
+    var found = path.glob(dir, "*.nv")
+    test.assertEqual(found.length(), 1, "path.glob top-level .nv")
+    test.assertTrue(os.exePath().length() > 0, "os.exePath non-empty")
+    os.removeAll(dir)
+}
+
+method testOsEnvHelpers() {
+    var key = "NV_UNIT_TEST_VAR_" + os.pid()
+    test.assertFalse(os.hasEnv(key), "env absent initially")
+    test.assertTrue(os.setEnv(key, "ok"), "setEnv")
+    test.assertTrue(os.hasEnv(key), "hasEnv true")
+    test.assertEqual(os.env(key), "ok", "env value")
+    test.assertTrue(os.unsetEnv(key), "unsetEnv")
+    test.assertFalse(os.hasEnv(key), "env absent after unset")
+}
+
+method testStreamingFileIo() {
+    var dir = test.tempDir("nv-unit-io")
+    var file = path.join(dir, "stream.txt")
+    var writer = io.open(file, "wb")
+    test.assertGreater(writer, 0, "io.open write")
+    io.writeTo(writer, "alpha\nbeta\ngamma\n")
+    io.flushFile(writer)
+    io.close(writer)
+    var reader = io.open(file, "rb")
+    test.assertEqual(io.readLineFrom(reader), "alpha", "readLineFrom 1")
+    test.assertEqual(io.readLineFrom(reader), "beta", "readLineFrom 2")
+    test.assertEqual(io.readChunk(reader, 64), "gamma\n", "readChunk remainder")
+    io.close(reader)
+    os.removeAll(dir)
+}
+
+method testOsSpawnWithEnvAndRss() {
+    if (os.platform() == "windows") {
+        test.skip("POSIX shell test")
+        return
+    }
+    var res = os.spawnWith("sh", ["-c", "echo $NV_SPAWN_A:$NV_SPAWN_B"], {
+        "env": {"NV_SPAWN_A": "yes", "NV_SPAWN_B": null}
+    })
+    test.assertEqual(res["code"], 0, "spawn exit 0")
+    test.assertEqual(("" + res["stdout"]).trim(), "yes:", "spawn env override & unset")
+    test.assertGreater(res["maxRssKb"], 0, "spawn reports maxRssKb")
+    var piped = os.spawnWith("cat", [], {"stdin": "roundtrip-data"})
+    test.assertEqual(piped["stdout"], "roundtrip-data", "spawn stdin -> stdout")
+}
+
+method testInteractiveProcPipes() {
+    if (os.platform() == "windows") {
+        test.skip("POSIX interactive pipe test")
+        return
+    }
+    var handle = os.procStart("cat", [], {})
+    test.assertGreater(os.procPid(handle), 0, "procStart valid pid")
+    test.assertTrue(os.procWrite(handle, "first\nsecond\n"), "procWrite")
+    test.assertEqual(os.procReadLine(handle, 2000), "first\n", "procReadLine")
+    test.assertEqual(os.procReadExact(handle, 7, 2000), "second\n", "procReadExact")
+    os.procCloseStdin(handle)
+    var done = os.procWait(handle, 2000)
+    test.assertTrue(done["exited"], "proc exited cleanly")
+    test.assertEqual(done["code"], 0, "proc exit code 0")
+    os.procClose(handle)
+}

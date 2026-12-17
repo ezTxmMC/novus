@@ -1,6 +1,7 @@
 package main
 
 import driver
+import tester
 import updater
 
 // novusc - the Novus compiler driver.

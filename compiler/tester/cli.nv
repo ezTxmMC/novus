@@ -1,0 +1,138 @@
+package tester
+
+import io
+import term
+
+// CLI parsing and output formatting for `novusc test`.
+
+private final DEFAULT_TIMEOUT_MS = 60000
+
+method printTestUsage() {
+    println "usage: novusc test [options] [paths...]"
+    println ""
+    println "Discovers and runs *_test.nv and test_*.nv files."
+    println "Files without `method main` automatically run every zero-arg `method test*()`."
+    println ""
+    println "options:"
+    println "  -k, --filter <pat>  run only files/test methods matching <pat> (case-insensitive)"
+    println "  -v, --verbose       show per-case details and captured output for passing tests"
+    println "  -x, --fail-fast     stop after the first failing test file"
+    println "  -j, --jobs <n>      run up to <n> test files in parallel (default: 1)"
+    println "  --timeout <ms>      per-test timeout in milliseconds (default: 60000)"
+    println "  --list              list discovered test files and methods without running"
+    println "  --json              emit machine-readable JSON report"
+    println "  -h, --help          show this help"
+}
+
+method parseTestArgs(array<string> arguments): map<string, object> {
+    var opts = {
+        "filter": "", "verbose": false, "failFast": false, "list": false,
+        "json": false, "help": false, "jobs": 1, "timeoutMs": DEFAULT_TIMEOUT_MS,
+        "targets": []
+    }
+    var i = 1
+    while (i < arguments.length()) {
+        var arg = arguments[i]
+        if (arg == "-h" || arg == "--help") { opts["help"] = true; return opts }
+        if (arg == "-v" || arg == "--verbose") { opts["verbose"] = true; i = i + 1; continue }
+        if (arg == "-x" || arg == "--fail-fast") { opts["failFast"] = true; i = i + 1; continue }
+        if (arg == "--list") { opts["list"] = true; i = i + 1; continue }
+        if (arg == "--json") { opts["json"] = true; i = i + 1; continue }
+        if ((arg == "-k" || arg == "--filter") && i + 1 < arguments.length()) {
+            opts["filter"] = arguments[i + 1]
+            i = i + 2
+            continue
+        }
+        if ((arg == "-j" || arg == "--jobs") && i + 1 < arguments.length()) {
+            var count = parseInt(arguments[i + 1])
+            if (count < 1) { count = 1 }
+            opts["jobs"] = count
+            i = i + 2
+            continue
+        }
+        if (arg == "--timeout" && i + 1 < arguments.length()) {
+            var ms = parseInt(arguments[i + 1])
+            if (ms < 100) { ms = 100 }
+            opts["timeoutMs"] = ms
+            i = i + 2
+            continue
+        }
+        if (arg.startsWith("-")) {
+            eprintln "novusc test: unknown option '${arg}'"
+            opts["error"] = true
+            return opts
+        }
+        opts["targets"].append(arg)
+        i = i + 1
+    }
+    if (opts["targets"].length() == 0) {
+        opts["targets"].append(".")
+    }
+    return opts
+}
+
+method fileMatchesFilter(string filePath, map<string, object> info, string filter): bool {
+    if (filter == "") {
+        return true
+    }
+    var needle = filter.toLower()
+    if (filePath.toLower().contains(needle)) {
+        return true
+    }
+    for (name in info["tests"]) {
+        if (("" + name).toLower().contains(needle)) {
+            return true
+        }
+    }
+    return false
+}
+
+method listTests(array<string> files, string filter): integer {
+    var totalFiles = 0
+    var totalMethods = 0
+    for (filePath in files) {
+        var info = inspectTestFile(filePath)
+        if (fileMatchesFilter(filePath, info, filter) == false) {
+            continue
+        }
+        totalFiles = totalFiles + 1
+        println filePath
+        for (name in info["tests"]) {
+            var fnName = "" + name
+            var matches = filter == "" || filePath.toLower().contains(filter.toLower()) || fnName.toLower().contains(filter.toLower())
+            if (matches) {
+                println "  - " + fnName
+                totalMethods = totalMethods + 1
+            }
+        }
+    }
+    println "${totalFiles} file(s), ${totalMethods} test method(s)"
+    return 0
+}
+
+method printTestResult(map<string, object> item, bool verbose, bool useColor) {
+    var ms = parseInt("" + item["elapsedMs"])
+    var filePath = "" + item["file"]
+    var outText = "" + item["stdout"]
+    var errText = "" + item["stderr"]
+    if (item["ok"]) {
+        var badge = "PASS"
+        if (useColor) { badge = term.green("PASS") }
+        println "${badge} ${filePath} (${ms} ms)"
+        if (verbose && outText.trim() != "") {
+            io.write(outText)
+        }
+        return
+    }
+    var badge = "FAIL"
+    if (useColor) { badge = term.red("FAIL") }
+    var exitCode = item["code"]
+    if (item["timedOut"]) {
+        eprintln "${badge} ${filePath} (timed out after ${ms} ms)"
+    }
+    if (item["timedOut"] == false) {
+        eprintln "${badge} ${filePath} (exit code ${exitCode}, ${ms} ms)"
+    }
+    if (outText.trim() != "") { io.write(outText) }
+    if (errText.trim() != "") { io.writeErr(errText) }
+}

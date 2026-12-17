@@ -1,0 +1,64 @@
+package main
+
+import arrays
+import bits
+import bytes
+import crypto
+import hash
+import maps
+import math
+import random
+import test
+import zlib
+
+// Data structures, math, bits/bytes, hashing, crypto, zlib and RNG self-tests.
+
+method testArraysAndMaps() {
+    test.assertEqual(arrays.sort([3, 1, 4, 1, 5]), [1, 1, 3, 4, 5], "arrays.sort")
+    test.assertEqual(arrays.unique(["b", "a", "b", "c", "a"]), ["b", "a", "c"], "arrays.unique")
+    test.assertEqual(arrays.sum([10, 20, 30]), 60, "arrays.sum")
+    test.assertEqual(arrays.chunk([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]], "arrays.chunk")
+    var merged = maps.merge({"a": 1, "b": 2}, {"b": 9, "c": 3})
+    test.assertEqual(merged, {"a": 1, "b": 9, "c": 3}, "maps.merge")
+    test.assertEqual(maps.invert({"x": "1", "y": "2"}), {"1": "x", "2": "y"}, "maps.invert")
+}
+
+method testMathBitsAndBytes() {
+    test.assertEqual(math.gcd(48, 18), 6, "gcd")
+    test.assertEqual(math.lcm(6, 8), 24, "lcm")
+    test.assertTrue(math.isPrime(97), "isPrime true")
+    test.assertFalse(math.isPrime(99), "isPrime false")
+    test.assertEqual(math.clamp(15, 0, 10), 10, "clamp")
+    test.assertEqual(12 & 10, 8, "bitwise and")
+    test.assertEqual(12 | 10, 14, "bitwise or")
+    test.assertEqual(12 ^ 10, 6, "bitwise xor")
+    test.assertEqual(1 << 8, 256, "bitwise shl")
+    test.assertEqual(bits.countOnes(255), 8, "bits.countOnes")
+    test.assertEqual(bits.highestBit(16), 4, "bits.highestBit")
+    test.assertEqual(bytes.size("Novus"), 5, "bytes.size")
+    test.assertEqual(bytes.u8("Novus", 0), 78, "bytes.u8 'N'")
+    test.assertEqual(bytes.slice("Novus", 1, 4), "ovu", "bytes.slice")
+    test.assertTrue(bytes.equal("abc", "abc"), "bytes.equal")
+}
+
+method testHashCryptoAndZlib() {
+    test.assertEqual(hash.crc32("123456789"), 3421780262, "IEEE CRC-32 test vector")
+    test.assertNotEqual(hash.fnv1a("alpha"), hash.fnv1a("beta"), "fnv1a distinct")
+    var digest = crypto.hex(crypto.sha256("abc"))
+    test.assertEqual(digest, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "SHA-256 vector")
+    var sample = "Novus compresses fast and clean! Novus compresses fast and clean!"
+    var deflated = zlib.compress(sample)
+    test.assertEqual(zlib.inflate(deflated), sample, "zlib round-trip")
+    var gz = zlib.gzipCompress(sample)
+    test.assertEqual(zlib.gzipDecompress(gz, 0), sample, "gzip round-trip")
+}
+
+method testDeterministicRandom() {
+    random.seed(12345)
+    var first = random.int(1, 100)
+    var second = random.int(1, 100)
+    random.seed(12345)
+    test.assertEqual(random.int(1, 100), first, "seeded random reproducible 1")
+    test.assertEqual(random.int(1, 100), second, "seeded random reproducible 2")
+    test.assertTrue(first >= 1 && first <= 100, "random.int in bounds")
+}

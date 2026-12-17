@@ -85,12 +85,31 @@ method monotonic(): float native "nv_os_monotonic"              // monotonic sec
 method sleep(integer milliseconds) native "nv_os_sleep"
 method readLine(): string native "nv_read_line"
 
-// Non-shell subprocess execution: returns {code, stdout, stderr, timedOut}.
-// opts may specify "stdin" (string), "cwd" (string), "timeoutMs" (integer).
+// Non-shell subprocess execution: returns {code, stdout, stderr, timedOut, maxRssKb}.
+// opts may specify "stdin" (string), "cwd" (string), "timeoutMs" (integer), "env" (map).
 method spawnWith(string program, array<string> args, map<string, object> opts): map<string, object> native "nv_os_spawn"
 
 method spawn(string program, array<string> args): map<string, object> {
     return spawnWith(program, args, {})
+}
+
+// Interactive child process handles (stdin/stdout/stderr pipes, signals, wait4).
+// opts may specify "cwd" (string), "env" (map; null value unsets key), "stderrPath" (string).
+method procStart(string program, array<string> args, map<string, object> opts): integer native "nv_os_proc_start"
+method procPid(integer handle): integer native "nv_os_proc_pid"
+method procWrite(integer handle, string data): bool native "nv_os_proc_write"
+method procCloseStdin(integer handle): bool native "nv_os_proc_close_stdin"
+method procRead(integer handle, integer maxBytes, integer timeoutMs): string native "nv_os_proc_read"
+method procReadLine(integer handle, integer timeoutMs): string native "nv_os_proc_read_line"
+method procReadExact(integer handle, integer count, integer timeoutMs): string native "nv_os_proc_read_exact"
+method procReadErr(integer handle, integer maxBytes, integer timeoutMs): string native "nv_os_proc_read_err"
+method procEof(integer handle): bool native "nv_os_proc_eof"
+method procSignal(integer handle, integer sig): bool native "nv_os_proc_signal"
+method procWait(integer handle, integer timeoutMs): map<string, object> native "nv_os_proc_wait"
+method procClose(integer handle): bool native "nv_os_proc_close"
+
+method procKill(integer handle): bool {
+    return procSignal(handle, 9)
 }
 
 // Interrupts. catchInterrupt() asks the operating system to raise a flag when

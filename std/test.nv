@@ -1,96 +1,176 @@
 package test
 
 import math
+import os
+import path
 
-// Test helpers: assertions count passes/failures, report() prints a
-// summary and returns the exit code.
+// Testing framework for Novus projects (`novusc test`).
+// Assertions record passes/failures/skips; deepEqual handles nested arrays and maps.
 
 var passed = 0
 var failed = 0
+var skipped = 0
+var currentSuite = ""
+var currentCase = ""
+var caseFailed = false
+var tempSeq = 0
 
 method reset() {
     passed = 0
     failed = 0
+    skipped = 0
+    currentSuite = ""
+    currentCase = ""
+    caseFailed = false
 }
 
-method passedCount(): integer {
-    return passed
+method passedCount(): integer { return passed }
+method failedCount(): integer { return failed }
+method skippedCount(): integer { return skipped }
+method suite(string name) { currentSuite = name }
+method caseHadFailure(): bool { return caseFailed }
+
+method beginCase(string name) {
+    currentCase = name
+    caseFailed = false
 }
 
-method failedCount(): integer {
-    return failed
+method formatLabel(string name): string {
+    if (currentCase != "" && name != "") { return currentCase + " > " + name }
+    if (currentCase != "") { return currentCase }
+    if (currentSuite != "" && name != "") { return currentSuite + " > " + name }
+    return name
+}
+
+method recordFail(string detail) {
+    failed = failed + 1
+    caseFailed = true
+    eprintln "FAIL " + detail
 }
 
 method fail(string name) {
-    failed = failed + 1
-    eprintln "FAIL " + name
+    recordFail(formatLabel(name))
+}
+
+method skip(string reason) {
+    skipped = skipped + 1
+    println "SKIP " + formatLabel(reason)
+}
+
+method deepEqual(object left, object right): bool {
+    var leftType = typeOf(left)
+    var rightType = typeOf(right)
+    if (leftType == "array" && rightType == "array") {
+        if (left.length() != right.length()) { return false }
+        var i = 0
+        while (i < left.length()) {
+            if (deepEqual(left[i], right[i]) == false) { return false }
+            i = i + 1
+        }
+        return true
+    }
+    if (leftType == "map" && rightType == "map") {
+        if (left.length() != right.length()) { return false }
+        for (key in left) {
+            if (right.has(key) == false || deepEqual(left[key], right[key]) == false) { return false }
+        }
+        return true
+    }
+    return left == right
 }
 
 method assert(bool condition, string name) {
-    if (condition) {
-        passed = passed + 1
-        return
-    }
+    if (condition) { passed = passed + 1; return }
     fail(name)
 }
 
+method assertTrue(bool condition, string name) { assert(condition, name) }
+method assertFalse(bool condition, string name) { assert(condition == false, name) }
+
 method assertEqual(object actual, object expected, string name) {
-    if (actual == expected) {
-        passed = passed + 1
-        return
-    }
-    failed = failed + 1
-    eprintln "FAIL " + name + ": expected " + expected + " but got " + actual
+    if (deepEqual(actual, expected)) { passed = passed + 1; return }
+    recordFail(formatLabel(name) + ": expected " + expected + " but got " + actual)
 }
 
 method assertNotEqual(object actual, object unexpected, string name) {
-    if (actual != unexpected) {
-        passed = passed + 1
-        return
-    }
-    failed = failed + 1
-    eprintln "FAIL " + name + ": expected value different from " + unexpected
+    if (deepEqual(actual, unexpected) == false) { passed = passed + 1; return }
+    recordFail(formatLabel(name) + ": expected value different from " + unexpected)
+}
+
+method assertNull(object value, string name) {
+    if (value == null) { passed = passed + 1; return }
+    recordFail(formatLabel(name) + ": expected null but got " + value)
+}
+
+method assertNotNull(object value, string name) {
+    if (value != null) { passed = passed + 1; return }
+    recordFail(formatLabel(name) + ": expected non-null value")
 }
 
 method assertContains(string text, string part, string name) {
-    if (text.contains(part)) {
-        passed = passed + 1
-        return
-    }
-    failed = failed + 1
-    eprintln "FAIL " + name + ": expected '" + text + "' to contain '" + part + "'"
+    if (text.contains(part)) { passed = passed + 1; return }
+    recordFail(formatLabel(name) + ": expected '" + text + "' to contain '" + part + "'")
+}
+
+method assertStartsWith(string text, string prefix, string name) {
+    if (text.startsWith(prefix)) { passed = passed + 1; return }
+    recordFail(formatLabel(name) + ": expected '" + text + "' to start with '" + prefix + "'")
+}
+
+method assertEndsWith(string text, string suffix, string name) {
+    if (text.endsWith(suffix)) { passed = passed + 1; return }
+    recordFail(formatLabel(name) + ": expected '" + text + "' to end with '" + suffix + "'")
+}
+
+method assertGreater(float actual, float threshold, string name) {
+    if (actual > threshold) { passed = passed + 1; return }
+    recordFail(formatLabel(name) + ": expected " + actual + " > " + threshold)
+}
+
+method assertLess(float actual, float threshold, string name) {
+    if (actual < threshold) { passed = passed + 1; return }
+    recordFail(formatLabel(name) + ": expected " + actual + " < " + threshold)
 }
 
 method assertNear(float actual, float expected, float epsilon, string name) {
-    var diff = math.abs(actual - expected)
-    if (diff <= epsilon) {
-        passed = passed + 1
-        return
-    }
-    failed = failed + 1
-    eprintln "FAIL " + name + ": expected " + expected + " (±" + epsilon + ") but got " + actual
+    if (math.abs(actual - expected) <= epsilon) { passed = passed + 1; return }
+    recordFail(formatLabel(name) + ": expected " + expected + " (±" + epsilon + ") but got " + actual)
 }
 
-// Expects `task.run()` to throw an error; passes when it does.
 method assertThrows(object task, string name) {
     var threw = false
-    try {
-        task.run()
-    } catch (_) {
-        threw = true
-    }
-    if (threw) {
-        passed = passed + 1
+    try { task.run() } catch (_) { threw = true }
+    if (threw) { passed = passed + 1; return }
+    recordFail(formatLabel(name) + ": expected an error to be thrown")
+}
+
+method assertThrowsContaining(object task, string expectedPart, string name) {
+    var errText = ""
+    var threw = false
+    try { task.run() } catch (err) { threw = true; errText = "" + err }
+    if (threw && errText.contains(expectedPart)) { passed = passed + 1; return }
+    if (threw == false) {
+        recordFail(formatLabel(name) + ": expected an error containing '" + expectedPart + "'")
         return
     }
-    failed = failed + 1
-    eprintln "FAIL " + name + ": expected an error to be thrown"
+    recordFail(formatLabel(name) + ": error '" + errText + "' did not contain '" + expectedPart + "'")
+}
+
+method tempDir(string prefix): string {
+    tempSeq = tempSeq + 1
+    var dir = path.join(os.temp(), prefix + "-" + os.pid() + "-" + tempSeq)
+    os.removeAll(dir)
+    os.mkdir(dir)
+    return dir
 }
 
 method report(): integer {
-    println "${passed} passed, ${failed} failed"
-    if (failed > 0) {
-        return 1
+    if (skipped > 0) {
+        println "${passed} passed, ${failed} failed, ${skipped} skipped"
     }
+    if (skipped == 0) {
+        println "${passed} passed, ${failed} failed"
+    }
+    if (failed > 0) { return 1 }
     return 0
 }

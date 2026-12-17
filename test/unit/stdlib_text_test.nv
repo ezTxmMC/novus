@@ -1,0 +1,60 @@
+package main
+
+import base64
+import csv
+import json
+import regex
+import strings
+import test
+import unicode
+
+// Text, encoding, regex, unicode, CSV and JSON standard library self-tests.
+
+method testStringsModule() {
+    test.assertEqual(strings.reverse("hello"), "olleh", "ascii reverse")
+    test.assertEqual(strings.reverse("a😀b"), "b😀a", "utf8 reverse")
+    test.assertEqual(strings.lastIndexOf("abracadabra", "abra"), 7, "lastIndexOf")
+    test.assertEqual(strings.trimStart("  hi  "), "hi  ", "trimStart")
+    test.assertEqual(strings.trimEnd("  hi  "), "  hi", "trimEnd")
+    test.assertEqual(strings.replaceFirst("a-b-a", "a", "X"), "X-b-a", "replaceFirst")
+    test.assertEqual(strings.splitN("a:b:c:d", ":", 2), ["a", "b:c:d"], "splitN")
+    test.assertEqual(strings.capitalize("novus"), "Novus", "capitalize")
+}
+
+method testRegexModule() {
+    test.assertTrue(regex.valid("^[a-z]+-[0-9]{2,4}$"), "valid regex")
+    test.assertFalse(regex.valid("[unterminated"), "invalid regex")
+    test.assertTrue(regex.test("[0-9]+", "port=8080"), "regex test")
+    test.assertEqual(regex.find("[0-9]+", "v12.34"), "12", "regex find")
+    test.assertEqual(regex.groups("([a-z]+)=([0-9]+)", "k=99"), ["k=99", "k", "99"], "regex groups")
+    test.assertEqual(regex.findAll("[0-9]+", "a1 b22 c333"), ["1", "22", "333"], "regex findAll")
+    test.assertEqual(regex.replaceAll("[0-9]+", "x1 y2", "#"), "x# y#", "regex replaceAll")
+    test.assertEqual(regex.split("[,; ]+", "one, two;three"), ["one", "two", "three"], "regex split")
+    // Linear-time PikeVM immune to catastrophic backtracking:
+    test.assertFalse(regex.test("^(a+)+$", strings.repeat("a", 28) + "!"), "ReDoS immunity")
+}
+
+method testUnicodeModule() {
+    var sample = "a😀b"
+    test.assertEqual(unicode.utf16Length(sample), 4, "utf16Length with surrogate pair")
+    test.assertEqual(unicode.byteToUtf16(sample, 5), 3, "byteToUtf16 after emoji")
+    test.assertEqual(unicode.utf16ToByte(sample, 3), 5, "utf16ToByte after emoji")
+    test.assertEqual(unicode.codePointAt("😀", 0), 128512, "codePointAt emoji")
+    test.assertEqual(unicode.fromCodePoint(128512), "😀", "fromCodePoint emoji")
+    test.assertTrue(unicode.isValidUtf8(sample), "valid utf8")
+}
+
+method testBase64CsvAndJson() {
+    var encoded = base64.encode("Novus scripting!")
+    test.assertEqual(base64.decode(encoded), "Novus scripting!", "base64 round-trip")
+    var urlEnc = base64.encodeUrl("hello?world/1+2")
+    test.assertEqual(base64.decodeUrl(urlEnc), "hello?world/1+2", "base64url round-trip")
+    var rows = csv.parse("name,score\nAda,99\nGrace,100\n")
+    test.assertEqual(rows.length(), 3, "csv row count")
+    test.assertEqual(rows[1], ["Ada", "99"], "csv row content")
+    var payload = {"lang": "novus", "fast": true, "nums": [1, 2, 3]}
+    var raw = json.stringify(payload)
+    test.assertTrue(json.isValid(raw), "json valid")
+    test.assertEqual(json.parse(raw), payload, "json round-trip")
+    test.assertNull(json.tryParse("{bad json"), "json tryParse returns null")
+}

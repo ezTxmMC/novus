@@ -1,0 +1,118 @@
+package main
+
+import test
+
+// Core Novus language self-tests run via `novusc test`.
+
+define enum Color {
+    RED("red"),
+    GREEN("green"),
+    BLUE("blue")
+
+    private final string label: get
+
+    construct(string label) {
+        this.label = label
+    }
+}
+
+define interface Describable {
+    describe(): string
+}
+
+define class Shape based Describable {
+    private string kind: get
+
+    construct(string kind) {
+        this.kind = kind
+    }
+
+    method describe(): string {
+        return "shape:" + kind
+    }
+}
+
+define class Circle based Shape {
+    private float radius: get, set
+
+    construct(float radius) {
+        this.kind = "circle"
+        this.radius = radius
+    }
+
+    method describe(): string {
+        return "circle:" + radius
+    }
+
+    method scale(float factor): Circle {
+        radius = radius * factor
+        return this
+    }
+}
+
+define class BoomTask {
+    method run() {
+        var nums = [1]
+        var bad = nums[5]
+        println bad
+    }
+}
+
+method testArithmeticAndFloats() {
+    test.assertEqual(6 * 7, 42, "int mul")
+    test.assertEqual(17 % 5, 2, "int mod")
+    test.assertNear(1.0 / 4.0, 0.25, 0.00001, "float div")
+    integer truncated = 3.9
+    test.assertEqual(truncated, 3, "float to int truncation")
+}
+
+method testCollectionsAndDeepEqual() {
+    var nums = [1, 2, 3]
+    nums.append(4)
+    test.assertEqual(nums, [1, 2, 3, 4], "array append")
+    var data = {"a": [1, 2], "b": {"nested": true}}
+    test.assertEqual(data, {"a": [1, 2], "b": {"nested": true}}, "nested map deepEqual")
+    test.assertNotEqual(data, {"a": [1, 3], "b": {"nested": true}}, "nested map diff")
+}
+
+method testClassesInheritanceAndCascades() {
+    var circle = Circle(2.5)
+        ..scale(2.0)
+        ..scale(3.0)
+    test.assertEqual(circle.kind(), "circle", "inherited getter")
+    test.assertNear(circle.radius(), 15.0, 0.0001, "cascaded scale")
+    test.assertEqual(circle.describe(), "circle:15.000000", "polymorphic describe")
+    test.assertEqual(Color.GREEN.label(), "green", "enum field")
+}
+
+method testModernOperators() {
+    var maybe = null
+    var fallback = maybe ?? "default"
+    test.assertEqual(fallback, "default", "null coalescing on null")
+    var present = "ok" ?? "default"
+    test.assertEqual(present, "ok", "null coalescing on value")
+    var absentCircle = null
+    test.assertNull(absentCircle?.kind(), "optional chaining on null")
+    var realCircle = Circle(4.0)
+    test.assertEqual(realCircle?.kind(), "circle", "optional chaining on object")
+    var label = 10 > 5 ? "yes" : "no"
+    test.assertEqual(label, "yes", "ternary true")
+    var sum = 0
+    for (i in 1..5) {
+        sum = sum + i
+    }
+    test.assertEqual(sum, 10, "half-open range 1..5")
+}
+
+method testTryCatchAndAssertThrows() {
+    var caught = ""
+    try {
+        var nums = [1]
+        var bad = nums[9]
+        println bad
+    } catch (err) {
+        caught = "" + err
+    }
+    test.assertTrue(caught.length() > 0, "try/catch captures runtime error")
+    test.assertThrows(BoomTask(), "assertThrows passes on error")
+}

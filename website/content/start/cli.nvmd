@@ -98,9 +98,14 @@ novusc update github.com/you/lib  # re-fetch one dependency
 novusc fmt .                      # format .nv files in place (via novus-lsp)
 novusc fmt --check .              # exit 1 if formatting is needed
 novusc lint .                     # run Pureline & semantic diagnostics
-novusc test                       # run all *_test.nv files in the project
+novusc test                       # run all *_test.nv / test_*.nv files
+novusc test -j 4 --filter json    # run matching tests in parallel
+novusc test --list                # list discovered test files and test*() methods
+novusc test --json                # machine-readable JSON test report
 novusc watch app.nv               # re-run whenever .nv / .nvh files change
 ```
+
+`*_test.nv` files without a `method main` automatically run every zero-argument `method test*()` (plus optional `beforeAll`, `afterAll`, `beforeEach`, `afterEach` hooks) and are skipped during normal `novusc build` / `novusc run`.
 
 ### upgrade
 

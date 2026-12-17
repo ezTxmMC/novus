@@ -32,6 +32,7 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           scripts/bootstrap.sh
+          build/novusc test -j 4 test/unit
           test/run_tests.sh
           test/selfhost.sh
 
@@ -41,6 +42,7 @@ jobs:
         run: |
           export NOVUS_CC=gcc
           scripts/bootstrap.sh
+          build/novusc.exe test test/unit
           test/run_tests.sh
           test/selfhost.sh
 

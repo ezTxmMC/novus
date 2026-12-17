@@ -1,0 +1,102 @@
+package tester
+
+import os
+import path
+
+// Synthesizes a runnable `method main` harness for `*_test.nv` files that define `method test*()` without `method main`.
+
+method prepareHeader(string source, map<string, object> info): string {
+    var lines = source.replace("\r\n", "\n").split("\n")
+    var out = []
+    var pkgName = "" + info["pkgName"]
+    var inserted = false
+    for (line in lines) {
+        var trimmed = line.trim()
+        if (inserted == false && trimmed.startsWith("package ")) {
+            out.append("package main")
+            if (pkgName != "" && pkgName != "main") {
+                out.append("import " + pkgName)
+            }
+            if (info["hasOsImport"] == false) { out.append("import os") }
+            if (info["hasTestImport"] == false) { out.append("import test") }
+            inserted = true
+            continue
+        }
+        out.append(line)
+    }
+    if (inserted == false) {
+        var head = ["package main"]
+        if (info["hasOsImport"] == false) { head.append("import os") }
+        if (info["hasTestImport"] == false) { head.append("import test") }
+        for (line in out) { head.append(line) }
+        return head.join("\n")
+    }
+    return out.join("\n")
+}
+
+method appendCaseSnippet(array<string> out, string name, map<string, object> hooks) {
+    out.append("    if (__nvFilter == \"\" || \"" + name + "\".toLower().contains(__nvFilter)) {")
+    out.append("        __nvCases = __nvCases + 1")
+    out.append("        test.beginCase(\"" + name + "\")")
+    out.append("        var __t0 = os.monotonic()")
+    out.append("        try {")
+    if (hooks.has("beforeEach")) { out.append("            beforeEach()") }
+    out.append("            " + name + "()")
+    if (hooks.has("afterEach")) { out.append("            afterEach()") }
+    out.append("        } catch (__nvErr) {")
+    out.append("            test.fail(\"uncaught error: \" + __nvErr)")
+    out.append("        }")
+    out.append("        var __ms = (os.monotonic() - __t0) * 1000.0")
+    out.append("        if (test.caseHadFailure()) {")
+    out.append("            __nvCasesFailed = __nvCasesFailed + 1")
+    out.append("            eprintln \"  FAIL " + name + " (\" + __ms + \" ms)\"")
+    out.append("        }")
+    out.append("        if (test.caseHadFailure() == false) {")
+    out.append("            __nvCasesPassed = __nvCasesPassed + 1")
+    out.append("            if (__nvVerbose) { println \"  PASS " + name + " (\" + __ms + \" ms)\" }")
+    out.append("        }")
+    out.append("    }")
+}
+
+method buildHarnessSource(string filePath, map<string, object> info): string {
+    if (info["hasMain"]) {
+        return ""
+    }
+    var tests = info["tests"]
+    if (tests.length() == 0) {
+        return ""
+    }
+    var hooks = info["hooks"]
+    var body = [prepareHeader(os.readFile(filePath), info)]
+    body.append("")
+    body.append("method main {")
+    body.append("    var __nvFilter = os.env(\"NOVUS_TEST_FILTER\").toLower()")
+    body.append("    var __nvVerbose = os.env(\"NOVUS_TEST_VERBOSE\") == \"1\"")
+    body.append("    var __nvCases = 0")
+    body.append("    var __nvCasesPassed = 0")
+    body.append("    var __nvCasesFailed = 0")
+    if (hooks.has("beforeAll")) {
+        body.append("    beforeAll()")
+    }
+    for (name in tests) {
+        appendCaseSnippet(body, "" + name, hooks)
+    }
+    if (hooks.has("afterAll")) {
+        body.append("    afterAll()")
+    }
+    body.append("    println \"cases: \" + __nvCasesPassed + \"/\" + __nvCases + \" passed (\" + test.passedCount() + \" assertions, \" + test.failedCount() + \" failed)\"")
+    body.append("    if (__nvCasesFailed > 0 || test.failedCount() > 0) { exit(1) }")
+    body.append("    exit(0)")
+    body.append("}")
+    return body.join("\n") + "\n"
+}
+
+method writeTempHarness(string filePath, string source, integer seq): string {
+    var dir = path.dirname(filePath)
+    if (dir == "") {
+        dir = "."
+    }
+    var tempPath = path.join(dir, ".novusc_test_runner_" + os.pid() + "_" + seq + ".nv")
+    os.writeFile(tempPath, source)
+    return tempPath
+}

@@ -1,0 +1,144 @@
+package tester
+
+import json
+import os
+import term
+import thread
+
+// Test execution engine for `novusc test` (sequential and parallel OS-thread worker pool).
+
+method runSingleTest(string selfExe, string filePath, integer seq, map<string, object> opts): map<string, object> {
+    var info = inspectTestFile(filePath)
+    var filter = "" + opts["filter"]
+    var passFilter = filter
+    if (filter != "" && filePath.toLower().contains(filter.toLower())) {
+        passFilter = ""
+    }
+    var harnessCode = buildHarnessSource(filePath, info)
+    var runTarget = filePath
+    var tempFile = ""
+    if (harnessCode != "") {
+        tempFile = writeTempHarness(filePath, harnessCode, seq)
+        runTarget = tempFile
+    }
+    var runEnv = {"NOVUS_TEST_FILTER": passFilter}
+    if (opts["verbose"]) {
+        runEnv["NOVUS_TEST_VERBOSE"] = "1"
+    }
+    var started = os.monotonic()
+    var res = os.spawnWith(selfExe, ["run", runTarget], {"env": runEnv, "timeoutMs": opts["timeoutMs"]})
+    var elapsedMs = (os.monotonic() - started) * 1000.0
+    if (tempFile != "") {
+        os.remove(tempFile)
+    }
+    return {
+        "file": filePath,
+        "ok": res["code"] == 0 && res["timedOut"] == false,
+        "code": res["code"],
+        "timedOut": res["timedOut"],
+        "elapsedMs": elapsedMs,
+        "stdout": "" + res["stdout"],
+        "stderr": "" + res["stderr"]
+    }
+}
+
+method runWorker(string selfExe, array<string> selected, map<string, object> opts, integer nextIdx, array<object> slotResults) {
+    while (true) {
+        var idx = thread.add(nextIdx, 1) - 1
+        if (idx >= selected.length()) {
+            return
+        }
+        var item = runSingleTest(selfExe, selected[idx], idx, opts)
+        sync {
+            slotResults[idx] = item
+        }
+    }
+}
+
+method executeTests(string selfExe, array<string> selected, map<string, object> opts): array<object> {
+    var results = []
+    var jobs = opts["jobs"]
+    if (jobs <= 1 || selected.length() <= 1 || opts["failFast"]) {
+        var i = 0
+        while (i < selected.length()) {
+            var item = runSingleTest(selfExe, selected[i], i, opts)
+            results.append(item)
+            if (opts["json"] == false) {
+                printTestResult(item, opts["verbose"], term.isTty())
+            }
+            if (item["ok"] == false && opts["failFast"]) {
+                break
+            }
+            i = i + 1
+        }
+        return results
+    }
+    var slotResults = []
+    for (_ in selected) { slotResults.append(null) }
+    var nextIdx = thread.counter(0)
+    var workerCount = jobs
+    if (workerCount > selected.length()) { workerCount = selected.length() }
+    var tasks = []
+    var i = 0
+    while (i < workerCount) {
+        tasks.append(thread runWorker(selfExe, selected, opts, nextIdx, slotResults))
+        i = i + 1
+    }
+    thread.joinAll(tasks)
+    for (item in slotResults) {
+        if (typeOf(item) == "map") {
+            results.append(item)
+            if (opts["json"] == false) {
+                printTestResult(item, opts["verbose"], term.isTty())
+            }
+        }
+    }
+    return results
+}
+
+method testCommand(array<string> arguments): integer {
+    var opts = parseTestArgs(arguments)
+    if (opts.has("error")) { printTestUsage(); return 1 }
+    if (opts["help"]) { printTestUsage(); return 0 }
+    for (target in opts["targets"]) {
+        if (os.exists(target) == false) {
+            eprintln "novusc test: path not found: '${target}'"
+            return 1
+        }
+    }
+    var files = discoverTestFiles(opts["targets"])
+    var filter = "" + opts["filter"]
+    if (opts["list"]) {
+        return listTests(files, filter)
+    }
+    var selected = []
+    for (filePath in files) {
+        if (fileMatchesFilter(filePath, inspectTestFile(filePath), filter)) {
+            selected.append(filePath)
+        }
+    }
+    if (selected.length() == 0) {
+        if (opts["json"]) { println "{\"passed\":0,\"failed\":0,\"results\":[]}"; return 0 }
+        println "novusc test: no matching test files found"
+        return 0
+    }
+    var selfExe = os.exePath()
+    if (selfExe == "") { selfExe = "novusc" }
+    var started = os.monotonic()
+    var results = executeTests(selfExe, selected, opts)
+    var totalMs = parseInt("" + ((os.monotonic() - started) * 1000.0))
+    var passed = 0
+    var failed = 0
+    for (item in results) {
+        if (item["ok"]) { passed = passed + 1 }
+        if (item["ok"] == false) { failed = failed + 1 }
+    }
+    if (opts["json"]) {
+        println json.pretty({"passed": passed, "failed": failed, "elapsedMs": totalMs, "results": results})
+    }
+    if (opts["json"] == false) {
+        println "${passed} passed, ${failed} failed (${totalMs} ms)"
+    }
+    if (failed > 0) { return 1 }
+    return 0
+}

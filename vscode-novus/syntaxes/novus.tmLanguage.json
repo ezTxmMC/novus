@@ -66,6 +66,11 @@
     "comments": {
       "patterns": [
         {
+          "name": "comment.line.number-sign.shebang.novus",
+          "match": "^(#!).*$",
+          "captures": { "1": { "name": "punctuation.definition.comment.novus" } }
+        },
+        {
           "name": "comment.block.documentation.novus",
           "begin": "/\\*\\*(?!/)",
           "end": "\\*/",
@@ -247,7 +252,7 @@
     "type-name": {
       "patterns": [
         {
-          "match": "\\b(string|str|integer|int|float|double|doub|bool|boolean|void|array|map|image)\\b",
+          "match": "\\b(string|str|integer|int|float|double|doub|bool|boolean|void|array|map|object|image)\\b",
           "name": "support.type.primitive.novus"
         },
         { "match": "\\b[A-Za-z_]\\w*\\b", "name": "entity.name.type.novus" }
@@ -315,7 +320,7 @@
     },
     "field-declaration": {
       "name": "meta.field.novus",
-      "match": "^\\s*((?:(?:private|public|protected|final|static|abstract)\\s+)*)(?!(?:method|var|construct|define|return|println|print|eprintln|package|import|if|else|for|while|in|based|this|true|false|null|break|continue|private|public|protected|final|static|abstract)\\b)([A-Za-z_]\\w*)\\s*(<[^<>]*(?:<[^<>]*>[^<>]*)*>)?\\s+(?!(?:in|based)\\b)([A-Za-z_]\\w*)\\b\\s*(?=:|=(?!=)|;|//|/\\*|$)",
+      "match": "^\\s*((?:(?:private|public|protected|final|static|abstract)\\s+)*)(?!(?:method|var|construct|define|return|println|print|eprintln|package|import|if|else|for|while|in|based|this|true|false|null|break|continue|try|catch|throw|defer|native|variadic|private|public|protected|final|static|abstract)\\b)([A-Za-z_]\\w*)\\s*(<[^<>]*(?:<[^<>]*>[^<>]*)*>)?\\s+(?!(?:in|based)\\b)([A-Za-z_]\\w*)\\b\\s*(?=:|=(?!=)|;|//|/\\*|$)",
       "captures": {
         "1": { "patterns": [{ "include": "#modifiers" }] },
         "2": { "patterns": [{ "include": "#type-name" }] },
@@ -359,20 +364,21 @@
     },
     "keywords": {
       "patterns": [
-        { "match": "\\b(if|else|for|while|in|return|break|continue|await|sync)\\b", "name": "keyword.control.novus" },
+        { "match": "\\b(if|else|for|while|in|return|break|continue|try|catch|throw|defer|await|sync)\\b", "name": "keyword.control.novus" },
         { "include": "#modifiers" },
         { "match": "\\b(this|super)\\b", "name": "variable.language.novus" },
         { "match": "\\b(true|false|null)\\b", "name": "constant.language.novus" },
         { "match": "\\b(println|print|eprintln)\\b", "name": "support.function.builtin.novus" },
-        { "match": "\\b(package|import|class|enum|interface|annotation|based|construct|var|async|thread|virtual)\\b", "name": "keyword.other.novus" }
+        { "match": "\\b(package|import|class|enum|interface|annotation|based|construct|var|async|thread|virtual|native|variadic)\\b", "name": "keyword.other.novus" }
       ]
     },
     "types": {
-      "match": "\\b(string|str|integer|int|float|double|doub|bool|boolean|void|array|map|image)\\b",
+      "match": "\\b(string|str|integer|int|float|double|doub|bool|boolean|void|array|map|object|image)\\b",
       "name": "support.type.primitive.novus"
     },
     "numbers": {
       "patterns": [
+        { "match": "\\b0[xX][0-9a-fA-F]+\\b", "name": "constant.numeric.hex.novus" },
         { "match": "\\b\\d+\\.\\d+\\b", "name": "constant.numeric.float.novus" },
         { "match": "\\b\\d+\\b", "name": "constant.numeric.integer.novus" }
       ]
@@ -408,12 +414,14 @@
       "name": "constant.other.novus"
     },
     "object": {
-      "match": "\\b([A-Za-z_]\\w*)(?=\\s*\\.\\s*[A-Za-z_])",
+      "match": "\\b([A-Za-z_]\\w*)(?=\\s*\\??\\.\\s*[A-Za-z_])",
       "captures": { "1": { "name": "variable.other.object.novus" } }
     },
     "cascade": {
-      "comment": "`receiver..a()..b = 1`: every section runs against the receiver (before the single `.` accessor so `..` is never two accessors)",
+      "comment": "Ranges (`0..10`, `0..=n`) and cascades (`receiver..a()..b = 1`), matched before the single `.` accessor",
       "patterns": [
+        { "match": "\\.\\.(?:=)", "name": "keyword.operator.range.novus" },
+        { "match": "\\.\\.(?=\\s*(?:-?\\d|\\())", "name": "keyword.operator.range.novus" },
         {
           "match": "(\\.\\.)\\s*([A-Za-z_]\\w*)(?=\\s*\\()",
           "captures": {
@@ -433,6 +441,21 @@
     },
     "member-access": {
       "patterns": [
+        {
+          "match": "(\\?\\.)\\s*([A-Za-z_]\\w*)(?=\\s*\\()",
+          "captures": {
+            "1": { "name": "punctuation.accessor.optional.novus" },
+            "2": { "name": "entity.name.function.member.novus" }
+          }
+        },
+        {
+          "match": "(\\?\\.)\\s*([A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "punctuation.accessor.optional.novus" },
+            "2": { "name": "variable.other.property.novus" }
+          }
+        },
+        { "match": "\\?\\.(?=\\s*\\[)", "name": "punctuation.accessor.optional.novus" },
         {
           "match": "(\\.)\\s*([A-Za-z_]\\w*)(?=\\s*\\()",
           "captures": {
@@ -455,9 +478,14 @@
     },
     "operators": {
       "patterns": [
-        { "match": "==|!=|<=|>=", "name": "keyword.operator.comparison.novus" },
+        { "match": "\\+=|-=|\\*=|/=|%=", "name": "keyword.operator.assignment.compound.novus" },
+        { "match": "\\?\\?", "name": "keyword.operator.logical.coalesce.novus" },
+        { "match": "==|!=|<=|>=|=>|=<", "name": "keyword.operator.comparison.novus" },
         { "match": "&&|\\|\\||!", "name": "keyword.operator.logical.novus" },
+        { "match": "<<|>>", "name": "keyword.operator.bitwise.shift.novus" },
+        { "match": "[&|^]", "name": "keyword.operator.bitwise.novus" },
         { "match": "[+\\-*/%]", "name": "keyword.operator.arithmetic.novus" },
+        { "match": "\\?", "name": "keyword.operator.ternary.novus" },
         { "match": "=", "name": "keyword.operator.assignment.novus" },
         { "match": "[<>]", "name": "keyword.operator.comparison.novus" }
       ]

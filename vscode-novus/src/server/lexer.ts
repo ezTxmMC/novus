@@ -56,14 +56,17 @@ export const RESERVED_WORDS = new Set<string>([
   'package', 'import', 'define', 'class', 'enum', 'interface', 'annotation', 'abstract',
   'method', 'construct', 'var', 'println', 'print', 'eprintln', 'return', 'if', 'else', 'for', 'while', 'in',
   'based', 'this', 'true', 'false', 'null', 'private', 'public', 'protected', 'final',
-  'static', 'break', 'continue',
+  'static', 'break', 'continue', 'try', 'catch', 'throw', 'defer',
 ]);
 
 export const MODIFIER_WORDS = new Set<string>(['private', 'public', 'protected', 'final', 'static', 'abstract']);
 export const DEFINE_KINDS = new Set<string>(['class', 'enum', 'interface', 'abstract', 'annotation']);
 
-const TWO_CHAR_PUNCT = new Set(['==', '!=', '<=', '>=', '&&', '||']);
-const ONE_CHAR_PUNCT = new Set('{}()[]<>,.:;=+-*/%!@?'.split(''));
+const TWO_CHAR_PUNCT = new Set([
+  '==', '!=', '<=', '>=', '=>', '=<', '&&', '||', '<<', '>>', '..',
+  '+=', '-=', '*=', '/=', '%=', '??', '?.',
+]);
+const ONE_CHAR_PUNCT = new Set('{}()[]<>,.:;=+-*/%!@?&|^'.split(''));
 
 function isIdentStart(c: string): boolean {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '_';
@@ -75,6 +78,10 @@ function isIdentPart(c: string): boolean {
 
 function isDigit(c: string): boolean {
   return c >= '0' && c <= '9';
+}
+
+function isHexDigit(c: string): boolean {
+  return isDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 }
 
 const ESCAPES: Record<string, string> = { n: '\n', t: '\t', r: '\r', '"': '"', '\\': '\\', $: '$', '0': '\0' };
@@ -104,7 +111,12 @@ export function lex(src: string, base = 0): LexResult {
     let textStart = pos;
     let closed = false;
 
-    while (pos < n) {
+    if (src.startsWith('#!')) {
+    while (pos < n && src[pos] !== '\n') pos++;
+    comments.push({ text: src.slice(0, pos), start: base, end: pos + base, block: false });
+  }
+
+  while (pos < n) {
       const c = src[pos];
       if (c === '"') {
         closed = true;
@@ -171,6 +183,11 @@ export function lex(src: string, base = 0): LexResult {
     push(TokenKind.String, value, start, pos, parts);
   };
 
+  if (src.startsWith('#!')) {
+    while (pos < n && src[pos] !== '\n') pos++;
+    comments.push({ text: src.slice(0, pos), start: base, end: pos + base, block: false });
+  }
+
   while (pos < n) {
     const c = src[pos];
 
@@ -213,6 +230,12 @@ export function lex(src: string, base = 0): LexResult {
 
     if (isDigit(c)) {
       const start = pos;
+      if (c === '0' && (src[pos + 1] === 'x' || src[pos + 1] === 'X') && isHexDigit(src[pos + 2] ?? '')) {
+        pos += 2;
+        while (pos < n && isHexDigit(src[pos])) pos++;
+        push(TokenKind.Integer, src.slice(start, pos), start, pos);
+        continue;
+      }
       while (pos < n && isDigit(src[pos])) pos++;
       let kind = TokenKind.Integer;
       if (src[pos] === '.' && isDigit(src[pos + 1] ?? '')) {

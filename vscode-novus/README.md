@@ -1,11 +1,11 @@
 # Novus Language for VS Code
 
 Editor support for the [Novus](../README.md) programming language (`.nv` files): the client of the language
-server `novus-lsp` (written in Novus; see [Installation](#installation)), run/build commands and syntax highlighting, plus
-highlighting for its web components (`.nvh`: HTML with `<?nv ?>` blocks, `{expressions}`, `{#if}`/`{#for}`
-blocks and `@event`/`bind=`/`class:` directives) and Run/Build for them. Markdown pages with Novus in
-them (`.nvmd`: a `---` frontmatter, an `<?nv ?>` header, `{expressions}`, `{#if}`/`{#for}` blocks, `<Component>` tags and
-` ```nv ` fences) are highlighted as Markdown with embedded Novus; the compiler does not read them, the dependency nvh-markdown generates `.nvh` files from them.
+server `novus-lsp` (written in Novus; see [Installation](#installation)), syntax highlighting, and integrated
+`novusc` commands for running, building, checking, inline snippets (`-e`), dependency syncing and native `.nvh`
+desktop apps (`--window`). Also highlights `.nvh` components (HTML with `<?nv ?>` blocks, `{expressions}`,
+`{#if}`/`{#for}` blocks and `@event`/`bind=`/`class:` directives) and `.nvmd` Markdown pages (`---` frontmatter,
+`<?nv ?>` headers, `{expressions}`, `{#if}`/`{#for}`, `<Component>` tags and ` ```nv ` fences).
 
 The cascade operator `receiver..a()..b = 1` (every section runs against the receiver, which is the value) has its own
 token (`keyword.operator.cascade.novus`), completion after `..` and the formatter keeps `..` tight and indents
@@ -31,9 +31,11 @@ snippets comes from `novus-lsp`. Other editors (Neovim, Helix, JetBrains, ...) n
 
 ## Features
 
-- **Syntax highlighting** – TextMate grammar covering the complete concept syntax: packages, imports,
+- **Syntax highlighting** – TextMate grammar covering the full Novus syntax: `#!` shebangs, packages, imports,
   methods, `define class|enum|interface|abstract|annotation`, `based`, constructors, annotations,
-  accessors (`: get, set`), generics (`array<T>`), string interpolation (`${…}`), comments and operators.
+  accessors (`: get, set`), generics (`array<T>`, `object`), hex literals (`0xFF`), string interpolation (`${…}`),
+  cascades (`..`), ranges (`0..n`, `0..=n`), compound assignments (`+=`..`%=`), null-safety (`null`, `??`, `?.`, `?:`),
+  error handling (`try`/`catch`/`throw`, `defer`), bitwise operators (`<<`, `>>`, `&`, `|`, `^`) and embedded `c { ... }` blocks.
 - **Semantic highlighting** – classes, enums, interfaces, methods, fields, parameters, locals and modules
   are colored by what they *are*, not by how they look.
 - **IntelliSense**
@@ -54,11 +56,18 @@ snippets comes from `novus-lsp`. Other editors (Neovim, Helix, JetBrains, ...) n
   spacing and blank lines in the style of `test/syntax.nv` (`a + b`, `if (x) {`, `Key{field="value"}`,
   `array<Person> friends`, `name: get, set`). Line breaks, comments and strings are left as written, and it
   also works on files that do not parse yet.
-- **Run & Build** – `Novus: Run Novus File` (editor play button, `Ctrl+Alt+N`) compiles and runs the
-  current file (`novusc run`); `Novus: Build Novus File` compiles it to a native binary (`novusc build`).
-  Both use `build/novusc` in the workspace, then `novusc` on `PATH`, or `novus.executablePath`.
-- **Snippets** – `main`, `method`, `class`, `enum`, `interface`, `for`, `if`, `field`, `@Deprecated`, … (89 of them, offered
-  by the server through completion; `snippets/novus.json` is generated from the server's catalogue with `make snippets`)
+- **Run, Build, Window & Project Commands**
+  - `Novus: Run Novus File` (editor play button, `Ctrl+Alt+N`) — `novusc run` on `.nv` or `.nvh`
+  - `Novus: Build Novus File` — compiles to a native executable (`novusc build`)
+  - `Novus: Run Component as Native Window (--window)` (`.nvh` editor title button, `Ctrl+Alt+W`) — launches `.nvh` in a native WebView window
+  - `Novus: Build Native Desktop App (--window)` — compiles `.nvh` into a standalone native desktop binary
+  - `Novus: Check Novus File` — fast parse & analysis without invoking the C compiler (`novusc check`)
+  - `Novus: Run Inline Snippet or Selection` — executes the active selection or an input prompt via `novusc -e`
+  - `Novus: Sync Project Dependencies` (`novusc deps`) and `Novus: Clear Run Cache` (`novusc cache clear`)
+  - Automatically resolves `novus.executablePath`, workspace `build/novusc`, or `novusc` on `PATH` without false warnings.
+- **Snippets** – `main`, `method`, `class`, `enum`, `interface`, `forrange` (`0..count`), `forinc` (`1..=count`),
+  `itmap` (`for (k, v in m)`), `try`, `defer`, `if`, `field`, `@Deprecated`, … (offered by `novus-lsp` through
+  completion; `snippets/novus.json` is regenerated from the server's catalogue with `make snippets`).
 
 The whole workspace is indexed, so symbols defined in other `.nv` files are available for completion,
 navigation and rename.
@@ -87,12 +96,13 @@ The full list with every `novus.pureline.*` key is on the documentation site, pa
 
 ## Language notes
 
-Novus is self-hosting: `novusc`, written in Novus, compiles Novus (and itself) to C and is the only
-implementation. It covers all of `test/syntax.nv` (a golden test): classes, inheritance, interfaces,
-abstract classes, enums, annotations, overloading, `${}` interpolation, comments, modules (`json`, `path`,
-`os`, `http`) and the free builtins (`readFile`, `writeFile`, `fileExists`, `removeFile`, `readLine`, `args`, `parseInt`,
-`parseFloat`, `chr`, `ord`, `typeOf`, `exec`, `env`, `exit`, `platform`). Hover texts still mark the few
-remaining concept-only pieces (`public`/`protected`/`static`, `null`, `image`).
+Novus is self-hosting: `novusc`, written in Novus, compiles Novus (and itself) to C and supports both standalone
+native binaries and fast cached scripting (`#!/usr/bin/env novusc`, top-level statements without `method main`,
+`novusc script.nv`, and `novusc -e '<code>'`). It includes 32 standard library modules (`os`, `path`, `io`, `json`,
+`toml`, `yaml`, `properties`, `config`, `csv`, `http`, `net`, `web`, `bridge`, `hardware`, `thread`, `crypto`,
+`hash`, `zlib`, `bytes`, `bits`, `arrays`, `maps`, `strings`, `unicode`, `math`, `random`, `time`, `fmt`, `cli`,
+`log`, `base64`, `test`) plus the synthetic `project` module and free builtins (`readFile`, `writeFile`, `fileExists`,
+`removeFile`, `readLine`, `args`, `parseInt`, `parseFloat`, `chr`, `ord`, `typeOf`, `exec`, `env`, `exit`, `platform`).
 
 Packages: a file declares `package name`; its top-level symbols are visible to files of the same package
 and to files that `import name`. Files without a `package` line are visible everywhere. The builtin modules
@@ -106,8 +116,9 @@ new statement, so put operators at the end of the line when wrapping expressions
 ```bash
 cd vscode-novus
 npm install
-npm run compile      # or: npm run watch
-npm test             # parser / analyzer smoke tests against test/*.nv
+npm run compile       # or: npm run watch
+npm run test:grammars # TextMate grammar tests (.nv and .nvmd)
+npm test              # parser / analyzer / formatter smoke tests
 ```
 
 Open the `vscode-novus` folder in VS Code and press **F5** to launch an Extension Development Host with
@@ -118,17 +129,13 @@ Project layout:
 
 ```
 vscode-novus/
-├─ package.json                  extension manifest (language, grammar, commands, settings)
-├─ language-configuration.json   brackets, comments, indentation
-├─ syntaxes/novus.tmLanguage.json TextMate grammar
-├─ snippets/novus.json
+├─ package.json                  extension manifest (languages, grammars, commands, settings)
+├─ language-configuration*.json  brackets, comments, indentation (.nv / .nvh / .nvmd)
+├─ syntaxes/*.tmLanguage.json    TextMate grammars (.nv / .nvh / .nvmd)
+├─ snippets/novus.json           exported from lsp/services/snippets via `make snippets`
 └─ src/
-   ├─ extension.ts               VS Code client + run command
-   └─ server/
-      ├─ lexer.ts / parser.ts / ast.ts   Novus front end (TypeScript port + concept syntax)
-      ├─ analyzer.ts             scopes, symbols, type inference, diagnostics
-      ├─ builtins.ts             keywords, primitive types, concept std-lib (http, json, path)
-      ├─ completion.ts / features.ts     LSP providers
-      ├─ formatter.ts            token based formatter
-      └─ server.ts               LSP wiring
+   ├─ extension.ts               VS Code client + command registration
+   ├─ launcher.ts                locates `novus-lsp` and `novusc` binaries
+   ├─ runner.ts                  run / build / window / check / -e / deps / cache commands
+   └─ server/                    fallback TypeScript language server
 ```

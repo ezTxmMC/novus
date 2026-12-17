@@ -79,8 +79,8 @@ for (const name of ['syntax.nv', 'test.nv']) {
   const symbols = documentSymbols(a);
   check(symbols.some(s => s.name === 'Gender' && (s.children ?? []).some(c => c.name === 'MALE')), 'outline lists enum constants');
 
-  // hover on `tom.friends()` resolves the getter
-  const off = offsetOf(text, 'tom.friends()') + 'tom.'.length;
+  // hover on `person1.friends()` resolves the getter
+  const off = offsetOf(text, 'person1.friends()') + 'person1.'.length;
   const h = hover(ws, a, off);
   check(!!h && JSON.stringify(h.contents).includes('friends()'), 'hover on friends() shows the accessor signature');
 
@@ -89,7 +89,7 @@ for (const name of ['syntax.nv', 'test.nv']) {
   const defs = definition(ws, a, personInit);
   check(defs.length === 1 && defs[0].range.start.line === a.lineMap.positionOf(person!.selectionSpan.start).line, 'definition of Person{ jumps to the class');
 
-  // completion after `tom.`
+  // completion after `person1.`
   const items = complete(ws, a, off);
   check(items.some(i => i.label === 'friends') && items.some(i => i.label === 'name'), 'member completion lists Person fields');
 
@@ -339,6 +339,17 @@ console.log('formatter');
       check(keyName.some(i => i.label === 'Key{…}' && i.insertText === 'Key{field=${1}}'), 'Key completion offers the Key{…} initializer snippet');
     }
   }
+}
+
+// --- modern syntax lexing smoke test ----------------------------------------
+console.log('modern syntax lexing');
+{
+  const modern = lex('#!/usr/bin/env novusc\nvar x = 0xFF\nx += 1\nvar v = a?.b ?? null\nfor (i in 0..=10) { try { defer cleanup() } catch (e) { throw e } }\n');
+  check(modern.errors.length === 0, `modern syntax lexes cleanly (${modern.errors.map(e => e.message).join('; ')})`);
+  check(modern.comments.length === 1 && modern.comments[0].text.startsWith('#!'), 'shebang lexed as comment');
+  const values = modern.tokens.map(t => t.value);
+  check(values.includes('0xFF') && values.includes('+=') && values.includes('?.') && values.includes('??') && values.includes('..'), 'hex and modern operators lexed');
+  check(values.includes('try') && values.includes('catch') && values.includes('throw') && values.includes('defer'), 'try/catch/throw/defer lexed');
 }
 
 console.log(`\n${checks - failures}/${checks} checks passed`);

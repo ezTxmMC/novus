@@ -7,13 +7,14 @@ import syntax/lexing
 // a gap that would let two tokens lex as one token is a single space.
 private final FORMAT_NO_GAP = ""
 private final FORMAT_ONE_SPACE = " "
-private final FORMAT_HUG_BEFORE = { ",": true, ";": true, ")": true, "]": true, ".": true, ":": true }
-private final FORMAT_HUG_AFTER = { "(": true, "[": true, ".": true, "@": true, "!": true }
+private final FORMAT_HUG_BEFORE = { ",": true, ";": true, ")": true, "]": true, ".": true, "?.": true, ":": true }
+private final FORMAT_HUG_AFTER = { "(": true, "[": true, ".": true, "?.": true, "@": true, "!": true }
 private final FORMAT_SPACED_CALL_WORDS = { "sync": true, "await": true }
 private final FORMAT_PRINT_WORDS = { "println": true, "print": true, "eprintln": true }
 private final FORMAT_PAIR_TOKEN_COUNT = 3
 private final FORMAT_JOINABLE_PAIRS = { "==": true, "!=": true, "<=": true, ">=": true, "&&": true, "||": true, "=>": true, "=<": true,
-    "<<": true, ">>": true, "//": true, "/*": true, "++": true, "--": true, "+=": true, "-=": true }
+    "<<": true, ">>": true, "//": true, "/*": true, "++": true, "--": true, "+=": true, "-=": true, "*=": true, "/=": true, "%=": true,
+    "??": true, "?.": true }
 
 define class SpacingRules {
     array<Token> tokens
@@ -107,7 +108,18 @@ define class SpacingRules {
         if (left.kind == TokenKind.Punct && FORMAT_HUG_AFTER.has(left.text)) {
             return true
         }
+        if (this.hugsRangeEquals(left, right, index)) {
+            return true
+        }
         return this.roles.unaries[index - 1]
+    }
+
+    // Keeps `..=` tight in inclusive ranges such as `0..=10`.
+    method hugsRangeEquals(Token left, Token right, integer index): bool {
+        if (index >= 2 && left.isPunct(".") && right.isPunct("=") && this.tokens[index - 2].isPunct(".")) {
+            return true
+        }
+        return index >= 3 && left.isPunct("=") && this.tokens[index - 2].isPunct(".") && this.tokens[index - 3].isPunct(".")
     }
 
     // `f(x)` and `a[i]` have no space in front of the bracket, `if (x)` and `return [1]` have; `{}` is empty braces.

@@ -1,22 +1,26 @@
-/** Finds the `novus-lsp` binary: the `novus.server.path` setting, then `build/novus-lsp` of the workspace, then PATH. */
+/** Locates the `novus-lsp` and `novusc` binaries via settings, workspace build paths, or PATH. */
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
 export const SERVER_NAME = 'novus-lsp';
+export const COMPILER_NAME = 'novusc';
+const COMPILER_CANDIDATES = ['build/novusc', 'novusc', 'dist/novusc'];
 
-export interface ServerLocation {
+export interface BinaryLocation {
   command: string;
   found: boolean;
-  /** Where the command came from, for the log: `setting`, `workspace` or `PATH`. */
+  /** Where the command came from, for logs: `setting`, `workspace`, or `PATH`. */
   source: 'setting' | 'workspace' | 'PATH';
 }
 
-function exeSuffix(): string {
+export type ServerLocation = BinaryLocation;
+
+export function exeSuffix(): string {
   return process.platform === 'win32' ? '.exe' : '';
 }
 
-function isFile(file: string): boolean {
+export function isFile(file: string): boolean {
   try {
     return fs.statSync(file).isFile();
   } catch {
@@ -24,11 +28,14 @@ function isFile(file: string): boolean {
   }
 }
 
-function workspaceRoots(): string[] {
-  return (vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath);
+export function workspaceRoots(document?: vscode.TextDocument): string[] {
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  const docFolder = document ? vscode.workspace.getWorkspaceFolder(document.uri) : undefined;
+  const ordered = docFolder ? [docFolder, ...folders.filter(f => f !== docFolder)] : folders;
+  return ordered.map(folder => folder.uri.fsPath);
 }
 
-function findOnPath(command: string): string | undefined {
+export function findOnPath(command: string): string | undefined {
   const directories = (process.env.PATH ?? '').split(path.delimiter).filter(entry => entry !== '');
   for (const directory of directories) {
     const candidate = path.join(directory, command);
@@ -37,12 +44,12 @@ function findOnPath(command: string): string | undefined {
   return undefined;
 }
 
-/** A configured path is absolute, relative to a workspace folder, or a bare command name that PATH resolves. */
-function fromSetting(configured: string): ServerLocation {
+/** A configured path is absolute, relative to a workspace folder, or a bare command name on PATH. */
+function fromSetting(configured: string, roots: string[]): BinaryLocation {
   if (path.isAbsolute(configured)) {
     return { command: configured, found: isFile(configured), source: 'setting' };
   }
-  for (const root of workspaceRoots()) {
+  for (const root of roots) {
     const candidate = path.join(root, configured);
     if (isFile(candidate)) return { command: candidate, found: true, source: 'setting' };
   }
@@ -50,14 +57,33 @@ function fromSetting(configured: string): ServerLocation {
   return { command: onPath ?? configured, found: onPath !== undefined, source: 'setting' };
 }
 
-export function locateServer(): ServerLocation {
+export function locateServer(): BinaryLocation {
+  const roots = workspaceRoots();
   const configured = vscode.workspace.getConfiguration('novus').get<string>('server.path', '').trim();
-  if (configured !== '') return fromSetting(configured);
+  if (configured !== '') return fromSetting(configured, roots);
 
-  for (const root of workspaceRoots()) {
-    const candidate = path.join(root, 'build', SERVER_NAME + exeSuffix());
+  const binary = SERVER_NAME + exeSuffix();
+  for (const root of roots) {
+    const candidate = path.join(root, 'build', binary);
     if (isFile(candidate)) return { command: candidate, found: true, source: 'workspace' };
   }
-  const onPath = findOnPath(SERVER_NAME + exeSuffix());
-  return { command: onPath ?? SERVER_NAME + exeSuffix(), found: onPath !== undefined, source: 'PATH' };
+  const onPath = findOnPath(binary);
+  return { command: onPath ?? binary, found: onPath !== undefined, source: 'PATH' };
+}
+
+export function locateCompiler(document?: vscode.TextDocument): BinaryLocation {
+  const roots = workspaceRoots(document);
+  const configured = vscode.workspace.getConfiguration('novus', document).get<string>('executablePath', '').trim();
+  if (configured !== '') return fromSetting(configured, roots);
+
+  const suffix = exeSuffix();
+  for (const root of roots) {
+    for (const rel of COMPILER_CANDIDATES) {
+      const candidate = path.join(root, rel + suffix);
+      if (isFile(candidate)) return { command: candidate, found: true, source: 'workspace' };
+    }
+  }
+  const binary = COMPILER_NAME + suffix;
+  const onPath = findOnPath(binary);
+  return { command: onPath ?? binary, found: onPath !== undefined, source: 'PATH' };
 }

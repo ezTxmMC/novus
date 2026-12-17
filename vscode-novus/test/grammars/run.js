@@ -75,6 +75,42 @@ function novusCases(grammar) {
     expectScope("cascade/call-section", cascade, "add", "entity.name.function.member.novus");
     expectScope("cascade/assignment-section", cascade, "width", "variable.other.property.novus");
     expectNoScope("cascade/plain-dot-is-no-cascade", cascade, ".", "keyword.operator.cascade.novus");
+
+    const modern = tokenizeLines(grammar, [
+        "#!/usr/bin/env novusc",
+        "var mask = 0xFF << 2 & 0x3FC",
+        "var x: object = null",
+        "x += 1",
+        "var name = user?.profile?.name() ?? (ok ? \"a\" : \"b\")",
+        "var first = items?.[0]",
+        "for (i in 0..=10) {",
+        "    try {",
+        "        defer cleanup()",
+        "        throw \"boom\"",
+        "    } catch (e) {",
+        "        println e",
+        "    }",
+        "}",
+    ].join("\n"));
+    expectScope("shebang/is-comment", modern, "#!", "comment.line.number-sign.shebang.novus");
+    expectScope("hex/literal", modern, "0xFF", "constant.numeric.hex.novus");
+    expectScope("bitwise/shift", modern, "<<", "keyword.operator.bitwise.shift.novus");
+    expectScope("bitwise/and", modern, "&", "keyword.operator.bitwise.novus");
+    expectScope("types/object", modern, "object", "support.type.primitive.novus");
+    expectScope("null/literal", modern, "null", "constant.language.novus");
+    expectScope("compound/plus-eq", modern, "+=", "keyword.operator.assignment.compound.novus");
+    expectScope("optional/object", modern, "user", "variable.other.object.novus");
+    expectScope("optional/accessor", modern, "?.", "punctuation.accessor.optional.novus");
+    expectScope("optional/property", modern, "profile", "variable.other.property.novus");
+    expectScope("optional/method", modern, "name", "entity.name.function.member.novus", 1);
+    expectScope("optional/index", modern, "?.", "punctuation.accessor.optional.novus", 2);
+    expectScope("coalesce/operator", modern, "??", "keyword.operator.logical.coalesce.novus");
+    expectScope("ternary/question", modern, "?", "keyword.operator.ternary.novus");
+    expectScope("range/inclusive", modern, "..=", "keyword.operator.range.novus");
+    expectScope("control/try", modern, "try", "keyword.control.novus");
+    expectScope("control/defer", modern, "defer", "keyword.control.novus");
+    expectScope("control/throw", modern, "throw", "keyword.control.novus");
+    expectScope("control/catch", modern, "catch", "keyword.control.novus");
 }
 
 function nvmdCases(grammar) {

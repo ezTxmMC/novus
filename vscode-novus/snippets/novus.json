@@ -534,16 +534,28 @@
       "forr"
     ]
   },
-  "For-in over arrays.range": {
+  "Zero-cost counting range loop": {
     "body": [
-      "for (${1:i} in arrays.range(0, ${2:count})) {",
+      "for (${1:i} in 0..${2:count}) {",
       "\t$0",
       "}"
     ],
-    "description": "For-in over arrays.range (continue-safe counting loop)",
+    "description": "Zero-cost counting range loop (0..count)",
     "prefix": [
       "forrange",
       "fora"
+    ]
+  },
+  "Inclusive counting range loop": {
+    "body": [
+      "for (${1:i} in ${2:1}..=${3:count}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Inclusive counting range loop (1..=count)",
+    "prefix": [
+      "forinc",
+      "forrangeinc"
     ]
   },
   "For-in over an array": {
@@ -560,14 +572,13 @@
       "itar"
     ]
   },
-  "Iterate the keys of a map": {
+  "Iterate key and value pairs of a map": {
     "body": [
-      "for (${1:key} in ${2:names}) {",
-      "\tvar ${3:value} = ${2}[${1}]",
+      "for (${1:key}, ${2:value} in ${3:names}) {",
       "\t$0",
       "}"
     ],
-    "description": "Iterate the keys of a map (sorted) and read the value",
+    "description": "Iterate key and value pairs of a map (sorted)",
     "prefix": [
       "itmap",
       "formap"
@@ -686,6 +697,29 @@
       "wh1",
       "loop"
     ]
+  },
+  "Catch thrown values and runtime errors": {
+    "body": [
+      "try {",
+      "\t$0",
+      "} catch (${1:err}) {",
+      "\teprintln ${1}",
+      "}"
+    ],
+    "description": "Catch thrown values and runtime errors",
+    "prefix": [
+      "try",
+      "trycatch"
+    ]
+  },
+  "Run cleanup in LIFO order when leaving the block": {
+    "body": [
+      "defer {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Run cleanup in LIFO order when leaving the block",
+    "prefix": "defer"
   },
   "Run a method call on an operating-system thread": {
     "body": [

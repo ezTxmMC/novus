@@ -1,8 +1,8 @@
 {
   "name": "novus-language",
   "displayName": "Novus Language",
-  "description": "Full language support for the self-hosting Novus programming language (.nv) and its server rendered components (.nvh) and Markdown pages (.nvmd): syntax highlighting, IntelliSense, diagnostics, navigation, and run/build commands via novusc.",
-  "version": "0.1.2",
+  "description": "Full language support for the self-hosting Novus programming language (.nv), native/web components (.nvh), and Markdown pages (.nvmd): syntax highlighting, IntelliSense, Pureline lint, diagnostics, navigation, and run/build/window commands via novusc.",
+  "version": "0.2.0",
   "publisher": "NovusLang",
   "author": "ezTxmMC",
   "repository": {
@@ -30,7 +30,9 @@
   "activationEvents": [
     "onLanguage:novus",
     "onLanguage:novus-html",
-    "workspaceContains:**/*.nv"
+    "onLanguage:novus-markdown",
+    "workspaceContains:**/*.nv",
+    "workspaceContains:**/*.nvh"
   ],
   "contributes": {
     "languages": [
@@ -130,6 +132,37 @@
         "category": "Novus"
       },
       {
+        "command": "novus.runWindow",
+        "title": "Run Component as Native Window (--window)",
+        "category": "Novus",
+        "icon": "$(window)"
+      },
+      {
+        "command": "novus.buildWindow",
+        "title": "Build Native Desktop App (--window)",
+        "category": "Novus"
+      },
+      {
+        "command": "novus.checkFile",
+        "title": "Check Novus File (novusc check)",
+        "category": "Novus"
+      },
+      {
+        "command": "novus.runSnippet",
+        "title": "Run Inline Snippet or Selection (novusc -e)",
+        "category": "Novus"
+      },
+      {
+        "command": "novus.depsSync",
+        "title": "Sync Project Dependencies (novusc deps)",
+        "category": "Novus"
+      },
+      {
+        "command": "novus.cacheClear",
+        "title": "Clear Run Cache (novusc cache clear)",
+        "category": "Novus"
+      },
+      {
         "command": "novus.restartServer",
         "title": "Restart Language Server",
         "category": "Novus"
@@ -141,6 +174,11 @@
           "command": "novus.runFile",
           "when": "resourceLangId == novus || resourceLangId == novus-html",
           "group": "navigation"
+        },
+        {
+          "command": "novus.runWindow",
+          "when": "resourceLangId == novus-html",
+          "group": "navigation"
         }
       ],
       "commandPalette": [
@@ -151,6 +189,18 @@
         {
           "command": "novus.buildFile",
           "when": "resourceLangId == novus || resourceLangId == novus-html"
+        },
+        {
+          "command": "novus.runWindow",
+          "when": "resourceLangId == novus-html"
+        },
+        {
+          "command": "novus.buildWindow",
+          "when": "resourceLangId == novus-html"
+        },
+        {
+          "command": "novus.checkFile",
+          "when": "resourceLangId == novus || resourceLangId == novus-html"
         }
       ]
     },
@@ -160,6 +210,12 @@
         "key": "ctrl+alt+n",
         "mac": "cmd+alt+n",
         "when": "editorLangId == novus || editorLangId == novus-html"
+      },
+      {
+        "command": "novus.runWindow",
+        "key": "ctrl+alt+w",
+        "mac": "cmd+alt+w",
+        "when": "editorLangId == novus-html"
       }
     ],
     "configuration": {
@@ -294,7 +350,7 @@
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "markdownDescription": "Path to the `novusc` binary used by **Novus: Run Novus File** and **Novus: Build Novus File**. Leave empty to look for `build/novusc` in the workspace and then `novusc` on `PATH`."
+          "markdownDescription": "Path to the `novusc` binary used by Novus run, build, window, check, snippet, deps and cache commands. Leave empty to look for `build/novusc` in the workspace and then `novusc` on `PATH`."
         },
         "novus.diagnostics.enabled": {
           "type": "boolean",
@@ -346,6 +402,9 @@
       "[novus]": {
         "editor.semanticHighlighting.enabled": true,
         "editor.suggest.snippetsPreventQuickSuggestions": false
+      },
+      "[novus-html]": {
+        "editor.semanticHighlighting.enabled": true
       }
     }
   },

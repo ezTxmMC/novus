@@ -29,7 +29,7 @@
       "end": "^\\s*//\\s*#?endregion\\b"
     }
   },
-  "wordPattern": "[A-Za-z_][A-Za-z0-9_]*|\\d+(\\.\\d+)?",
+  "wordPattern": "[A-Za-z_][A-Za-z0-9_]*|0[xX][0-9a-fA-F]+|\\d+(\\.\\d+)?",
   "indentationRules": {
     "increaseIndentPattern": "^((?!//).)*(\\{[^}\"']*|\\([^)\"']*|\\[[^\\]\"']*)$",
     "decreaseIndentPattern": "^\\s*[\\}\\]\\)].*$"

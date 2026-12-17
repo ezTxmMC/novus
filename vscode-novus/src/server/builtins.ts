@@ -47,7 +47,11 @@ export const KEYWORDS: KeywordDoc[] = [
   { name: 'continue', detail: 'continue', doc: 'Continues with the next loop iteration.' + IMPLEMENTED_NOTE },
   { name: 'true', detail: 'true', doc: 'Boolean literal.' + IMPLEMENTED_NOTE },
   { name: 'false', detail: 'false', doc: 'Boolean literal.' + IMPLEMENTED_NOTE },
-  { name: 'null', detail: 'null', doc: 'The absence of a value.' + CONCEPT_NOTE },
+  { name: 'null', detail: 'null', doc: 'The null literal (absence of a value). Combine with `??` and `?.`.' + IMPLEMENTED_NOTE },
+  { name: 'try', detail: 'try { … } catch (e) { … }', doc: 'Catches thrown values and runtime errors.' + IMPLEMENTED_NOTE },
+  { name: 'catch', detail: 'catch [(e)] { … }', doc: 'Handles errors raised inside a `try` block.' + IMPLEMENTED_NOTE },
+  { name: 'throw', detail: 'throw <value>', doc: 'Raises any value to the nearest enclosing `try` block.' + IMPLEMENTED_NOTE },
+  { name: 'defer', detail: 'defer { … } / defer <stmt>', doc: 'Runs cleanup in LIFO order when leaving the enclosing block.' + IMPLEMENTED_NOTE },
   { name: 'get', detail: 'Type field: get', doc: 'Generates a getter `field()` for the field.' + IMPLEMENTED_NOTE },
   { name: 'set', detail: 'Type field: set', doc: 'Generates a setter `field(value)` for the field.' + IMPLEMENTED_NOTE },
 ];
@@ -74,6 +78,7 @@ export const PRIMITIVE_TYPES: PrimitiveType[] = [
   { name: 'boolean', doc: 'Alias for `bool`.', implemented: true },
   { name: 'array', doc: 'Ordered collection of elements: `array<Type>`.', implemented: true, generic: true },
   { name: 'map', doc: 'Key/value collection.', implemented: true, generic: true },
+  { name: 'object', doc: 'Any dynamic value.', implemented: true },
   { name: 'image', doc: 'Image resource.', implemented: false },
 ];
 

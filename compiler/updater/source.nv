@@ -1,0 +1,82 @@
+package updater
+
+import os
+import path
+
+// Source-based fallback for `novusc upgrade --from-source`.
+
+method upgradeFromSource(string repo, string ref, string installDir, bool noLsp): integer {
+    if (os.hasCommand("git") == false) {
+        eprintln "novusc upgrade: git is required for --from-source"
+        return 1
+    }
+    if (ref != "" && ref.startsWith("-")) {
+        eprintln "novusc upgrade: invalid git ref '${ref}'"
+        return 1
+    }
+    var work = path.join(os.temp(), "novusc-src-upgrade-" + os.pid())
+    os.removeAll(work)
+    os.mkdir(work)
+    var srcDir = path.join(work, "novus")
+    if (cloneSourceRepo(repo, ref, srcDir) == false) {
+        os.removeAll(work)
+        return 1
+    }
+    var rc = bootstrapAndInstall(srcDir, installDir, noLsp)
+    os.removeAll(work)
+    return rc
+}
+
+method cloneSourceRepo(string repo, string ref, string srcDir): bool {
+    var repoUrl = "https://github.com/" + repo + ".git"
+    var cmd = "git clone --quiet --depth 1"
+    if (ref != "") {
+        cmd = cmd + " --branch " + os.shellQuote(ref)
+    }
+    cmd = cmd + " -- " + os.shellQuote(repoUrl) + " " + os.shellQuote(srcDir)
+    println "cloning ${repoUrl}..."
+    if (exec(cmd) != 0) {
+        eprintln "novusc upgrade: git clone failed"
+        return false
+    }
+    return true
+}
+
+method bootstrapAndInstall(string srcDir, string installDir, bool noLsp): integer {
+    var ext = executableSuffix()
+    var bootCmd = "cd " + os.shellQuote(srcDir) + " && sh scripts/bootstrap.sh"
+    if (platform() == "windows") {
+        bootCmd = "cd /d " + os.shellQuote(srcDir) + " && scripts\\bootstrap.cmd"
+    }
+    println "bootstrapping novusc from source..."
+    if (exec(bootCmd) != 0) {
+        eprintln "novusc upgrade: source bootstrap failed"
+        return 1
+    }
+    var builtCompiler = path.join(srcDir, "build", "novusc" + ext)
+    var destCompiler = path.join(installDir, "novusc" + ext)
+    if (installBinaryAtomically(builtCompiler, installDir, "novusc" + ext) == false) {
+        eprintln "novusc upgrade: failed to install novusc into ${installDir}"
+        return 1
+    }
+    println "upgraded novusc (from source) -> ${destCompiler}"
+    if (noLsp) {
+        return 0
+    }
+    installLspFromSource(srcDir, builtCompiler, installDir, ext)
+    return 0
+}
+
+method installLspFromSource(string srcDir, string builtCompiler, string installDir, string ext) {
+    println "building novus-lsp from source..."
+    var lspCmd = "cd " + os.shellQuote(srcDir) + " && " + os.shellQuote(builtCompiler) + " build lsp/main.nv -o build/novus-lsp" + ext
+    if (exec(lspCmd) != 0) {
+        eprintln "novusc upgrade: warning: failed to build novus-lsp from source"
+        return
+    }
+    var builtLsp = path.join(srcDir, "build", "novus-lsp" + ext)
+    var destLsp = path.join(installDir, "novus-lsp" + ext)
+    if (installBinaryAtomically(builtLsp, installDir, "novus-lsp" + ext)) {
+        println "upgraded novus-lsp (from source) -> ${destLsp}"
+    }
+}

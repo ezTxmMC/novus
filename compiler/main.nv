@@ -1,6 +1,7 @@
 package main
 
 import driver
+import updater
 
 // novusc - the Novus compiler driver.
 //
@@ -37,6 +38,12 @@ method main(array<string> arguments) {
     }
     if (command == "deps") {
         return depsCommand(arguments)
+    }
+    if (command == "update") {
+        return updateCommand(arguments)
+    }
+    if (command == "upgrade") {
+        return upgradeCommand(arguments)
     }
     if (command == "cache") {
         return cacheCommand(arguments)

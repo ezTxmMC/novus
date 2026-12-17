@@ -150,5 +150,35 @@ static nv nv_os_interrupted(void) {
 
 static nv nv_os_pid(void) { return nv_int((long long)NV_GETPID()); }
 
+/* Absolute path of the currently running executable, or "" if unavailable. */
+static nv nv_os_exe_path(void) {
+#ifdef _WIN32
+    char buf[4096];
+    DWORD n = GetModuleFileNameA(0, buf, (DWORD)sizeof(buf));
+    if (n > 0 && n < (DWORD)sizeof(buf)) {
+        return nv_path_slashes(buf);
+    }
+    return &nv_empty_str_val;
+#elif defined(__APPLE__)
+    char buf[4096];
+    uint32_t sz = (uint32_t)sizeof(buf);
+    if (_NSGetExecutablePath(buf, &sz) == 0) {
+        char resolved[PATH_MAX];
+        if (realpath(buf, resolved)) {
+            return nv_str(resolved);
+        }
+        return nv_str(buf);
+    }
+    return &nv_empty_str_val;
+#else
+    char buf[4096];
+    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (n > 0) {
+        buf[n] = 0;
+        return nv_strn(buf, (int)n);
+    }
+    return &nv_empty_str_val;
+#endif
+}
 
 #endif /* NV_OS_H */

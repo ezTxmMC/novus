@@ -1,0 +1,148 @@
+package updater
+
+import http
+import json
+import os
+import path
+
+// Release lookup, platform target detection and atomic binary installation for `novusc upgrade`.
+
+private final DEFAULT_REPO = "ezTxmMC/novus"
+private final EXEC_MODE_0755 = 493
+
+method upgradeRepo(): string {
+    var configured = env("NOVUS_REPO")
+    if (configured != "") {
+        return configured
+    }
+    return DEFAULT_REPO
+}
+
+method executableSuffix(): string {
+    if (platform() == "windows") {
+        return ".exe"
+    }
+    return ""
+}
+
+method isMuslLinux(): bool {
+    if (platform() != "linux") {
+        return false
+    }
+    var check = os.run("ldd --version 2>&1")
+    var out = "" + check["output"]
+    if (out.toLower().contains("musl")) {
+        return true
+    }
+    return os.isFile("/lib/ld-musl-x86_64.so.1") && os.isFile("/lib64/ld-linux-x86-64.so.2") == false
+}
+
+// Target asset suffix matching scripts/cross.sh and GitHub release artifacts.
+method upgradeTargetTriple(): string {
+    var plat = platform()
+    var cpu = os.arch()
+    var archName = ""
+    if (cpu == "x86_64") {
+        archName = "x86_64"
+    }
+    if (cpu == "arm64") {
+        archName = "aarch64"
+    }
+    if (archName == "") {
+        return ""
+    }
+    if (plat == "linux") {
+        if (archName == "x86_64" && isMuslLinux()) {
+            return "x86_64-linux-musl"
+        }
+        return archName + "-linux-gnu"
+    }
+    if (plat == "macos") {
+        return archName + "-macos"
+    }
+    if (plat == "windows") {
+        return archName + "-windows-gnu.exe"
+    }
+    return ""
+}
+
+method normalizeVersion(string raw): string {
+    var text = raw.trim()
+    if (text.startsWith("v") || text.startsWith("V")) {
+        return text.substring(1, text.length())
+    }
+    return text
+}
+
+method resolveLatestReleaseTag(string repo): string {
+    var headers = {"User-Agent": "novusc", "Accept": "application/vnd.github+json"}
+    var url = "https://api.github.com/repos/" + repo + "/releases?per_page=1"
+    var res = http.request("GET", url, "", headers)
+    if (res["ok"]) {
+        var parsed = json.tryParse("" + res["body"])
+        if (typeOf(parsed) == "array" && parsed.length() > 0 && typeOf(parsed[0]) == "map" && parsed[0].has("tag_name")) {
+            return "" + parsed[0]["tag_name"]
+        }
+    }
+    var tagsUrl = "https://api.github.com/repos/" + repo + "/tags?per_page=1"
+    var tagRes = http.request("GET", tagsUrl, "", headers)
+    if (tagRes["ok"]) {
+        var tags = json.tryParse("" + tagRes["body"])
+        if (typeOf(tags) == "array" && tags.length() > 0 && typeOf(tags[0]) == "map" && tags[0].has("name")) {
+            return "" + tags[0]["name"]
+        }
+    }
+    return ""
+}
+
+method defaultInstallDir(): string {
+    var selfExe = os.exePath()
+    if (selfExe != "") {
+        var dir = path.dirname(selfExe)
+        if (dir != "" && os.isDir(dir)) {
+            return dir
+        }
+    }
+    return path.join(os.home(), ".local", "bin")
+}
+
+method isDirWritable(string dir): bool {
+    if (os.isDir(dir) == false) {
+        if (os.mkdir(dir) == false) {
+            return false
+        }
+    }
+    var probe = path.join(dir, ".novusc-probe-" + os.pid())
+    var ok = true
+    try {
+        os.writeFile(probe, "")
+    } catch (_) {
+        ok = false
+    }
+    os.remove(probe)
+    return ok
+}
+
+method installBinaryAtomically(string stagedSrc, string destDir, string name): bool {
+    var dest = path.join(destDir, name)
+    var tempDest = path.join(destDir, "." + name + ".new." + os.pid())
+    if (os.copy(stagedSrc, tempDest) == false) {
+        return false
+    }
+    if (platform() != "windows") {
+        os.chmod(tempDest, EXEC_MODE_0755)
+    }
+    if (platform() == "windows" && os.isFile(dest)) {
+        var backup = dest + ".old"
+        os.remove(backup)
+        os.rename(dest, backup)
+    }
+    if (os.rename(tempDest, dest) == false) {
+        os.remove(tempDest)
+        return false
+    }
+    if (platform() == "macos" && os.hasCommand("xattr")) {
+        os.run("xattr -d com.apple.quarantine " + os.shellQuote(dest) + " 2>&1")
+    }
+    return true
+}

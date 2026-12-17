@@ -78,6 +78,7 @@ method platform(): string native "nv_platform"                  // linux | macos
 method arch(): string native "nv_arch"                          // x86_64 | arm64 | x86 | arm | riscv64 | unknown
 method args(): array<string> native "nv_args"
 method pid(): integer native "nv_os_pid"
+method exePath(): string native "nv_os_exe_path"                // absolute path to the running executable
 method time(): integer native "nv_os_time"                      // unix seconds
 method clock(): float native "nv_os_clock"                      // wall-clock seconds, sub-second precision
 method monotonic(): float native "nv_os_monotonic"              // monotonic seconds for elapsed timing

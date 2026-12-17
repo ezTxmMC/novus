@@ -1,0 +1,85 @@
+package updater
+
+import manifest
+import os
+
+// `novusc update [module]`: re-fetches all (or one specific) dependencies of project.nv.
+
+method printUpdateUsage() {
+    println "usage: novusc update [module]"
+    println "  Re-fetches all dependencies (or a single named module) from project.nv."
+}
+
+method updateCommand(array<string> arguments): integer {
+    var target = ""
+    if (arguments.length() >= 2) {
+        if (arguments[1] == "-h" || arguments[1] == "--help") {
+            printUpdateUsage()
+            return 0
+        }
+        target = arguments[1]
+    }
+    var file = findManifest(".")
+    if (file == "") {
+        eprintln "novusc: no project.nv found here - run 'novusc init' or cd into a project"
+        return 1
+    }
+    return updateProjectDeps(parseManifest(file), target)
+}
+
+method purgeSingleDep(Manifest proj, string target): integer {
+    var matched = false
+    for (dep in proj.requires()) {
+        if (dep.module() != target) {
+            continue
+        }
+        matched = true
+        if (proj.replaces().has(target)) {
+            println "skipping ${target} (local replace: ${proj.replaces()[target]})"
+            return 2
+        }
+        os.removeAll(dependencyDir(dep.module(), dep.version()))
+    }
+    if (matched == false) {
+        eprintln "novusc update: module '${target}' is not listed in ${proj.file()}"
+        return 1
+    }
+    return 0
+}
+
+method purgeAllDeps(Manifest proj) {
+    for (dep in proj.requires()) {
+        if (proj.replaces().has(dep.module())) {
+            println "skipping ${dep.module()} (local replace: ${proj.replaces()[dep.module()]})"
+            continue
+        }
+        os.removeAll(dependencyDir(dep.module(), dep.version()))
+    }
+}
+
+method updateProjectDeps(Manifest proj, string target): integer {
+    if (proj.requires().length() == 0) {
+        println "no dependencies in ${proj.file()}"
+        return 0
+    }
+    if (target != "") {
+        var status = purgeSingleDep(proj, target)
+        if (status == 2) {
+            return 0
+        }
+        if (status != 0) {
+            return status
+        }
+    }
+    if (target == "") {
+        purgeAllDeps(proj)
+    }
+    var modules = {}
+    resolveModules(proj, modules)
+    for (key in modules) {
+        if (key.endsWith("/") == false && proj.replaces().has(key) == false && (target == "" || key == target)) {
+            println "updated ${key} -> ${modules[key]}"
+        }
+    }
+    return 0
+}

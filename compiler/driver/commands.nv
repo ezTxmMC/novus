@@ -8,6 +8,7 @@ import loader
 import nvh
 import manifest
 import runtime
+import updater
 
 // The commands init, deps, nvh and emit.
 
@@ -46,11 +47,11 @@ method depsCommand(array<string> arguments): integer {
         m = parseManifest(m.file())
     }
     if (arguments.length() >= 2 && arguments[1] == "update") {
-        for (d in m.requires()) {
-            if (m.replaces().has(d.module()) == false) {
-                os.removeAll(dependencyDir(d.module(), d.version()))
-            }
+        var target = ""
+        if (arguments.length() >= 3) {
+            target = arguments[2]
         }
+        return updateProjectDeps(m, target)
     }
     var modules = {}
     resolveModules(m, modules)

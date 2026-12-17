@@ -1,0 +1,187 @@
+package updater
+
+import http
+import os
+import path
+import project
+
+// `novusc upgrade`: self-updates novusc (and novus-lsp) from GitHub releases or git source.
+
+private final CURRENT_VERSION = project.version()
+
+method printUpgradeUsage() {
+    println "usage: novusc upgrade [options] [tag]"
+    println ""
+    println "Upgrades novusc (and novus-lsp) to the latest release or a specific tag."
+    println ""
+    println "options:"
+    println "  --check           check whether a newer release is available without installing"
+    println "  --version <tag>   install a specific release tag (e.g. v0.1.0-pre.alpha.10)"
+    println "  --from-source     clone and bootstrap novusc + novus-lsp from git source"
+    println "  --ref <branch>    git branch or tag to use with --from-source (default: master)"
+    println "  --dir <path>      target bin directory (default: directory of current novusc)"
+    println "  --no-lsp          upgrade novusc only, skip novus-lsp"
+    println "  --force           reinstall even if already on the requested version"
+    println "  -h, --help        show this help"
+}
+
+method parseUpgradeArgs(array<string> arguments): map<string, string> {
+    var opts = {"check": "0", "fromSource": "0", "noLsp": "0", "force": "0", "help": "0", "version": "", "ref": "", "dir": ""}
+    var i = 1
+    while (i < arguments.length()) {
+        var arg = arguments[i]
+        if (arg == "-h" || arg == "--help") {
+            opts["help"] = "1"
+            return opts
+        }
+        if (arg == "--check") {
+            opts["check"] = "1"
+            i = i + 1
+            continue
+        }
+        if (arg == "--from-source") {
+            opts["fromSource"] = "1"
+            i = i + 1
+            continue
+        }
+        if (arg == "--no-lsp") {
+            opts["noLsp"] = "1"
+            i = i + 1
+            continue
+        }
+        if (arg == "--force") {
+            opts["force"] = "1"
+            i = i + 1
+            continue
+        }
+        if ((arg == "--version" || arg == "--ref" || arg == "--dir") && i + 1 < arguments.length()) {
+            opts[arg.substring(2, arg.length())] = arguments[i + 1]
+            i = i + 2
+            continue
+        }
+        if (arg.startsWith("-") == false && opts["version"] == "") {
+            opts["version"] = arg
+            i = i + 1
+            continue
+        }
+        eprintln "novusc upgrade: unknown or incomplete option '${arg}'"
+        opts["error"] = "1"
+        return opts
+    }
+    return opts
+}
+
+method upgradeCommand(array<string> arguments): integer {
+    var opts = parseUpgradeArgs(arguments)
+    if (opts.has("error")) {
+        printUpgradeUsage()
+        return 1
+    }
+    if (opts["help"] == "1") {
+        printUpgradeUsage()
+        return 0
+    }
+    var repo = upgradeRepo()
+    if (opts["check"] == "1") {
+        return checkUpgrade(repo)
+    }
+    var installDir = opts["dir"]
+    if (installDir == "") {
+        installDir = defaultInstallDir()
+    }
+    if (isDirWritable(installDir) == false) {
+        eprintln "novusc upgrade: cannot write to '${installDir}'"
+        eprintln "  run with elevated permissions (e.g. sudo novusc upgrade) or pass --dir ~/.local/bin"
+        return 1
+    }
+    if (opts["fromSource"] == "1") {
+        return upgradeFromSource(repo, opts["ref"], installDir, opts["noLsp"] == "1")
+    }
+    return upgradeFromRelease(repo, opts["version"], installDir, opts["noLsp"] == "1", opts["force"] == "1")
+}
+
+method checkUpgrade(string repo): integer {
+    var latest = resolveLatestReleaseTag(repo)
+    if (latest == "") {
+        eprintln "novusc upgrade: could not reach GitHub Releases for ${repo}"
+        return 1
+    }
+    if (normalizeVersion(latest) == normalizeVersion(CURRENT_VERSION)) {
+        println "novusc is up to date (${CURRENT_VERSION})"
+        return 0
+    }
+    println "update available: v${CURRENT_VERSION} -> ${latest}"
+    println "run 'novusc upgrade' to install"
+    return 0
+}
+
+method upgradeFromRelease(string repo, string requestedTag, string installDir, bool noLsp, bool force): integer {
+    var target = upgradeTargetTriple()
+    if (target == "") {
+        eprintln "novusc upgrade: no prebuilt binaries for ${platform()}/${os.arch()} - run 'novusc upgrade --from-source'"
+        return 1
+    }
+    var tag = requestedTag
+    if (tag == "") {
+        tag = resolveLatestReleaseTag(repo)
+        if (tag == "") {
+            eprintln "novusc upgrade: could not resolve latest release for ${repo} (try --version <tag> or --from-source)"
+            return 1
+        }
+    }
+    if (force == false && normalizeVersion(tag) == normalizeVersion(CURRENT_VERSION)) {
+        println "novusc is already up to date (${tag}) - pass --force to reinstall"
+        return 0
+    }
+    var work = path.join(os.temp(), "novusc-upgrade-" + os.pid())
+    os.removeAll(work)
+    os.mkdir(work)
+    var rc = downloadAndInstallRelease(repo, tag, target, work, installDir, noLsp)
+    os.removeAll(work)
+    return rc
+}
+
+method downloadAndInstallRelease(string repo, string tag, string target, string work, string installDir, bool noLsp): integer {
+    var ext = executableSuffix()
+    var baseUrl = "https://github.com/" + repo + "/releases/download/" + tag
+    var stagedCompiler = path.join(work, "novusc" + ext)
+    println "downloading novusc ${tag} (${target})..."
+    if (http.download(baseUrl + "/novusc-" + target, stagedCompiler) == false) {
+        eprintln "novusc upgrade: download failed (${baseUrl}/novusc-${target})"
+        eprintln "  hint: run 'novusc upgrade --from-source' to build from source"
+        return 1
+    }
+    if (platform() != "windows") {
+        os.chmod(stagedCompiler, 493)
+    }
+    var verify = os.run(os.shellQuote(stagedCompiler) + " version 2>&1")
+    if (verify["code"] != 0) {
+        eprintln "novusc upgrade: downloaded binary failed verification"
+        return 1
+    }
+    var destCompiler = path.join(installDir, "novusc" + ext)
+    if (installBinaryAtomically(stagedCompiler, installDir, "novusc" + ext) == false) {
+        eprintln "novusc upgrade: failed to install novusc into ${installDir}"
+        return 1
+    }
+    var installedVer = ("" + verify["output"]).trim()
+    println "upgraded ${installedVer} -> ${destCompiler}"
+    if (noLsp) {
+        return 0
+    }
+    downloadReleaseLsp(baseUrl, tag, target, work, installDir, ext)
+    return 0
+}
+
+method downloadReleaseLsp(string baseUrl, string tag, string target, string work, string installDir, string ext) {
+    var stagedLsp = path.join(work, "novus-lsp" + ext)
+    var destLsp = path.join(installDir, "novus-lsp" + ext)
+    println "downloading novus-lsp ${tag} (${target})..."
+    if (http.download(baseUrl + "/novus-lsp-" + target, stagedLsp) == false) {
+        eprintln "novusc upgrade: novus-lsp-${target} not found in release ${tag} (skipped)"
+        return
+    }
+    if (installBinaryAtomically(stagedLsp, installDir, "novus-lsp" + ext)) {
+        println "upgraded novus-lsp -> ${destLsp}"
+    }
+}

@@ -255,6 +255,9 @@ method requiredFeatures(string userCode): map<string, bool> {
     if (userCode.contains("nv_zlib_")) {
         want["zlib"] = true
     }
+    if (userCode.contains("nv_regex_")) {
+        want["regex"] = true
+    }
     if (userCode.contains("nv_crypto_")) {
         want["crypto"] = true
     }
@@ -287,7 +290,7 @@ method runtimeFeatureDefines(string userCode, array<string> cblocks): string {
     var names = {"sexp": "NV_USE_SEXP", "stdin": "NV_USE_STDIN", "http": "NV_USE_HTTP",
         "utf8": "NV_USE_UTF8", "unicode": "NV_USE_UNICODE", "json": "NV_USE_JSON",
         "bits": "NV_USE_BITS", "bytes": "NV_USE_BYTES", "net": "NV_USE_NET",
-        "zlib": "NV_USE_ZLIB", "crypto": "NV_USE_CRYPTO", "rsa": "NV_USE_RSA",
+        "zlib": "NV_USE_ZLIB", "regex": "NV_USE_REGEX", "crypto": "NV_USE_CRYPTO", "rsa": "NV_USE_RSA",
         "hardware": "NV_USE_HARDWARE", "bridge": "NV_USE_BRIDGE", "webview": "NV_USE_WEBVIEW",
         "threads": "NV_USE_THREADS"}
     for (key in names.keys()) {

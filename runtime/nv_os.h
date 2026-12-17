@@ -19,7 +19,66 @@ static nv nv_os_set_env(nv name, nv value) {
 #endif
 }
 
+static nv nv_os_has_env(nv name) {
+    return nv_bool(getenv(nv_display(name)) != 0);
+}
+
+static nv nv_os_unset_env(nv name) {
+#ifdef _WIN32
+    return nv_bool(_putenv_s(nv_display(name), "") == 0);
+#else
+    return nv_bool(unsetenv(nv_display(name)) == 0);
+#endif
+}
+
+static nv nv_os_env_all(void) {
+    nv out = nv_map();
+#ifdef _WIN32
+    LPCH env = GetEnvironmentStringsA();
+    if (env) {
+        LPCH p = env;
+        while (*p) {
+            const char *eq = strchr(p, '=');
+            if (eq && eq > p) {
+                nv k = nv_strn(p, (int)(eq - p));
+                nv_map_set(out->m, nv_cstr(k), nv_str(eq + 1));
+            }
+            p += strlen(p) + 1;
+        }
+        FreeEnvironmentStringsA(env);
+    }
+#else
+    extern char **environ;
+    if (environ) {
+        char **p;
+        for (p = environ; *p; p++) {
+            const char *eq = strchr(*p, '=');
+            if (eq && eq > *p) {
+                nv k = nv_strn(*p, (int)(eq - *p));
+                nv_map_set(out->m, nv_cstr(k), nv_str(eq + 1));
+            }
+        }
+    }
+#endif
+    return out;
+}
+
 static nv nv_os_time(void) { return nv_int((long long)time(0)); }
+
+static nv nv_os_monotonic(void) {
+#ifdef _WIN32
+    LARGE_INTEGER f, c;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&c);
+    return nv_float((double)c.QuadPart / (double)f.QuadPart);
+#elif defined(CLOCK_MONOTONIC)
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return nv_float((double)ts.tv_sec + (double)ts.tv_nsec / 1000000000.0);
+#else
+    return nv_os_clock();
+#endif
+}
 
 static nv nv_os_clock(void) {
 #ifdef _WIN32

@@ -1,5 +1,7 @@
 package path
 
+import os
+
 // File system paths (pure string handling, forward slashes everywhere).
 
 method join(string parts): string native "nv_path_join" variadic
@@ -30,6 +32,88 @@ method segments(string p): array<string> {
     for (s in normalize(p).split("/")) {
         if (s != "") {
             out.append(s)
+        }
+    }
+    return out
+}
+
+// Matches a single path segment against a glob pattern containing '*' and '?'.
+method matchSegment(string pat, string text): bool {
+    var pi = 0
+    var ti = 0
+    var star = -1
+    var matchPos = 0
+    var pn = pat.length()
+    var tn = text.length()
+    while (ti < tn) {
+        if (pi < pn && (pat.charAt(pi) == "?" || pat.charAt(pi) == text.charAt(ti))) {
+            pi = pi + 1
+            ti = ti + 1
+            continue
+        }
+        if (pi < pn && pat.charAt(pi) == "*") {
+            star = pi
+            matchPos = ti
+            pi = pi + 1
+            continue
+        }
+        if (star >= 0) {
+            pi = star + 1
+            matchPos = matchPos + 1
+            ti = matchPos
+            continue
+        }
+        return false
+    }
+    while (pi < pn && pat.charAt(pi) == "*") {
+        pi = pi + 1
+    }
+    return pi == pn
+}
+
+method matchSegmentsAt(array<string> pSegs, integer pi, array<string> tSegs, integer ti): bool {
+    while (pi < pSegs.length()) {
+        if (pSegs[pi] == "**") {
+            while (pi + 1 < pSegs.length() && pSegs[pi + 1] == "**") {
+                pi = pi + 1
+            }
+            if (pi + 1 == pSegs.length()) {
+                return true
+            }
+            var k = ti
+            while (k <= tSegs.length()) {
+                if (matchSegmentsAt(pSegs, pi + 1, tSegs, k)) {
+                    return true
+                }
+                k = k + 1
+            }
+            return false
+        }
+        if (ti >= tSegs.length() || matchSegment(pSegs[pi], tSegs[ti]) == false) {
+            return false
+        }
+        pi = pi + 1
+        ti = ti + 1
+    }
+    return ti == tSegs.length()
+}
+
+// Glob match supporting '*', '?', and '**' across path segments.
+method matches(string pattern, string target): bool {
+    return matchSegmentsAt(segments(pattern), 0, segments(target), 0)
+}
+
+// Walks `dir` and returns files whose path relative to `dir` matches `pattern`.
+method glob(string dir, string pattern): array<string> {
+    var out = []
+    if (os.isDir(dir) == false) {
+        return out
+    }
+    var base = normalize(dir)
+    for (file in os.walk(dir)) {
+        var rel = relative(base, normalize(file))
+        if (matches(pattern, rel)) {
+            out.append(file)
         }
     }
     return out

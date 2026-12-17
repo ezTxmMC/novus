@@ -1,6 +1,6 @@
 package zlib
 
-// Deflate compression in the zlib container (RFC 1950/1951).
+// Deflate compression in the zlib (RFC 1950/1951) and gzip (RFC 1952) containers.
 //
 // Implemented in the runtime itself rather than against the system zlib, so a
 // program that compresses still needs nothing but a C compiler. Inflate reads
@@ -14,9 +14,20 @@ method compress(string data): string native "nv_zlib_compress"
 // and sets failed() when the stream is damaged or exceeds the limit.
 method decompress(string data, integer limit): string native "nv_zlib_decompress"
 
+// Compresses to an RFC 1952 gzip stream (1F 8B header, CRC-32 + ISIZE trailer).
+method gzipCompress(string data): string native "nv_zlib_gzip_compress"
+
+// Decompresses an RFC 1952 gzip stream with optional output `limit` (0 = unlimited).
+method gzipDecompress(string data, integer limit): string native "nv_zlib_gzip_decompress"
+
 method failed(): bool native "nv_zlib_failed"
 
 // Decompression without an output limit.
 method inflate(string data): string {
     return decompress(data, 0)
+}
+
+// Gzip decompression without an output limit.
+method gunzip(string data): string {
+    return gzipDecompress(data, 0)
 }

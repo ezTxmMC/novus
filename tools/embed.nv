@@ -19,7 +19,7 @@ private final CORE_HEADERS = [
 
 private final MODULE_ORDER = [
     "sexp", "stdin", "http", "utf8", "unicode", "json", "bits", "bytes",
-    "net", "zlib", "crypto", "rsa", "hardware", "bridge", "webview", "threads"
+    "net", "zlib", "regex", "crypto", "rsa", "hardware", "bridge", "webview", "threads"
 ]
 
 private final MODULE_HEADERS = {
@@ -33,6 +33,7 @@ private final MODULE_HEADERS = {
     "bytes": "nv_bytes.h",
     "net": "nv_net.h",
     "zlib": "nv_zlib.h",
+    "regex": "nv_regex.h",
     "crypto": "nv_crypto.h",
     "rsa": "nv_rsa.h",
     "hardware": "nv_hardware.h",
@@ -102,7 +103,7 @@ method emitRuntimeAssembler() {
     println "    } else {"
     println "        parts.append(\"static void nv_sexp_release(void) {}\\n\")"
     println "    }"
-    println "    for (name in [\"stdin\", \"http\", \"utf8\", \"unicode\", \"json\", \"bits\", \"bytes\", \"net\", \"zlib\", \"crypto\", \"rsa\", \"hardware\", \"bridge\", \"webview\"]) {"
+    println "    for (name in [\"stdin\", \"http\", \"utf8\", \"unicode\", \"json\", \"bits\", \"bytes\", \"net\", \"zlib\", \"regex\", \"crypto\", \"rsa\", \"hardware\", \"bridge\", \"webview\"]) {"
     println "        if (want.has(name)) {"
     println "            parts.append(runtimeModule(name))"
     println "        }"
@@ -118,7 +119,7 @@ method emitRuntimeAssembler() {
     println ""
     println "method runtimeSource(): string {"
     println "    var all = {}"
-    println "    for (name in [\"sexp\", \"stdin\", \"http\", \"utf8\", \"unicode\", \"json\", \"bits\", \"bytes\", \"net\", \"zlib\", \"crypto\", \"rsa\", \"hardware\", \"bridge\", \"webview\", \"threads\"]) {"
+    println "    for (name in [\"sexp\", \"stdin\", \"http\", \"utf8\", \"unicode\", \"json\", \"bits\", \"bytes\", \"net\", \"zlib\", \"regex\", \"crypto\", \"rsa\", \"hardware\", \"bridge\", \"webview\", \"threads\"]) {"
     println "        all[name] = true"
     println "    }"
     println "    return runtimeFor(all)"

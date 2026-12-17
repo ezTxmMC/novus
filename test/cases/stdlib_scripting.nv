@@ -1,0 +1,118 @@
+package main
+
+import base64
+import cli
+import io
+import os
+import path
+import random
+import strings
+import term
+import time
+import zlib
+
+// P1 scripting stdlib essentials: os.spawn/walk/env/mktemp/monotonic,
+// path.matches/glob, streaming io.open/readChunk/readLineFrom/writeTo/close,
+// schema cli.app, term styling/stripAnsi, time ISO/fromParts/monotonic/duration,
+// gzip round-trip, O(n) base64 URL-safe, UTF-8 strings.reverse, random.
+
+method main {
+    // 1. Schema-based CLI parser
+    var app = cli.app("demo", "Demo tool")
+    app.flag("v", "verbose", "Verbose logs")
+    app.flag("f", "force", "Force overwrite")
+    app.option("o", "output", "out.txt", "Output file")
+    app.option("n", "offset", "0", "Numeric offset")
+    var parsed = app.parseArgs(["-vf", "-o", "result.bin", "--offset", "-5", "input.nv", "--", "--literal"])
+    var flags = parsed["flags"]
+    var opts = parsed["opts"]
+    var pos = parsed["args"]
+    println flags["verbose"]
+    println flags["force"]
+    println opts["output"]
+    println opts["offset"]
+    println pos
+    println app.help().contains("--output <value>")
+
+    // 2. Non-shell os.spawn (stdin, separate stdout/stderr, no shell expansion)
+    if (os.platform() != "windows") {
+        var sp = os.spawn("echo", ["hello $HOME ; world"])
+        println sp["code"] == 0 && sp["stdout"].trim() == "hello $HOME ; world" && sp["stderr"] == ""
+        var spIn = os.spawnWith("cat", [], {"stdin": "piped-data\n"})
+        println spIn["code"] == 0 && spIn["stdout"].trim() == "piped-data"
+    } else {
+        println true
+        println true
+    }
+
+    // 3. os.hasEnv / unsetEnv / envAll / mktemp / walk / path.matches / path.glob
+    os.setEnv("NOVUS_P1_EMPTY", "")
+    println os.hasEnv("NOVUS_P1_EMPTY")
+    os.unsetEnv("NOVUS_P1_EMPTY")
+    println os.hasEnv("NOVUS_P1_EMPTY")
+    var allEnv = os.envAll()
+    println allEnv.has("PATH") || allEnv.has("Path")
+
+    var tmpFile = os.mktemp("novus-p1-io")
+    var h = io.open(tmpFile, "wb")
+    println h > 0
+    io.writeTo(h, "line1\nline2\nline3\n")
+    io.flushFile(h)
+    io.close(h)
+    var rh = io.open(tmpFile, "rb")
+    println io.readLineFrom(rh)
+    println io.readChunk(rh, 5)
+    println io.fileEof(rh)
+    io.close(rh)
+    os.remove(tmpFile)
+
+    var tree = path.join(os.temp(), "novus-p1-glob-" + os.pid())
+    os.removeAll(tree)
+    os.mkdir(path.join(tree, "a", "b"))
+    os.writeFile(path.join(tree, "root.nv"), "x")
+    os.writeFile(path.join(tree, "a", "one.nv"), "x")
+    os.writeFile(path.join(tree, "a", "b", "two.txt"), "x")
+    println os.walk(tree).length()
+    println path.matches("**/*.nv", "a/b/c.nv")
+    println path.matches("src/*.nv", "src/sub/a.nv")
+    println path.glob(tree, "**/*.nv").length()
+    os.removeAll(tree)
+
+    // 4. term ANSI styling & stripAnsi
+    var prevNoColor = os.env("NO_COLOR")
+    os.unsetEnv("NO_COLOR")
+    var colored = term.bold(term.green("ok"))
+    println colored != "ok" && term.stripAnsi(colored) == "ok"
+    if (prevNoColor != "") {
+        os.setEnv("NO_COLOR", prevNoColor)
+    }
+
+    // 5. time.nowMillis / monotonic / fromParts / parseIso / negative duration
+    var t0 = time.monotonic()
+    println time.nowMillis() > 1700000000000
+    println time.monotonic() >= t0
+    var epoch = time.parseIso("2026-12-17T08:30:00Z")
+    println epoch == time.fromParts(2026, 12, 17, 8, 30, 0)
+    println time.iso(epoch)
+    println time.duration(-125)
+
+    // 6. RFC 1952 gzip compress / decompress
+    var payload = strings.repeat("Novus gzip test 1234567890! ", 50)
+    var gz = zlib.gzipCompress(payload)
+    println ord(gz.charAt(0)) == 31 && ord(gz.charAt(1)) == 139 && gz.length() < payload.length()
+    println zlib.gunzip(gz) == payload && zlib.failed() == false
+
+    // 7. base64 URL-safe, UTF-8 strings.reverse, lastIndexOf, trimStart/End, replaceFirst, splitN, random
+    var raw = "subjects?_d=1&x=>>"
+    var urlEnc = base64.encodeUrl(raw)
+    println urlEnc.contains("+") == false && urlEnc.contains("/") == false && urlEnc.contains("=") == false
+    println base64.decodeUrl(urlEnc) == raw
+    println strings.reverse("café")
+    println strings.lastIndexOf("ababa", "ab")
+    println "[" + strings.trimStart("  hi  ") + "][" + strings.trimEnd("  hi  ") + "]"
+    println strings.replaceFirst("a-b-a", "a", "X")
+    println strings.splitN("a:b:c:d", ":", 3)
+    random.seed(42)
+    var rf = random.float()
+    println rf >= 0.0 && rf < 1.0 && random.string(12, "abc").length() == 12
+}

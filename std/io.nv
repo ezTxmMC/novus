@@ -45,3 +45,12 @@ method prompt(string question): string {
     flush()
     return readLine()
 }
+
+// Streaming file I/O (returns a positive handle, or -1 on open failure).
+method open(string path, string mode): integer native "nv_file_open"
+method readChunk(integer handle, integer maxBytes): string native "nv_file_read"
+method readLineFrom(integer handle): string native "nv_file_read_line"
+method fileEof(integer handle): bool native "nv_file_eof"
+method writeTo(integer handle, string data): integer native "nv_file_write"
+method flushFile(integer handle): bool native "nv_file_flush"
+method close(integer handle): bool native "nv_file_close"

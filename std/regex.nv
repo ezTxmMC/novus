@@ -1,0 +1,32 @@
+package regex
+
+// Regular expressions backed by a linear-time Thompson NFA / PikeVM engine.
+// Supports: . ^ $ * + ? *? +? ?? {m,n} [...] [^...] | (...) (?:...) \d\D\w\W\s\S.
+// Worst-case time is O(text.length() * pattern.length()), immune to ReDoS.
+
+// Whether `pattern` is a syntactically valid regular expression.
+method valid(string pattern): bool native "nv_regex_valid"
+
+// Whether `pattern` matches anywhere in `text`.
+method test(string pattern, string text): bool native "nv_regex_test"
+
+// First substring matching `pattern` in `text`, or "" when none matches.
+method find(string pattern, string text): string native "nv_regex_find"
+
+// Detailed match info: {"matched": bool, "text": string, "start": integer, "end": integer, "groups": array<string>}.
+method match(string pattern, string text): map<string, object> native "nv_regex_match"
+
+// Capture groups of the first match ([full, g1, g2, ...]), or [] when none matches.
+method groups(string pattern, string text): array<string> native "nv_regex_groups"
+
+// All non-overlapping substrings matching `pattern` in `text`.
+method findAll(string pattern, string text): array<string> native "nv_regex_find_all"
+
+// Replaces the first match of `pattern` in `text` with `replacement` ($0..$9 and $$ expand).
+method replace(string pattern, string text, string replacement): string native "nv_regex_replace"
+
+// Replaces all non-overlapping matches of `pattern` in `text` with `replacement`.
+method replaceAll(string pattern, string text, string replacement): string native "nv_regex_replace_all"
+
+// Splits `text` on every match of `pattern`.
+method split(string pattern, string text): array<string> native "nv_regex_split"

@@ -78,4 +78,202 @@ static nv nv_os_run(nv cmd) {
     return result;
 }
 
+/* Non-shell subprocess execution: `os.spawn(program, args, opts)`.
+ * opts may include: "stdin" (string), "cwd" (string), "timeoutMs" (integer).
+ * Returns {code, stdout, stderr, timedOut}. */
+static nv nv_os_spawn(nv program, nv argsVal, nv optsVal) {
+    const char *prog = nv_display(program);
+    nv result = nv_map_val_cap(4);
+#ifdef _WIN32
+    NvSb cmd;
+    int i;
+    nv runRes;
+    (void)optsVal;
+    nv_sb_init(&cmd);
+    nv_sb_add(&cmd, nv_shell_quote(prog));
+    if (argsVal && nv_type_of(argsVal) == NV_ARR) {
+        for (i = 0; i < argsVal->a->len; i++) {
+            nv_sb_addc(&cmd, ' ');
+            nv_sb_add(&cmd, nv_shell_quote(nv_display(argsVal->a->items[i])));
+        }
+    }
+    runRes = nv_os_run(nv_sb_finish_val(&cmd));
+    nv_map_set_static(result->m, "code", nv_map_get(runRes->m, "code"));
+    nv_map_set_static(result->m, "stdout", nv_map_get(runRes->m, "output"));
+    nv_map_set_static(result->m, "stderr", &nv_empty_str_val);
+    nv_map_set_static(result->m, "timedOut", nv_bool(0));
+    return result;
+#else
+    int argc = (argsVal && nv_type_of(argsVal) == NV_ARR) ? argsVal->a->len : 0;
+    const char *stdinData = 0;
+    int stdinLen = 0;
+    const char *cwdPath = 0;
+    long long timeoutMs = 0;
+    int inPipe[2] = {-1, -1};
+    int outPipe[2] = {-1, -1};
+    int errPipe[2] = {-1, -1};
+    char **argv;
+    pid_t pid;
+    int i;
+    if (optsVal && nv_type_of(optsVal) == NV_MAP) {
+        nv vIn = nv_map_get(optsVal->m, "stdin");
+        nv vCwd = nv_map_get(optsVal->m, "cwd");
+        nv vTo = nv_map_get(optsVal->m, "timeoutMs");
+        if (vIn && nv_type_of(vIn) != NV_NULL) {
+            stdinData = nv_bin(vIn, &stdinLen);
+        }
+        if (vCwd && nv_type_of(vCwd) == NV_STR && vCwd->slen > 0) {
+            cwdPath = nv_display(vCwd);
+        }
+        if (vTo && nv_type_of(vTo) != NV_NULL) {
+            timeoutMs = nv_as_int(vTo);
+        }
+    }
+    argv = (char **)malloc(sizeof(char *) * (size_t)(argc + 2));
+    if (!argv) {
+        nv_error("out of memory");
+    }
+    argv[0] = (char *)prog;
+    for (i = 0; i < argc; i++) {
+        argv[i + 1] = (char *)nv_display(argsVal->a->items[i]);
+    }
+    argv[argc + 1] = 0;
+    if (pipe(outPipe) != 0 || pipe(errPipe) != 0 || (stdinData && pipe(inPipe) != 0)) {
+        if (inPipe[0] >= 0) { close(inPipe[0]); close(inPipe[1]); }
+        if (outPipe[0] >= 0) { close(outPipe[0]); close(outPipe[1]); }
+        if (errPipe[0] >= 0) { close(errPipe[0]); close(errPipe[1]); }
+        free(argv);
+        nv_error("os.spawn: pipe failed");
+    }
+    fflush(stdout);
+    fflush(stderr);
+    pid = fork();
+    if (pid == 0) {
+        if (stdinData) {
+            dup2(inPipe[0], STDIN_FILENO);
+            close(inPipe[0]);
+            close(inPipe[1]);
+        } else {
+            int devNull = open("/dev/null", O_RDONLY);
+            if (devNull >= 0) {
+                dup2(devNull, STDIN_FILENO);
+                close(devNull);
+            }
+        }
+        dup2(outPipe[1], STDOUT_FILENO);
+        dup2(errPipe[1], STDERR_FILENO);
+        close(outPipe[0]); close(outPipe[1]);
+        close(errPipe[0]); close(errPipe[1]);
+        if (cwdPath && chdir(cwdPath) != 0) {
+            _exit(126);
+        }
+        execvp(prog, argv);
+        _exit(127);
+    }
+    free(argv);
+    if (inPipe[0] >= 0) { close(inPipe[0]); }
+    close(outPipe[1]);
+    close(errPipe[1]);
+    if (pid < 0) {
+        if (inPipe[1] >= 0) { close(inPipe[1]); }
+        close(outPipe[0]);
+        close(errPipe[0]);
+        nv_map_set_static(result->m, "code", nv_int(-1));
+        nv_map_set_static(result->m, "stdout", &nv_empty_str_val);
+        nv_map_set_static(result->m, "stderr", nv_str("fork failed"));
+        nv_map_set_static(result->m, "timedOut", nv_bool(0));
+        return result;
+    }
+    {
+        NvSb outSb, errSb;
+        int outOpen = 1, errOpen = 1, inOpen = (inPipe[1] >= 0);
+        int inOff = 0, timedOut = 0, status = 0;
+        long long deadline = timeoutMs > 0 ? nv_now_ms() + timeoutMs : 0;
+        nv_sb_init(&outSb);
+        nv_sb_init(&errSb);
+        if (inOpen) {
+            fcntl(inPipe[1], F_SETFL, fcntl(inPipe[1], F_GETFL, 0) | O_NONBLOCK);
+            if (stdinLen == 0) {
+                close(inPipe[1]);
+                inPipe[1] = -1;
+                inOpen = 0;
+            }
+        }
+        fcntl(outPipe[0], F_SETFL, fcntl(outPipe[0], F_GETFL, 0) | O_NONBLOCK);
+        fcntl(errPipe[0], F_SETFL, fcntl(errPipe[0], F_GETFL, 0) | O_NONBLOCK);
+        while (outOpen || errOpen || inOpen) {
+            struct pollfd fds[3];
+            int nfds = 0;
+            int outIdx = -1, errIdx = -1, inIdx = -1;
+            int waitMs = -1;
+            if (outOpen) { outIdx = nfds; fds[nfds].fd = outPipe[0]; fds[nfds].events = POLLIN; nfds++; }
+            if (errOpen) { errIdx = nfds; fds[nfds].fd = errPipe[0]; fds[nfds].events = POLLIN; nfds++; }
+            if (inOpen) { inIdx = nfds; fds[nfds].fd = inPipe[1]; fds[nfds].events = POLLOUT; nfds++; }
+            if (deadline > 0) {
+                long long rem = deadline - nv_now_ms();
+                if (rem <= 0) {
+                    timedOut = 1;
+                    kill(pid, SIGKILL);
+                    break;
+                }
+                waitMs = rem > 60000 ? 60000 : (int)rem;
+            }
+            {
+                int pr = poll(fds, (nfds_t)nfds, waitMs);
+                if (pr < 0 && errno == EINTR) {
+                    continue;
+                }
+                if (pr == 0 && deadline > 0 && nv_now_ms() >= deadline) {
+                    timedOut = 1;
+                    kill(pid, SIGKILL);
+                    break;
+                }
+            }
+            if (inIdx >= 0 && (fds[inIdx].revents & (POLLOUT | POLLERR | POLLHUP))) {
+                ssize_t w = write(inPipe[1], stdinData + inOff, (size_t)(stdinLen - inOff));
+                if (w > 0) {
+                    inOff += (int)w;
+                    if (inOff >= stdinLen) {
+                        close(inPipe[1]);
+                        inPipe[1] = -1;
+                        inOpen = 0;
+                    }
+                } else if (w < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+                    close(inPipe[1]);
+                    inPipe[1] = -1;
+                    inOpen = 0;
+                }
+            }
+            if (outIdx >= 0 && (fds[outIdx].revents & (POLLIN | POLLHUP | POLLERR))) {
+                char buf[4096];
+                ssize_t r = read(outPipe[0], buf, sizeof(buf));
+                if (r > 0) {
+                    nv_sb_addn(&outSb, buf, (int)r);
+                } else if (r == 0 || (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+                    outOpen = 0;
+                }
+            }
+            if (errIdx >= 0 && (fds[errIdx].revents & (POLLIN | POLLHUP | POLLERR))) {
+                char buf[4096];
+                ssize_t r = read(errPipe[0], buf, sizeof(buf));
+                if (r > 0) {
+                    nv_sb_addn(&errSb, buf, (int)r);
+                } else if (r == 0 || (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+                    errOpen = 0;
+                }
+            }
+        }
+        if (inPipe[1] >= 0) { close(inPipe[1]); }
+        close(outPipe[0]);
+        close(errPipe[0]);
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        nv_map_set_static(result->m, "code", nv_int(timedOut ? -1 : nv_exit_status(status)));
+        nv_map_set_static(result->m, "stdout", nv_sb_finish_val(&outSb));
+        nv_map_set_static(result->m, "stderr", nv_sb_finish_val(&errSb));
+        nv_map_set_static(result->m, "timedOut", nv_bool(timedOut));
+    }
+    return result;
+#endif
+}
+
 #endif /* NV_OS_PROC_H */

@@ -1,0 +1,20 @@
+true
+false
+true
+false
+4219
+[1, 22, 333]
+[dog, cat, dog]
+true
+alice@example.com
+9
+26
+[alice@example.com, alice, example.com]
+[2026-12-17, 2026, 12, 17]
+aaaa
+<b>
+[https://novus.dev/docs/api, novus.dev, /docs/api]
+a:1 b=2
+[a->1$] [b->2$]
+[one, two, three, four]
+true

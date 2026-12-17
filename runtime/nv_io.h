@@ -357,5 +357,134 @@ static nv nv_arch(void) {
     return nv_str(nv_arch_cstr());
 }
 
+/* Streaming file handle table for io.open / io.readChunk / io.readLineFrom / io.writeTo / io.close. */
+#define NV_FILE_MAX 64
+static FILE *nv_open_files[NV_FILE_MAX];
+NV_STATIC_MUTEX(nv_file_lock);
+
+static FILE *nv_file_get(nv handle) {
+    long long h = nv_as_int(handle);
+    if (h < 1 || h > NV_FILE_MAX) {
+        return 0;
+    }
+    return nv_open_files[h - 1];
+}
+
+static nv nv_file_open(nv pathVal, nv modeVal) {
+    const char *p = nv_display(pathVal);
+    const char *m = nv_display(modeVal);
+    FILE *f;
+    int i, slot = -1;
+    if (!m || !m[0]) {
+        m = "rb";
+    }
+    f = fopen(p, m);
+    if (!f) {
+        return nv_int(-1);
+    }
+    NV_STATIC_LOCK(nv_file_lock);
+    for (i = 0; i < NV_FILE_MAX; i++) {
+        if (!nv_open_files[i]) {
+            nv_open_files[i] = f;
+            slot = i + 1;
+            break;
+        }
+    }
+    NV_STATIC_UNLOCK(nv_file_lock);
+    if (slot < 0) {
+        fclose(f);
+        nv_error("io.open: too many open files (max %d)", NV_FILE_MAX);
+    }
+    return nv_int(slot);
+}
+
+static nv nv_file_read(nv handle, nv maxBytesVal) {
+    FILE *f = nv_file_get(handle);
+    long long maxB = nv_as_int(maxBytesVal);
+    char *buf;
+    size_t got;
+    if (!f || maxB <= 0) {
+        return &nv_empty_str_val;
+    }
+    nv_check_text_length((size_t)maxB);
+    buf = (char *)nv_alloc_atomic((size_t)maxB + 1);
+    got = fread(buf, 1, (size_t)maxB, f);
+    buf[got] = 0;
+    return nv_str_own(buf, (int)got);
+}
+
+static nv nv_file_read_line(nv handle) {
+    FILE *f = nv_file_get(handle);
+    NvSb sb;
+    int c, len;
+    if (!f) {
+        return &nv_empty_str_val;
+    }
+    nv_sb_init(&sb);
+    while ((c = fgetc(f)) != EOF && c != '\n') {
+        if (c != '\r') {
+            nv_sb_addc(&sb, (char)c);
+        }
+    }
+    len = sb.len;
+    return nv_str_own(nv_sb_finish(&sb), len);
+}
+
+static nv nv_file_eof(nv handle) {
+    FILE *f = nv_file_get(handle);
+    int c;
+    if (!f) {
+        return nv_bool(1);
+    }
+    if (feof(f)) {
+        return nv_bool(1);
+    }
+    c = fgetc(f);
+    if (c == EOF) {
+        return nv_bool(1);
+    }
+    ungetc(c, f);
+    return nv_bool(0);
+}
+
+static nv nv_file_write(nv handle, nv data) {
+    FILE *f = nv_file_get(handle);
+    int len;
+    const char *s;
+    size_t written;
+    if (!f) {
+        return nv_int(-1);
+    }
+    s = nv_bin(data, &len);
+    if (len <= 0) {
+        return nv_int(0);
+    }
+    written = fwrite(s, 1, (size_t)len, f);
+    return nv_int((long long)written);
+}
+
+static nv nv_file_flush(nv handle) {
+    FILE *f = nv_file_get(handle);
+    if (!f) {
+        return nv_bool(0);
+    }
+    return nv_bool(fflush(f) == 0);
+}
+
+static nv nv_file_close(nv handle) {
+    long long h = nv_as_int(handle);
+    FILE *f = 0;
+    if (h < 1 || h > NV_FILE_MAX) {
+        return nv_bool(0);
+    }
+    NV_STATIC_LOCK(nv_file_lock);
+    f = nv_open_files[h - 1];
+    nv_open_files[h - 1] = 0;
+    NV_STATIC_UNLOCK(nv_file_lock);
+    if (!f) {
+        return nv_bool(0);
+    }
+    return nv_bool(fclose(f) == 0);
+}
 
 #endif /* NV_IO_H */

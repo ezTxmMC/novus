@@ -141,7 +141,7 @@ Marks a method as deprecated: the first call prints a runtime warning with `text
 std module strings
 ```
 
-The standard module `strings` has 20 functions and constants. Import it with `import strings`.
+The standard module `strings` has 24 functions and constants. Import it with `import strings`.
 -- package name [geo]
 ```novus
 package geo

@@ -1,0 +1,43 @@
+package main
+
+import regex
+import strings
+
+// Linear-time Thompson NFA / PikeVM regex module tests.
+
+method main {
+    // 1. Validity & basic matching
+    println regex.valid("[a-z]+")
+    println regex.valid("[unclosed")
+    println regex.test("^hello\\s+world$", "hello   world")
+    println regex.test("^hello\\s+world$", "say hello world")
+
+    // 2. find & findAll
+    println regex.find("\\d+", "order #4219 shipped")
+    println regex.findAll("\\d+", "a1 b22 c333")
+    println regex.findAll("cat|dog", "dog and cat and bird and dog")
+
+    // 3. Groups & detailed match()
+    var m = regex.match("(\\w+)@(\\w+\\.\\w+)", "contact: alice@example.com today")
+    println m["matched"]
+    println m["text"]
+    println m["start"]
+    println m["end"]
+    println m["groups"]
+    println regex.groups("(\\d{4})-(\\d{2})-(\\d{2})", "date=2026-12-17")
+
+    // 4. Quantifiers: {m,n}, lazy *?, +?, ??, non-capturing (?:...)
+    println regex.find("a{2,4}", "baaaaac")
+    println regex.find("<.*?>", "<b>bold</b><i>italic</i>")
+    println regex.groups("(?:http|https)://([^/]+)(/.*)", "https://novus.dev/docs/api")
+
+    // 5. replace, replaceAll (with $1/$2/$$) & split
+    println regex.replace("(\\w+)=(\\d+)", "a=1 b=2", "$1:$2")
+    println regex.replaceAll("(\\w+)=(\\d+)", "a=1 b=2", "[$1->$2$$]")
+    println regex.split("[,;\\s]+", "one, two;   three,four")
+
+    // 6. ReDoS immunity: pathological pattern a?^25 a^25 finishes in linear time (< 1 ms)
+    var pat = strings.repeat("a?", 25) + strings.repeat("a", 25)
+    var txt = strings.repeat("a", 25)
+    println regex.test(pat, txt)
+}

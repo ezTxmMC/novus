@@ -1,8 +1,9 @@
 package base64
 
-// Base64 encoding (RFC 4648, with padding).
+// Base64 encoding (RFC 4648 standard + URL-safe), O(n) linear time.
 
 private final B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+private final B64_URL_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
 private final B64_INDEX = {
     "A": 0, "B": 1, "C": 2, "D": 3, "E": 4, "F": 5, "G": 6, "H": 7,
@@ -12,16 +13,16 @@ private final B64_INDEX = {
     "g": 32, "h": 33, "i": 34, "j": 35, "k": 36, "l": 37, "m": 38, "n": 39,
     "o": 40, "p": 41, "q": 42, "r": 43, "s": 44, "t": 45, "u": 46, "v": 47,
     "w": 48, "x": 49, "y": 50, "z": 51, "0": 52, "1": 53, "2": 54, "3": 55,
-    "4": 56, "5": 57, "6": 58, "7": 59, "8": 60, "9": 61, "+": 62, "/": 63
+    "4": 56, "5": 57, "6": 58, "7": 59, "8": 60, "9": 61, "+": 62, "/": 63,
+    "-": 62, "_": 63
 }
 
 method alphabet(): string {
     return B64_CHARS
 }
 
-method encode(string text): string {
-    var table = B64_CHARS
-    var out = ""
+method encodeWith(string text, string table, bool pad): string {
+    var parts = []
     var i = 0
     var n = text.length()
     while (i < n) {
@@ -35,24 +36,34 @@ method encode(string text): string {
             b2 = ord(text.charAt(i + 2))
         }
         var triple = (b0 << 16) | (b1 << 8) | b2
-        var c0 = table.charAt((triple >> 18) & 63)
-        var c1 = table.charAt((triple >> 12) & 63)
-        var c2 = "="
+        parts.append(table.charAt((triple >> 18) & 63))
+        parts.append(table.charAt((triple >> 12) & 63))
         if (i + 1 < n) {
-            c2 = table.charAt((triple >> 6) & 63)
+            parts.append(table.charAt((triple >> 6) & 63))
+        } else if (pad) {
+            parts.append("=")
         }
-        var c3 = "="
         if (i + 2 < n) {
-            c3 = table.charAt(triple & 63)
+            parts.append(table.charAt(triple & 63))
+        } else if (pad) {
+            parts.append("=")
         }
-        out = out + c0 + c1 + c2 + c3
         i = i + 3
     }
-    return out
+    return parts.join("")
+}
+
+method encode(string text): string {
+    return encodeWith(text, B64_CHARS, true)
+}
+
+// URL-safe base64 without '=' padding (RFC 4648 Section 5, e.g. JWTs).
+method encodeUrl(string text): string {
+    return encodeWith(text, B64_URL_CHARS, false)
 }
 
 method decode(string encoded): string {
-    var out = ""
+    var parts = []
     var bits = 0
     var value = 0
     var i = 0
@@ -67,9 +78,13 @@ method decode(string encoded): string {
         bits = bits + 6
         if (bits >= 8) {
             bits = bits - 8
-            out = out + chr((value >> bits) & 255)
+            parts.append(chr((value >> bits) & 255))
             value = value & ((1 << bits) - 1)
         }
     }
-    return out
+    return parts.join("")
+}
+
+method decodeUrl(string encoded): string {
+    return decode(encoded)
 }

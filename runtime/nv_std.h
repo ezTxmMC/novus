@@ -45,6 +45,77 @@ static nv nv_time_format(nv unixSeconds, nv layout) {
 
 static nv nv_time_iso(nv unixSeconds) { return nv_time_format(unixSeconds, nv_str("%Y-%m-%dT%H:%M:%SZ")); }
 
+static struct tm *nv_localtime(nv unixSeconds, struct tm *out) {
+    time_t t = (time_t)nv_as_int(unixSeconds);
+#ifdef _WIN32
+    if (localtime_s(out, &t) != 0) {
+        memset(out, 0, sizeof(*out));
+    }
+#else
+    if (!localtime_r(&t, out)) {
+        memset(out, 0, sizeof(*out));
+    }
+#endif
+    return out;
+}
+
+static nv nv_time_now_millis(void) {
+#ifdef _WIN32
+    FILETIME ft;
+    unsigned long long t;
+    GetSystemTimeAsFileTime(&ft);
+    t = ((unsigned long long)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+    return nv_int((long long)((t - (unsigned long long)NV_WINDOWS_EPOCH_TICKS) / 10000ULL));
+#else
+    struct timeval tv;
+    gettimeofday(&tv, 0);
+    return nv_int((long long)tv.tv_sec * 1000LL + (long long)(tv.tv_usec / 1000));
+#endif
+}
+
+/* Howard Hinnant civil-to-days UTC conversion: portable, zero timegm dependency. */
+static nv nv_time_from_parts(nv yearV, nv monthV, nv dayV, nv hourV, nv minV, nv secV) {
+    long long y = nv_as_int(yearV);
+    long long m = nv_as_int(monthV);
+    long long d = nv_as_int(dayV);
+    long long hh = nv_as_int(hourV);
+    long long mm = nv_as_int(minV);
+    long long ss = nv_as_int(secV);
+    long long era, yoe, doy, doe, days;
+    y -= (m <= 2) ? 1 : 0;
+    era = (y >= 0 ? y : y - 399) / 400;
+    yoe = y - era * 400;
+    doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    days = era * 146097 + doe - 719468;
+    return nv_int(days * 86400LL + hh * 3600LL + mm * 60LL + ss);
+}
+
+static nv nv_time_format_local(nv unixSeconds, nv layout) {
+    char buf[256];
+    struct tm tm;
+    nv_localtime(unixSeconds, &tm);
+    if (strftime(buf, sizeof(buf), nv_display(layout), &tm) == 0) {
+        buf[0] = 0;
+    }
+    return nv_str(buf);
+}
+
+static nv nv_time_local_parts(nv unixSeconds) {
+    struct tm tm;
+    nv m = nv_map_val_cap(8);
+    nv_localtime(unixSeconds, &tm);
+    nv_map_set_static(m->m, "year", nv_int(tm.tm_year + 1900));
+    nv_map_set_static(m->m, "month", nv_int(tm.tm_mon + 1));
+    nv_map_set_static(m->m, "day", nv_int(tm.tm_mday));
+    nv_map_set_static(m->m, "hour", nv_int(tm.tm_hour));
+    nv_map_set_static(m->m, "minute", nv_int(tm.tm_min));
+    nv_map_set_static(m->m, "second", nv_int(tm.tm_sec));
+    nv_map_set_static(m->m, "weekday", nv_int(tm.tm_wday));
+    nv_map_set_static(m->m, "yearday", nv_int(tm.tm_yday + 1));
+    return m;
+}
+
 static nv nv_time_parts(nv unixSeconds) {
     struct tm tm;
     nv m = nv_map_val_cap(8);
@@ -142,9 +213,7 @@ static NV_NOINLINE void nv_crc32_init(void) {
     NV_STATIC_UNLOCK(nv_crc32_lock);
 }
 
-static long long nv_hash_crc32_raw(nv text) {
-    size_t len;
-    const unsigned char *p = (const unsigned char *)nv_arg_text(text, &len);
+static uint32_t nv_crc32_bytes(const unsigned char *p, size_t len) {
     uint32_t crc = 0xFFFFFFFFu;
     if (NV_UNLIKELY(!NV_ATOMIC_LOAD(&nv_crc32_ready))) {
         nv_crc32_init();
@@ -170,7 +239,13 @@ static long long nv_hash_crc32_raw(nv text) {
     while (len--) {
         crc = nv_crc32_tbl[0][(crc ^ *p++) & 0xffu] ^ (crc >> 8);
     }
-    return (long long)(crc ^ 0xFFFFFFFFu);
+    return crc ^ 0xFFFFFFFFu;
+}
+
+static long long nv_hash_crc32_raw(nv text) {
+    size_t len;
+    const unsigned char *p = (const unsigned char *)nv_arg_text(text, &len);
+    return (long long)nv_crc32_bytes(p, len);
 }
 
 static nv nv_hash_crc32(nv text) { return nv_int(nv_hash_crc32_raw(text)); }
@@ -208,6 +283,64 @@ static nv nv_io_flush(void) {
     fflush(stdout);
     fflush(stderr);
     return nv_nil;
+}
+
+static nv nv_term_is_tty(void) {
+#ifdef _WIN32
+    return nv_bool(_isatty(_fileno(stdout)) != 0);
+#else
+    return nv_bool(isatty(STDOUT_FILENO) != 0);
+#endif
+}
+
+static nv nv_term_is_stdin_tty(void) {
+#ifdef _WIN32
+    return nv_bool(_isatty(_fileno(stdin)) != 0);
+#else
+    return nv_bool(isatty(STDIN_FILENO) != 0);
+#endif
+}
+
+static nv nv_term_read_password(nv promptVal) {
+    const char *prompt = nv_display(promptVal);
+    nv line;
+    if (prompt && prompt[0]) {
+        fputs(prompt, stdout);
+        fflush(stdout);
+    }
+#ifdef _WIN32
+    {
+        HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
+        DWORD oldMode = 0;
+        int changed = 0;
+        if (h != INVALID_HANDLE_VALUE && GetConsoleMode(h, &oldMode)) {
+            changed = SetConsoleMode(h, oldMode & ~(DWORD)ENABLE_ECHO_INPUT) != 0;
+        }
+        line = nv_read_line();
+        if (changed) {
+            SetConsoleMode(h, oldMode);
+            fputc('\n', stdout);
+            fflush(stdout);
+        }
+    }
+#else
+    {
+        struct termios oldt, newt;
+        int changed = 0;
+        if (isatty(STDIN_FILENO) && tcgetattr(STDIN_FILENO, &oldt) == 0) {
+            newt = oldt;
+            newt.c_lflag &= (tcflag_t)(~ECHO);
+            changed = (tcsetattr(STDIN_FILENO, TCSANOW, &newt) == 0);
+        }
+        line = nv_read_line();
+        if (changed) {
+            tcsetattr(STDIN_FILENO, TCSANOW, &oldt);
+            fputc('\n', stdout);
+            fflush(stdout);
+        }
+    }
+#endif
+    return line;
 }
 
 /* ------------------------------------------------------------------ */

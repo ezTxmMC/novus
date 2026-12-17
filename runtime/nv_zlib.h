@@ -672,5 +672,113 @@ static nv nv_zlib_decompress(nv data, nv limit) {
 
 static nv nv_zlib_failed(void) { return nv_bool(nv_zlib_err != 0); }
 
+/* RFC 1952 gzip container: 10-byte header + raw deflate + LE CRC-32 + LE ISIZE. */
+static nv nv_zlib_gzip_compress(nv data) {
+    int len;
+    const char *bytes = nv_bin(data, &len);
+    unsigned char *raw = 0;
+    size_t rawlen = 0;
+    uint32_t crc, isize;
+    char *result;
+    size_t total;
+    if (nv_deflate_raw((const unsigned char *)bytes, (size_t)len, &raw, &rawlen) != 0) {
+        free(raw);
+        return nv_str("");
+    }
+    crc = nv_crc32_bytes((const unsigned char *)bytes, (size_t)len);
+    isize = (uint32_t)(size_t)len;
+    total = 10 + rawlen + 8;
+    nv_check_text_length(total);
+    result = (char *)nv_alloc_atomic(total + 1);
+    result[0] = (char)0x1f;
+    result[1] = (char)0x8b;
+    result[2] = (char)0x08;
+    result[3] = 0;
+    result[4] = 0; result[5] = 0; result[6] = 0; result[7] = 0;
+    result[8] = 0;
+    result[9] = (char)0xff;
+    if (rawlen > 0) {
+        memcpy(result + 10, raw, rawlen);
+    }
+    result[10 + rawlen + 0] = (char)(crc & 0xffu);
+    result[10 + rawlen + 1] = (char)((crc >> 8) & 0xffu);
+    result[10 + rawlen + 2] = (char)((crc >> 16) & 0xffu);
+    result[10 + rawlen + 3] = (char)((crc >> 24) & 0xffu);
+    result[10 + rawlen + 4] = (char)(isize & 0xffu);
+    result[10 + rawlen + 5] = (char)((isize >> 8) & 0xffu);
+    result[10 + rawlen + 6] = (char)((isize >> 16) & 0xffu);
+    result[10 + rawlen + 7] = (char)((isize >> 24) & 0xffu);
+    result[total] = 0;
+    free(raw);
+    return nv_str_own(result, (int)total);
+}
+
+static nv nv_zlib_gzip_decompress(nv data, nv limit) {
+    int len;
+    const unsigned char *bytes = (const unsigned char *)nv_bin(data, &len);
+    size_t pos = 10;
+    unsigned char flg;
+    unsigned char *raw = 0;
+    size_t rawlen = 0, consumed = 0;
+    long long lim = nv_as_int(limit);
+    size_t cap = lim > 0 ? (size_t)lim : 0;
+    uint32_t expCrc, expSize, actCrc;
+    const unsigned char *tr;
+    char *result;
+    nv_zlib_err = 0;
+    if (len < 18 || bytes[0] != 0x1fu || bytes[1] != 0x8bu || bytes[2] != 0x08u) {
+        nv_zlib_err = 1;
+        return nv_str("");
+    }
+    flg = bytes[3];
+    if (flg & 0x04u) {
+        size_t xlen;
+        if (pos + 2 > (size_t)len) { nv_zlib_err = 1; return nv_str(""); }
+        xlen = (size_t)bytes[pos] | ((size_t)bytes[pos + 1] << 8);
+        pos += 2 + xlen;
+    }
+    if (flg & 0x08u) {
+        while (pos < (size_t)len && bytes[pos] != 0) { pos++; }
+        pos++;
+    }
+    if (flg & 0x10u) {
+        while (pos < (size_t)len && bytes[pos] != 0) { pos++; }
+        pos++;
+    }
+    if (flg & 0x02u) {
+        pos += 2;
+    }
+    if (pos + 8 > (size_t)len) {
+        nv_zlib_err = 1;
+        return nv_str("");
+    }
+    if (nv_inflate_raw(bytes + pos, (size_t)len - pos, cap, &raw, &rawlen, &consumed) != 0) {
+        free(raw);
+        nv_zlib_err = 1;
+        return nv_str("");
+    }
+    if (pos + consumed + 8 > (size_t)len) {
+        free(raw);
+        nv_zlib_err = 1;
+        return nv_str("");
+    }
+    tr = bytes + pos + consumed;
+    expCrc = (uint32_t)tr[0] | ((uint32_t)tr[1] << 8) | ((uint32_t)tr[2] << 16) | ((uint32_t)tr[3] << 24);
+    expSize = (uint32_t)tr[4] | ((uint32_t)tr[5] << 8) | ((uint32_t)tr[6] << 16) | ((uint32_t)tr[7] << 24);
+    actCrc = nv_crc32_bytes(raw, rawlen);
+    if (actCrc != expCrc || (uint32_t)rawlen != expSize) {
+        free(raw);
+        nv_zlib_err = 1;
+        return nv_str("");
+    }
+    nv_check_text_length(rawlen);
+    result = (char *)nv_alloc_atomic(rawlen + 1);
+    if (rawlen > 0) {
+        memcpy(result, raw, rawlen);
+    }
+    result[rawlen] = 0;
+    free(raw);
+    return nv_str_own(result, (int)rawlen);
+}
 
 #endif /* NV_ZLIB_H */

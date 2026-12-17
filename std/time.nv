@@ -2,34 +2,91 @@ package time
 
 import math
 
-// Time: unix seconds, wall clock, formatting.
+// Time: unix seconds, wall/monotonic clocks, UTC & local formatting, ISO-8601 parsing.
 
-method now(): integer native "nv_os_time"          // unix seconds
-method clock(): float native "nv_os_clock"         // seconds with sub-second precision
+method now(): integer native "nv_os_time"                                           // unix seconds
+method nowMillis(): integer native "nv_time_now_millis"                             // unix milliseconds
+method clock(): float native "nv_os_clock"                                          // wall-clock seconds, sub-second precision
+method monotonic(): float native "nv_os_monotonic"                                  // monotonic seconds for elapsed timing
 method sleep(integer milliseconds) native "nv_os_sleep"
-method iso(integer unixSeconds): string native "nv_time_iso"        // 2026-09-01T12:34:56Z (UTC)
-method format(integer unixSeconds, string layout): string native "nv_time_format"  // strftime layout, UTC
-method parts(integer unixSeconds): map<string, integer> native "nv_time_parts"     // year, month, day, hour, minute, second, weekday, yearday (UTC)
+method iso(integer unixSeconds): string native "nv_time_iso"                        // 2026-09-01T12:34:56Z (UTC)
+method format(integer unixSeconds, string layout): string native "nv_time_format"   // strftime layout, UTC
+method formatLocal(integer unixSeconds, string layout): string native "nv_time_format_local"
+method parts(integer unixSeconds): map<string, integer> native "nv_time_parts"      // UTC parts
+method localParts(integer unixSeconds): map<string, integer> native "nv_time_local_parts"
+method fromParts(integer year, integer month, integer day, integer hour, integer minute, integer second): integer native "nv_time_from_parts"
 
 method nowIso(): string {
     return iso(now())
 }
 
-// Milliseconds since `startClock` (from clock()).
+// Milliseconds since `startClock` (from clock() or monotonic()).
 method elapsedMs(float startClock): integer {
     return math.round((clock() - startClock) * 1000.0)
 }
 
-// "1h 2m 3s" style duration for a number of seconds.
+method elapsedMonotonicMs(float startMono): integer {
+    return math.round((monotonic() - startMono) * 1000.0)
+}
+
+// Parses UTC ISO-8601 dates: "YYYY-MM-DD" or "YYYY-MM-DDTHH:MM:SSZ" -> unix seconds, or -1 on invalid.
+method parseIso(string text): integer {
+    var trimmed = text.trim()
+    if (trimmed.length() < 10 || trimmed.charAt(4) != "-" || trimmed.charAt(7) != "-") {
+        return -1
+    }
+    var year = parseIsoPart(trimmed, 0, 4)
+    var month = parseIsoPart(trimmed, 5, 7)
+    var day = parseIsoPart(trimmed, 8, 10)
+    if (year < 0 || month < 1 || month > 12 || day < 1 || day > 31) {
+        return -1
+    }
+    if (trimmed.length() == 10) {
+        return fromParts(year, month, day, 0, 0, 0)
+    }
+    var sep = trimmed.charAt(10)
+    if ((sep != "T" && sep != " ") || trimmed.length() < 19 || trimmed.charAt(13) != ":" || trimmed.charAt(16) != ":") {
+        return -1
+    }
+    var hour = parseIsoPart(trimmed, 11, 13)
+    var minute = parseIsoPart(trimmed, 14, 16)
+    var second = parseIsoPart(trimmed, 17, 19)
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 60) {
+        return -1
+    }
+    return fromParts(year, month, day, hour, minute, second)
+}
+
+method parseIsoPart(string text, integer from, integer to): integer {
+    var value = 0
+    var i = from
+    while (i < to) {
+        var code = ord(text.charAt(i))
+        if (code < 48 || code > 57) {
+            return -1
+        }
+        value = value * 10 + (code - 48)
+        i = i + 1
+    }
+    return value
+}
+
+// "1h 2m 3s" style duration for a number of seconds (handles negative values cleanly).
 method duration(integer seconds): string {
-    if (seconds < 60) {
-        return "${seconds}s"
+    var sign = ""
+    var n = seconds
+    if (n < 0) {
+        sign = "-"
+        n = 0 - n
     }
-    if (seconds < 3600) {
-        return "${seconds / 60}m ${seconds % 60}s"
+    if (n < 60) {
+        return "${sign}${n}s"
     }
-    if (seconds < 86400) {
-        return "${seconds / 3600}h ${(seconds % 3600) / 60}m"
+    if (n < 3600) {
+        return "${sign}${n / 60}m ${n % 60}s"
     }
-    return "${seconds / 86400}d ${(seconds % 86400) / 3600}h"
+    if (n < 86400) {
+        return "${sign}${n / 3600}h ${(n % 3600) / 60}m"
+    }
+    return "${sign}${n / 86400}d ${(n % 86400) / 3600}h"
 }

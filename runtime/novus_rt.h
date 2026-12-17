@@ -47,6 +47,9 @@ static void nv_sexp_release(void) {}
 #if !defined(NV_MODULAR_RT) || defined(NV_USE_ZLIB)
 #include "nv_zlib.h"       /* zlib / deflate */
 #endif
+#if !defined(NV_MODULAR_RT) || defined(NV_USE_REGEX)
+#include "nv_regex.h"      /* linear-time Thompson NFA / PikeVM regex */
+#endif
 #if !defined(NV_MODULAR_RT) || defined(NV_USE_CRYPTO) || defined(NV_USE_RSA)
 #include "nv_crypto.h"     /* SHA-1, MD5, AES, random bytes */
 #endif

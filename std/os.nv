@@ -67,16 +67,30 @@ method shellQuote(string argument): string native "nv_os_shell_quote"
 // for sh. Any other name is an error.
 method shellQuoteFor(string platform, string argument): string native "nv_os_shell_quote_for"
 method env(string name): string native "nv_env"
+method hasEnv(string name): bool native "nv_os_has_env"
 method setEnv(string name, string value): bool native "nv_os_set_env"
+method unsetEnv(string name): bool native "nv_os_unset_env"
+method envAll(): map<string, string> native "nv_os_env_all"
+method chmod(string path, integer mode): bool native "nv_os_chmod"
+method mktemp(string prefix): string native "nv_os_mktemp"
 method exit(integer code) native "nv_exit"                      // flushes stdout and stderr, ends the process even if a thread is blocked reading stdin
 method platform(): string native "nv_platform"                  // linux | macos | windows | android | ios | unix
 method arch(): string native "nv_arch"                          // x86_64 | arm64 | x86 | arm | riscv64 | unknown
 method args(): array<string> native "nv_args"
 method pid(): integer native "nv_os_pid"
 method time(): integer native "nv_os_time"                      // unix seconds
-method clock(): float native "nv_os_clock"                      // seconds, sub-second precision
+method clock(): float native "nv_os_clock"                      // wall-clock seconds, sub-second precision
+method monotonic(): float native "nv_os_monotonic"              // monotonic seconds for elapsed timing
 method sleep(integer milliseconds) native "nv_os_sleep"
 method readLine(): string native "nv_read_line"
+
+// Non-shell subprocess execution: returns {code, stdout, stderr, timedOut}.
+// opts may specify "stdin" (string), "cwd" (string), "timeoutMs" (integer).
+method spawnWith(string program, array<string> args, map<string, object> opts): map<string, object> native "nv_os_spawn"
+
+method spawn(string program, array<string> args): map<string, object> {
+    return spawnWith(program, args, {})
+}
 
 // Interrupts. catchInterrupt() asks the operating system to raise a flag when
 // the program is asked to stop - ctrl-C, or a terminate signal - instead of
@@ -101,4 +115,38 @@ method envOr(string name, string fallback): string {
         return fallback
     }
     return value
+}
+
+// Recursively walks `dir` and returns all file paths in sorted order (does not follow directory symlinks).
+method walk(string dir): array<string> {
+    var out = []
+    if (isDir(dir) == false) {
+        return out
+    }
+    var base = dir
+    while (base.length() > 1 && base.endsWith("/")) {
+        base = base.substring(0, base.length() - 1)
+    }
+    walkInto(base, out)
+    return out
+}
+
+method walkInto(string dir, array<string> out) {
+    for (entry in listDir(dir)) {
+        var full = dir + "/" + entry
+        if (dir == "/") {
+            full = "/" + entry
+        }
+        if (isSymlink(full)) {
+            if (isFile(full)) {
+                out.append(full)
+            }
+            continue
+        }
+        if (isDir(full)) {
+            walkInto(full, out)
+            continue
+        }
+        out.append(full)
+    }
 }

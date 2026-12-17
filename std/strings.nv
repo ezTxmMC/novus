@@ -49,14 +49,19 @@ method padRightWith(string s, integer width, string fill): string {
     return s + repeat(fill, count)
 }
 
+// UTF-8-aware O(n) reverse (keeps multi-byte UTF-8 code points intact).
 method reverse(string s): string {
-    var out = ""
+    var parts = []
     var i = s.length()
     while (i > 0) {
-        out = out + s.charAt(i - 1)
+        var end = i
         i = i - 1
+        while (i > 0 && (ord(s.charAt(i)) & 192) == 128) {
+            i = i - 1
+        }
+        parts.append(s.substring(i, end))
     }
-    return out
+    return parts.join("")
 }
 
 method lines(string s): array<string> {
@@ -80,13 +85,23 @@ method count(string s, string sub): integer {
 }
 
 method lastIndexOf(string s, string sub): integer {
-    var last = -1
-    var at = s.indexOf(sub)
-    while (at >= 0) {
-        last = at
-        at = s.indexOf(sub, at + 1)
+    var slen = s.length()
+    var subLen = sub.length()
+    if (subLen == 0) {
+        return slen
     }
-    return last
+    if (subLen > slen) {
+        return -1
+    }
+    var first = sub.charAt(0)
+    var i = slen - subLen
+    while (i >= 0) {
+        if (s.charAt(i) == first && s.substring(i, i + subLen) == sub) {
+            return i
+        }
+        i = i - 1
+    }
+    return -1
 }
 
 method capitalize(string s): string {
@@ -166,4 +181,52 @@ method compare(string a, string b): integer {
         return 1
     }
     return 0
+}
+
+method trimStart(string s): string {
+    var i = 0
+    var n = s.length()
+    while (i < n && isSpace(s.charAt(i))) {
+        i = i + 1
+    }
+    return s.substring(i, n)
+}
+
+method trimEnd(string s): string {
+    var end = s.length()
+    while (end > 0 && isSpace(s.charAt(end - 1))) {
+        end = end - 1
+    }
+    return s.substring(0, end)
+}
+
+method replaceFirst(string s, string target, string replacement): string {
+    if (target == "") {
+        return s
+    }
+    var at = s.indexOf(target)
+    if (at < 0) {
+        return s
+    }
+    return s.substring(0, at) + replacement + s.substring(at + target.length(), s.length())
+}
+
+// Splits `s` on `sep` into at most `maxParts` pieces (the tail keeps remaining separators).
+method splitN(string s, string sep, integer maxParts): array<string> {
+    if (maxParts <= 1 || sep == "") {
+        return [s]
+    }
+    var out = []
+    var pos = 0
+    var sepLen = sep.length()
+    while (out.length() + 1 < maxParts) {
+        var at = s.indexOf(sep, pos)
+        if (at < 0) {
+            break
+        }
+        out.append(s.substring(pos, at))
+        pos = at + sepLen
+    }
+    out.append(s.substring(pos, s.length()))
+    return out
 }

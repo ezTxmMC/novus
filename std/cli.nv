@@ -1,8 +1,10 @@
 package cli
 
-// Command line parsing: `cli.parse(args)` splits positional arguments from
-// options: --name value, --name=value, --flag, -x.
-//   { "args": [...], "opts": { "name": "value", "flag": "true" } }
+// Command line parsing:
+// 1) Quick schema-free parsing via `cli.parse(args)` / `option` / `flag` / `argument`.
+// 2) Schema-based parsing via `cli.app(name, desc)` with explicit boolean flags
+//    and value options (properly handles `--flag positional`, `-o out`, `--offset -5`,
+//    bundled short flags `-vf`, and generated `--help` text).
 
 method parse(array<string> arguments): map<string, object> {
     var positional = []
@@ -67,4 +69,158 @@ method argument(map<string, object> parsed, integer index, string fallback): str
         return args[index]
     }
     return fallback
+}
+
+define class CliApp {
+    string appName
+    string description
+    map<string, bool> boolFlags
+    map<string, string> defaults
+    map<string, string> shortToLong
+    array<string> helpRows
+
+    construct(string appName, string description) {
+        this.appName = appName
+        this.description = description
+        this.boolFlags = {}
+        this.defaults = {}
+        this.shortToLong = {}
+        this.helpRows = []
+    }
+
+    method flag(string shortName, string longName, string summary): CliApp {
+        this.boolFlags[longName] = true
+        if (shortName != "") {
+            this.shortToLong[shortName] = longName
+        }
+        var label = "--" + longName
+        if (shortName != "") {
+            label = "-" + shortName + ", " + label
+        }
+        this.helpRows.append("  " + label + "  " + summary)
+        return this
+    }
+
+    method option(string shortName, string longName, string fallback, string summary): CliApp {
+        this.defaults[longName] = fallback
+        if (shortName != "") {
+            this.shortToLong[shortName] = longName
+        }
+        var label = "--" + longName + " <value>"
+        if (shortName != "") {
+            label = "-" + shortName + ", " + label
+        }
+        var tail = summary
+        if (fallback != "") {
+            tail = tail + " (default: " + fallback + ")"
+        }
+        this.helpRows.append("  " + label + "  " + tail)
+        return this
+    }
+
+    method help(): string {
+        var lines = [this.appName]
+        if (this.description != "") {
+            lines.append("  " + this.description)
+        }
+        if (this.helpRows.length() > 0) {
+            lines.append("")
+            lines.append("Options:")
+            for (row in this.helpRows) {
+                lines.append(row)
+            }
+        }
+        return lines.join("\n")
+    }
+
+    method parseArgs(array<string> arguments): map<string, object> {
+        var positional = []
+        var opts = {}
+        var flags = {}
+        for (k in this.defaults) {
+            opts[k] = this.defaults[k]
+        }
+        for (k in this.boolFlags) {
+            flags[k] = false
+        }
+        var i = 0
+        var n = arguments.length()
+        while (i < n) {
+            var a = arguments[i]
+            if (a == "--") {
+                i = i + 1
+                while (i < n) {
+                    positional.append(arguments[i])
+                    i = i + 1
+                }
+                break
+            }
+            if (a.startsWith("--") && a.length() > 2) {
+                var body = a.substring(2, a.length())
+                var eq = body.indexOf("=")
+                if (eq >= 0) {
+                    var k = body.substring(0, eq)
+                    var v = body.substring(eq + 1, body.length())
+                    opts[k] = v
+                    i = i + 1
+                    continue
+                }
+                if (this.boolFlags.has(body)) {
+                    flags[body] = true
+                    opts[body] = "true"
+                    i = i + 1
+                    continue
+                }
+                if (this.defaults.has(body) && i + 1 < n) {
+                    opts[body] = arguments[i + 1]
+                    i = i + 2
+                    continue
+                }
+                flags[body] = true
+                opts[body] = "true"
+                i = i + 1
+                continue
+            }
+            if (a.startsWith("-") && a.length() > 1 && a.startsWith("--") == false) {
+                var shorts = a.substring(1, a.length())
+                if (shorts.length() == 1 && this.shortToLong.has(shorts)) {
+                    var target = this.shortToLong[shorts]
+                    if (this.defaults.has(target) && i + 1 < n) {
+                        opts[target] = arguments[i + 1]
+                        i = i + 2
+                        continue
+                    }
+                    flags[target] = true
+                    opts[target] = "true"
+                    i = i + 1
+                    continue
+                }
+                var k = 0
+                while (k < shorts.length()) {
+                    var ch = shorts.charAt(k)
+                    var name = ch
+                    if (this.shortToLong.has(ch)) {
+                        name = this.shortToLong[ch]
+                    }
+                    if (this.defaults.has(name) && k == shorts.length() - 1 && i + 1 < n) {
+                        opts[name] = arguments[i + 1]
+                        i = i + 1
+                    } else {
+                        flags[name] = true
+                        opts[name] = "true"
+                    }
+                    k = k + 1
+                }
+                i = i + 1
+                continue
+            }
+            positional.append(a)
+            i = i + 1
+        }
+        return { "args": positional, "opts": opts, "flags": flags }
+    }
+}
+
+method app(string name, string description): CliApp {
+    return CliApp(name, description)
 }

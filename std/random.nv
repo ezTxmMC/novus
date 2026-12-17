@@ -8,21 +8,30 @@ import math
 method seed(integer value) native "nv_random_seed"
 method next(): integer native "nv_random_next"     // 0 .. 2^62-1
 
-// Integer in [low, high].
+private final RANDOM_MAX_RAW = 4611686018427387903
+private final RANDOM_FLOAT_SCALE = 9007199254740992.0
+
+// Unbiased integer in [low, high] using rejection sampling.
 method int(integer low, integer high): integer {
     if (high <= low) {
         return low
     }
-    return low + next() % (high - low + 1)
+    var span = high - low + 1
+    var limit = RANDOM_MAX_RAW - (RANDOM_MAX_RAW % span)
+    var v = next()
+    while (v >= limit) {
+        v = next()
+    }
+    return low + (v % span)
 }
 
-// Float in [0, 1).
+// Full 53-bit precision float in [0, 1).
 method float(): float {
-    return math.toFloat(next() % 1000000000) / 1000000000.0
+    return math.toFloat(next() >> 9) / RANDOM_FLOAT_SCALE
 }
 
 method bool(): bool {
-    return next() % 2 == 0
+    return (next() & 1) == 0
 }
 
 method pick(array<object> items): object {
@@ -43,17 +52,17 @@ method shuffle(array<object> items): array<object> {
     return out
 }
 
-// Random string of `length` characters from `alphabet`.
+// O(n) random string of `length` characters from `alphabet`.
 method string(integer length, string alphabet): string {
     if (length <= 0 || alphabet.length() == 0) {
         return ""
     }
-    var out = ""
+    var parts = []
     var i = 0
     var maxIdx = alphabet.length() - 1
     while (i < length) {
-        out = out + alphabet.charAt(int(0, maxIdx))
+        parts.append(alphabet.charAt(int(0, maxIdx)))
         i = i + 1
     }
-    return out
+    return parts.join("")
 }

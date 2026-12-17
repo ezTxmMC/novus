@@ -1,0 +1,68 @@
+package term
+
+import io
+import os
+
+// Terminal helpers: TTY detection, ANSI styling (respecting NO_COLOR),
+// password input without echo, and yes/no confirmation prompts.
+
+private final ESC = chr(27)
+
+// Whether stdout is connected to an interactive terminal.
+method isTty(): bool native "nv_term_is_tty"
+
+// Whether stdin is connected to an interactive terminal.
+method isStdinTty(): bool native "nv_term_is_stdin_tty"
+
+// Reads a line from stdin with terminal echo disabled.
+method readPassword(string prompt): string native "nv_term_read_password"
+
+method colorsEnabled(): bool {
+    return os.env("NO_COLOR") == ""
+}
+
+method style(string code, string text): string {
+    if (colorsEnabled() == false) {
+        return text
+    }
+    return ESC + "[" + code + "m" + text + ESC + "[0m"
+}
+
+method bold(string text): string { return style("1", text) }
+method dim(string text): string { return style("2", text) }
+method red(string text): string { return style("31", text) }
+method green(string text): string { return style("32", text) }
+method yellow(string text): string { return style("33", text) }
+method blue(string text): string { return style("34", text) }
+method magenta(string text): string { return style("35", text) }
+method cyan(string text): string { return style("36", text) }
+method gray(string text): string { return style("90", text) }
+
+// Removes ANSI CSI escape sequences (e.g. colors) from `text`.
+method stripAnsi(string text): string {
+    var parts = []
+    var i = 0
+    var n = text.length()
+    while (i < n) {
+        if (ord(text.charAt(i)) == 27 && i + 1 < n && text.charAt(i + 1) == "[") {
+            i = i + 2
+            while (i < n) {
+                var code = ord(text.charAt(i))
+                i = i + 1
+                if (code >= 64 && code <= 126) {
+                    break
+                }
+            }
+            continue
+        }
+        parts.append(text.charAt(i))
+        i = i + 1
+    }
+    return parts.join("")
+}
+
+// Prompts with `[y/N]` and returns true when the user answers y or yes.
+method confirm(string question): bool {
+    var answer = io.prompt(question + " [y/N] ").trim().toLower()
+    return answer == "y" || answer == "yes"
+}

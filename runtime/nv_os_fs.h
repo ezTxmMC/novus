@@ -238,4 +238,55 @@ static nv nv_append_file(nv path, nv content) {
     return nv_nil;
 }
 
+static nv nv_os_chmod(nv path, nv mode) {
+    const char *p = nv_display(path);
+    long long m = nv_as_int(mode);
+#ifdef _WIN32
+    return nv_bool(_chmod(p, (int)m) == 0);
+#else
+    return nv_bool(chmod(p, (mode_t)m) == 0);
+#endif
+}
+
+static nv nv_os_mktemp(nv prefix) {
+    const char *pre = nv_display(prefix);
+    if (!pre || !pre[0]) {
+        pre = "novus-tmp";
+    }
+#ifdef _WIN32
+    {
+        static volatile long nv_tmp_seq = 0;
+        long id;
+        char name[128];
+        nv joined;
+        FILE *f;
+#ifdef _MSC_VER
+        id = InterlockedIncrement(&nv_tmp_seq);
+#else
+        id = __atomic_add_fetch(&nv_tmp_seq, 1, __ATOMIC_RELAXED);
+#endif
+        snprintf(name, sizeof(name), "%s-%lld-%ld", pre, (long long)NV_GETPID(), id);
+        joined = nv_path_join(2, nv_path_temp(), nv_str(name));
+        f = fopen(nv_cstr(joined), "wb");
+        if (!f) {
+            nv_error("os.mktemp: cannot create temp file");
+        }
+        fclose(f);
+        return joined;
+    }
+#else
+    {
+        nv name = nv_concat(nv_str(pre), nv_str("-XXXXXX"));
+        nv joined = nv_path_join(2, nv_path_temp(), name);
+        char *buf = nv_strndup(nv_cstr(joined), (size_t)joined->slen);
+        int fd = mkstemp(buf);
+        if (fd < 0) {
+            nv_error("os.mktemp: cannot create temp file");
+        }
+        close(fd);
+        return nv_str_own(buf, (int)strlen(buf));
+    }
+#endif
+}
+
 #endif /* NV_OS_FS_H */

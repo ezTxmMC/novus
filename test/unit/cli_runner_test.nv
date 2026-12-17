@@ -12,11 +12,15 @@ method novuscBin(): string {
     if (envBin != "" && os.isFile(envBin)) {
         return envBin
     }
-    var local = path.join(os.cwd(), "build", "novusc")
+    var ext = ""
+    if (os.platform() == "windows") {
+        ext = ".exe"
+    }
+    var local = path.join(os.cwd(), "build", "novusc" + ext)
     if (os.isFile(local)) {
         return local
     }
-    return "novusc"
+    return "novusc" + ext
 }
 
 method testCliEvalAndVersion() {

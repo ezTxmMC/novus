@@ -148,6 +148,17 @@ static long long nv_rusage_max_rss_kb(const struct rusage *ru) {
 }
 #endif
 
+#ifdef _WIN32
+static const char *nv_win_slashes(const char *path) {
+    NvSb sb;
+    nv_sb_init(&sb);
+    for (; *path; path++) {
+        nv_sb_addc(&sb, *path == '/' ? '\\' : *path);
+    }
+    return nv_sb_finish(&sb);
+}
+#endif
+
 /* Non-shell subprocess execution: `os.spawn(program, args, opts)`.
  * opts may include: "stdin" (string), "cwd" (string), "timeoutMs" (integer), "env" (map).
  * Returns {code, stdout, stderr, timedOut, maxRssKb}. */
@@ -157,10 +168,37 @@ static nv nv_os_spawn(nv program, nv argsVal, nv optsVal) {
 #ifdef _WIN32
     NvSb cmd;
     int i;
+    int hasPrefix = 0;
     nv runRes;
-    (void)optsVal;
     nv_sb_init(&cmd);
-    nv_sb_add(&cmd, nv_shell_quote(prog));
+    if (optsVal && nv_type_of(optsVal) == NV_MAP) {
+        nv vEnv = nv_map_get(optsVal->m, "env");
+        if (vEnv && nv_type_of(vEnv) == NV_MAP) {
+            for (i = 0; i < vEnv->m->len; i++) {
+                const char *k = vEnv->m->items[i].key;
+                nv v = vEnv->m->items[i].val;
+                nv_sb_add(&cmd, "set \"");
+                nv_sb_add(&cmd, k);
+                nv_sb_addc(&cmd, '=');
+                if (v && nv_type_of(v) != NV_NULL) {
+                    nv_sb_add(&cmd, nv_display(v));
+                }
+                nv_sb_add(&cmd, "\" & ");
+                hasPrefix = 1;
+            }
+        }
+        nv vCwd = nv_map_get(optsVal->m, "cwd");
+        if (vCwd && nv_type_of(vCwd) == NV_STR && vCwd->slen > 0) {
+            nv_sb_add(&cmd, "cd /d ");
+            nv_sb_add(&cmd, nv_shell_quote(nv_win_slashes(nv_display(vCwd))));
+            nv_sb_add(&cmd, " && ");
+            hasPrefix = 1;
+        }
+    }
+    if (hasPrefix) {
+        nv_sb_add(&cmd, "<NUL ");
+    }
+    nv_sb_add(&cmd, nv_shell_quote(nv_win_slashes(prog)));
     if (argsVal && nv_type_of(argsVal) == NV_ARR) {
         for (i = 0; i < argsVal->a->len; i++) {
             nv_sb_addc(&cmd, ' ');

@@ -8,6 +8,25 @@ import progress
 
 // Main orchestrator for `novusc bundle` and `novusc export`.
 
+method finalizeParsedBundleConfig(BundleConfig cfg): BundleConfig {
+    if (cfg.source() == "") {
+        var proj = currentProject()
+        cfg.source(path.join(proj.dir(), proj.main()))
+    }
+    if (fileExists(cfg.source()) == false) {
+        eprintln "novusc bundle: cannot open '${cfg.source()}'"
+        exit(1)
+    }
+    applyManifestDefaults(cfg, cfg.source())
+    finalizeBundleDefaults(cfg)
+    if (cfg.formats().length() == 0) {
+        for (item in defaultFormatsForOs(os.platform())) {
+            cfg.formats().append(item)
+        }
+    }
+    return cfg
+}
+
 method parseBundleArgs(array<string> arguments): BundleConfig {
     var cfg = BundleConfig()
     var i = 1
@@ -42,22 +61,7 @@ method parseBundleArgs(array<string> arguments): BundleConfig {
         eprintln "novusc bundle: unknown option '${arg}'"
         exit(1)
     }
-    if (cfg.source() == "") {
-        var proj = currentProject()
-        cfg.source(path.join(proj.dir(), proj.main()))
-    }
-    if (fileExists(cfg.source()) == false) {
-        eprintln "novusc bundle: cannot open '${cfg.source()}'"
-        exit(1)
-    }
-    applyManifestDefaults(cfg, cfg.source())
-    finalizeBundleDefaults(cfg)
-    if (cfg.formats().length() == 0) {
-        for (item in defaultFormatsForOs(os.platform())) {
-            cfg.formats().append(item)
-        }
-    }
-    return cfg
+    return finalizeParsedBundleConfig(cfg)
 }
 
 method requireArgValue(string flag, integer index, array<string> arguments) {

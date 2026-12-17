@@ -26,10 +26,7 @@ define class RpmHeaderBuilder {
 
     method alignStore(integer align) {
         var pad = (align - (this.storeOffset % align)) % align
-        if (pad > 0) {
-            this.storeChunks.append(bytes.zeros(pad))
-            this.storeOffset = this.storeOffset + pad
-        }
+        if (pad > 0) { this.storeChunks.append(bytes.zeros(pad)); this.storeOffset = this.storeOffset + pad }
     }
 
     method addString(integer tag, string value) { this.addTypedString(tag, RPM_TYPE_STRING, value) }
@@ -140,8 +137,7 @@ method rpmMetadataHeader(string name, string version, string arch, string summar
     return meta.finish(false)
 }
 
-method buildRpmBytes(string name, string version, string arch, string summary, string vendor, array<RpmFileSpec> files, integer mtime): string {
-    var cpio = NewcCpioWriter()
+method collectRpmFileTable(array<RpmFileSpec> files, integer mtime, NewcCpioWriter cpio): map<string, object> {
     var dirNames = []
     var dirIndex = {}
     var baseNames = []
@@ -185,13 +181,18 @@ method buildRpmBytes(string name, string version, string arch, string summary, s
         inodeNum = inodeNum + 1
         cpio.addEntry("." + dir + item.baseName(), item.data(), item.mode(), mtime)
     }
+    return {"totalSize": totalSize, "sizes": sizes, "modes": modes, "rdevs": rdevs, "mtimes": mtimes, "md5s": md5s, "linktos": linktos, "flags": flags, "users": users, "groups": groups, "devices": devices, "inodes": inodes, "langs": langs, "dirIndices": dirIndices, "baseNames": baseNames, "dirNames": dirNames}
+}
+
+method buildRpmBytes(string name, string version, string arch, string summary, string vendor, array<RpmFileSpec> files, integer mtime): string {
+    var cpio = NewcCpioWriter()
+    var table = collectRpmFileTable(files, mtime, cpio)
     var payload = cpio.finishGzip()
-    var table = {"totalSize": totalSize, "sizes": sizes, "modes": modes, "rdevs": rdevs, "mtimes": mtimes, "md5s": md5s, "linktos": linktos, "flags": flags, "users": users, "groups": groups, "devices": devices, "inodes": inodes, "langs": langs, "dirIndices": dirIndices, "baseNames": baseNames, "dirNames": dirNames}
     var metaBytes = rpmMetadataHeader(name, version, arch, summary, vendor, table)
     var sig = RpmHeaderBuilder()
     sig.addString(269, crypto.hex(crypto.sha1(metaBytes)))
     sig.addInt32Array(1000, [bytes.size(metaBytes) + bytes.size(payload)])
     sig.addBin(1004, crypto.md5(metaBytes + payload))
-    sig.addInt32Array(1007, [totalSize])
+    sig.addInt32Array(1007, [table["totalSize"]])
     return bytes.join([rpmLead(name + "-" + version + "-1", arch), sig.finish(true), metaBytes, payload])
 }

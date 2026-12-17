@@ -21,13 +21,13 @@ method cpioHex8(integer value): string {
 
 method cpioOctal(integer value, integer width): string {
     var out = ""
-    var v = value
-    if (v <= 0) {
+    var remaining = value
+    if (remaining <= 0) {
         out = "0"
     }
-    while (v > 0) {
-        out = "" + (v & 7) + out
-        v = v >> 3
+    while (remaining > 0) {
+        out = "" + (remaining & 7) + out
+        remaining = remaining >> 3
     }
     if (out.length() < width) {
         out = strings.repeat("0", width - out.length()) + out

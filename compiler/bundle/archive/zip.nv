@@ -22,13 +22,13 @@ method zipU32(integer value): string {
 }
 
 method zipDeflateRaw(string data): string {
-    var z = zlib.compress(data)
-    var n = bytes.size(z)
-    if (zlib.failed() || n <= 6) {
+    var compressed = zlib.compress(data)
+    var compLen = bytes.size(compressed)
+    if (zlib.failed() || compLen <= 6) {
         return ""
     }
     // Strip 2-byte RFC 1950 zlib header and 4-byte Adler-32 trailer -> raw RFC 1951 deflate.
-    return bytes.slice(z, 2, n - 4)
+    return bytes.slice(compressed, 2, compLen - 4)
 }
 
 define class ZipEntry {
@@ -149,8 +149,8 @@ define class ZipWriter {
             zipU16(0)
         ])
         var all = []
-        for (c in this.chunks) { all.append(c) }
-        for (c in cdChunks) { all.append(c) }
+        for (chunk in this.chunks) { all.append(chunk) }
+        for (chunk in cdChunks) { all.append(chunk) }
         all.append(eocd)
         return bytes.join(all)
     }

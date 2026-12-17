@@ -23212,6 +23212,7 @@ static nv f_bundle__androidJniTrailer_1(nv a0);
 static nv f_bundle__androidMainActivityJava_1(nv a0);
 static nv f_bundle__writeAndroidProjectFiles_4(nv a0, nv a1, nv a2, nv a3);
 static nv f_bundle__bundleAndroidApk_1(nv a0);
+static nv f_bundle__finalizeParsedBundleConfig_1(nv a0);
 static nv f_bundle__parseBundleArgs_1(nv a0);
 static nv f_bundle__requireArgValue_3(nv a0, nv a1, nv a2);
 static nv f_bundle__requireArgValue_3_raw(nv a0, long long l_index, nv a2);
@@ -23239,6 +23240,8 @@ static nv f_archive__beU64_1(nv a0);
 static nv f_archive__beU64_1_raw(long long l_value);
 static nv f_archive__rpmLead_2(nv a0, nv a1);
 static nv f_archive__rpmMetadataHeader_6(nv a0, nv a1, nv a2, nv a3, nv a4, nv a5);
+static nv f_archive__collectRpmFileTable_3(nv a0, nv a1, nv a2);
+static nv f_archive__collectRpmFileTable_3_raw(nv a0, long long l_mtime, nv a2);
 static nv f_archive__buildRpmBytes_7(nv a0, nv a1, nv a2, nv a3, nv a4, nv a5, nv a6);
 static nv f_archive__buildRpmBytes_7_raw(nv a0, nv a1, nv a2, nv a3, nv a4, nv a5, long long l_mtime);
 static nv f_archive__tarOctal_2(nv a0, nv a1);
@@ -23289,6 +23292,8 @@ static nv f_bundle__signMsixIfRequested_2(nv a0, nv a1);
 static nv f_bundle__chunkBase64Literals_2(nv a0, nv a1);
 static nv f_bundle__chunkBase64Literals_2_raw(nv a0, long long l_chunkSize);
 static nv f_bundle__escapeNovusString_1(nv a0);
+static nv f_bundle__winSetupHelpersCode_3(nv a0, nv a1, nv a2);
+static nv f_bundle__winSetupMainCode_0(void);
 static nv f_bundle__generateWinSetupSource_3(nv a0, nv a1, nv a2);
 static nv f_bundle__bundleNsisInstaller_4(nv a0, nv a1, nv a2, nv a3);
 static nv f_bundle__bundleExeInstaller_3(nv a0, nv a1, nv a2);
@@ -25502,11 +25507,11 @@ static const char nv_ls2169[] = "apk";
 static const char nv_ls2170[] = "Android APK (adb install)";
 static const char nv_ls2171[] = "Android Gradle project ready (set ANDROID_HOME & run: gradle -p ";
 static const char nv_ls2172[] = " assembleDebug)";
-static const char nv_ls2173[] = "-f";
-static const char nv_ls2174[] = "--format";
-static const char nv_ls2175[] = "--out";
-static const char nv_ls2176[] = "novusc bundle: unknown option '";
-static const char nv_ls2177[] = "novusc bundle: cannot open '";
+static const char nv_ls2173[] = "novusc bundle: cannot open '";
+static const char nv_ls2174[] = "-f";
+static const char nv_ls2175[] = "--format";
+static const char nv_ls2176[] = "--out";
+static const char nv_ls2177[] = "novusc bundle: unknown option '";
 static const char nv_ls2178[] = "novusc bundle: option ";
 static const char nv_ls2179[] = "--arch";
 static const char nv_ls2180[] = "--os";
@@ -29916,11 +29921,11 @@ static nv m_TarWriter_finish_0(nv self, nv *args, int n) {
     nv_trace_enter("method TarWriter.finish");
     nv l_out = nv_arr();
     {
-        NvArr *it_c = nv_iter(nv_obj_fields(self)[0]);
-        int n_c = it_c->len;
-        for (int i_c = 0; i_c < n_c; i_c++) {
-            nv l_c = it_c->items[i_c];
-            (void)nv_append(l_out, "append", l_c);
+        NvArr *it_chunk = nv_iter(nv_obj_fields(self)[0]);
+        int n_chunk = it_chunk->len;
+        for (int i_chunk = 0; i_chunk < n_chunk; i_chunk++) {
+            nv l_chunk = it_chunk->items[i_chunk];
+            (void)nv_append(l_out, "append", l_chunk);
         }
     }
     (void)nv_append(l_out, "append", f_strings__repeat_2_raw(g_archive__ZERO_BYTE, nv_as_int(nv_mul_fast(g_archive__TAR_BLOCK, nv_int(2LL)))));
@@ -30101,19 +30106,19 @@ static nv m_ZipWriter_finish_0(nv self, nv *args, int n) {
     nv l_eocd = nv_bytes_join((nvt17 = g_archive__ZIP_EOCD_SIG, nvt18 = f_archive__zipU16_1_raw(0LL), nvt19 = f_archive__zipU16_1_raw(0LL), nvt20 = f_archive__zipU16_1_raw(l_count), nvt21 = f_archive__zipU16_1_raw(l_count), nvt22 = f_archive__zipU32_1_raw(l_cdSize), nvt23 = f_archive__zipU32_1_raw(nv_as_int(l_cdStart)), nv_arr_of(8, nvt17, nvt18, nvt19, nvt20, nvt21, nvt22, nvt23, f_archive__zipU16_1_raw(0LL))));
     nv l_all = nv_arr();
     {
-        NvArr *it_c = nv_iter(nv_obj_fields(self)[0]);
-        int n_c = it_c->len;
-        for (int i_c = 0; i_c < n_c; i_c++) {
-            nv l_c = it_c->items[i_c];
-            (void)nv_append(l_all, "append", l_c);
+        NvArr *it_chunk = nv_iter(nv_obj_fields(self)[0]);
+        int n_chunk = it_chunk->len;
+        for (int i_chunk = 0; i_chunk < n_chunk; i_chunk++) {
+            nv l_chunk = it_chunk->items[i_chunk];
+            (void)nv_append(l_all, "append", l_chunk);
         }
     }
     {
-        NvArr *it_c = nv_iter_live(l_cdChunks);
-        int n_c = it_c->len;
-        for (int i_c = 0; i_c < n_c; i_c++) {
-            nv l_c = it_c->items[i_c];
-            (void)nv_append(l_all, "append", l_c);
+        NvArr *it_chunk = nv_iter_live(l_cdChunks);
+        int n_chunk = it_chunk->len;
+        for (int i_chunk = 0; i_chunk < n_chunk; i_chunk++) {
+            nv l_chunk = it_chunk->items[i_chunk];
+            (void)nv_append(l_all, "append", l_chunk);
         }
     }
     (void)nv_append(l_all, "append", l_eocd);
@@ -49511,9 +49516,9 @@ static nv f_parallel__buildUnitCompileCmds_4(nv a0, nv a1, nv a2, nv a3) {
         int n_src = it_src->len;
         for (int i_src = 0; i_src < n_src; i_src++) {
             nv l_src = it_src->items[i_src];
-            nv l_obj = nv_add_fast(nv_ic2(&nv_ics[854], l_src, "substring", nv_int(0LL), nv_int(nv_isub(nv_length_int(l_src, "length"), 2LL))), (&nv_lits[1753]));
-            (void)nv_append(l_objFiles, "append", l_obj);
-            (void)nv_append(l_cmds, "append", (nvt1 = nv_os_shell_quote(l_src), nv_add_chain(8, l_compiler, (&nv_lits[17]), l_flags, l_incFlag, (&nv_lits[1759]), nvt1, (&nv_lits[1760]), nv_os_shell_quote(l_obj))));
+            nv l_objPath = nv_add_fast(nv_ic2(&nv_ics[854], l_src, "substring", nv_int(0LL), nv_int(nv_isub(nv_length_int(l_src, "length"), 2LL))), (&nv_lits[1753]));
+            (void)nv_append(l_objFiles, "append", l_objPath);
+            (void)nv_append(l_cmds, "append", (nvt1 = nv_os_shell_quote(l_src), nv_add_chain(8, l_compiler, (&nv_lits[17]), l_flags, l_incFlag, (&nv_lits[1759]), nvt1, (&nv_lits[1760]), nv_os_shell_quote(l_objPath))));
         }
     }
     nv_trace_leave(); return l_cmds;
@@ -49627,11 +49632,11 @@ static nv f_parallel__compileShardedProgram_4(nv a0, nv a1, nv a2, nv a3) {
     }
     nv l_quotedObjs = nv_arr();
     {
-        NvArr *it_obj = nv_iter(l_objFiles);
-        int n_obj = it_obj->len;
-        for (int i_obj = 0; i_obj < n_obj; i_obj++) {
-            nv l_obj = it_obj->items[i_obj];
-            (void)nv_append(l_quotedObjs, "append", nv_os_shell_quote(l_obj));
+        NvArr *it_objPath = nv_iter(l_objFiles);
+        int n_objPath = it_objPath->len;
+        for (int i_objPath = 0; i_objPath < n_objPath; i_objPath++) {
+            nv l_objPath = it_objPath->items[i_objPath];
+            (void)nv_append(l_quotedObjs, "append", nv_os_shell_quote(l_objPath));
         }
     }
     if (nv_ne_bool(l_resFile, (&nv_lits[5]))) {
@@ -50513,34 +50518,62 @@ static nv f_bundle__bundleAndroidApk_1(nv a0) {
     return nv_nil;
 }
 
+static nv f_bundle__finalizeParsedBundleConfig_1(nv a0) {
+    nv l_cfg = a0;
+    nv_trace_enter("method bundle.finalizeParsedBundleConfig");
+    nv nvt0;
+    if (nv_eq_bool(nv_ic0(&nv_ics[902], l_cfg, "source"), (&nv_lits[5]))) {
+        nv l_proj = f_driver__currentProject_0();
+        (void)nv_ic1(&nv_ics[905], l_cfg, "source", (nvt0 = nv_ic0(&nv_ics[903], l_proj, "dir"), nv_path_join(2, nvt0, nv_ic0(&nv_ics[904], l_proj, "main"))));
+    }
+    if (nv_eq_bool(nv_file_exists(nv_ic0(&nv_ics[906], l_cfg, "source")), nv_bool(0))) {
+        nv_eprintln(nv_add_chain(3, (&nv_lits[2173]), nv_ic0(&nv_ics[907], l_cfg, "source"), (&nv_lits[22])));
+        (void)nv_exit(nv_int(1LL));
+    }
+    (void)f_bundle__applyManifestDefaults_2(l_cfg, nv_ic0(&nv_ics[908], l_cfg, "source"));
+    (void)f_bundle__finalizeBundleDefaults_1(l_cfg);
+    if (nv_length_int(nv_ic0(&nv_ics[909], l_cfg, "formats"), "length") == 0LL) {
+        {
+            NvArr *it_item = nv_iter(f_bundle__defaultFormatsForOs_1(nv_platform()));
+            int n_item = it_item->len;
+            for (int i_item = 0; i_item < n_item; i_item++) {
+                nv l_item = it_item->items[i_item];
+                (void)nv_append(nv_ic0(&nv_ics[910], l_cfg, "formats"), "append", l_item);
+            }
+        }
+    }
+    nv_trace_leave(); return l_cfg;
+    nv_trace_leave();
+    return nv_nil;
+}
+
 static nv f_bundle__parseBundleArgs_1(nv a0) {
     nv l_arguments = a0;
     nv_trace_enter("method bundle.parseBundleArgs");
-    nv nvt0;
     nv l_cfg = nv_construct0(&nv_cls_BundleConfig, "BundleConfig");
     long long l_i = 1LL;
     if ((nv_length_int(l_arguments, "length") >= 2LL && nv_truthy(f_driver__isSourceFile_1(nv_index_int(l_arguments, 1LL))))) {
-        (void)nv_ic1(&nv_ics[902], l_cfg, "source", nv_index_int(l_arguments, 1LL));
+        (void)nv_ic1(&nv_ics[911], l_cfg, "source", nv_index_int(l_arguments, 1LL));
         l_i = 2LL;
     }
     while (l_i < nv_length_int(l_arguments, "length")) {
         nv l_arg = nv_index_int(l_arguments, l_i);
-        if ((nv_eq_bool(l_arg, (&nv_lits[2173])) || nv_eq_bool(l_arg, (&nv_lits[2174])))) {
+        if ((nv_eq_bool(l_arg, (&nv_lits[2174])) || nv_eq_bool(l_arg, (&nv_lits[2175])))) {
             (void)f_bundle__requireArgValue_3_raw(l_arg, l_i, l_arguments);
             {
-                NvArr *it_part = nv_iter_live(nv_ic1(&nv_ics[903], nv_index_int(l_arguments, nv_iadd(l_i, 1LL)), "split", (&nv_lits[53])));
+                NvArr *it_part = nv_iter_live(nv_ic1(&nv_ics[912], nv_index_int(l_arguments, nv_iadd(l_i, 1LL)), "split", (&nv_lits[53])));
                 int n_part = it_part->len;
                 for (int i_part = 0; i_part < n_part; i_part++) {
                     nv l_part = it_part->items[i_part];
-                    (void)f_bundle__expandFormatGroup_2(l_part, nv_ic0(&nv_ics[904], l_cfg, "formats"));
+                    (void)f_bundle__expandFormatGroup_2(l_part, nv_ic0(&nv_ics[913], l_cfg, "formats"));
                 }
             }
             l_i = nv_iadd(l_i, 2LL);
             continue;
         }
-        if ((nv_eq_bool(l_arg, (&nv_lits[1822])) || nv_eq_bool(l_arg, (&nv_lits[2175])))) {
+        if ((nv_eq_bool(l_arg, (&nv_lits[1822])) || nv_eq_bool(l_arg, (&nv_lits[2176])))) {
             (void)f_bundle__requireArgValue_3_raw(l_arg, l_i, l_arguments);
-            (void)nv_ic1(&nv_ics[905], l_cfg, "outDir", nv_index_int(l_arguments, nv_iadd(l_i, 1LL)));
+            (void)nv_ic1(&nv_ics[914], l_cfg, "outDir", nv_index_int(l_arguments, nv_iadd(l_i, 1LL)));
             l_i = nv_iadd(l_i, 2LL);
             continue;
         }
@@ -50552,30 +50585,10 @@ static nv f_bundle__parseBundleArgs_1(nv a0) {
             l_i = nv_iadd(l_i, 1LL);
             continue;
         }
-        nv_eprintln(nv_add_chain(3, (&nv_lits[2176]), l_arg, (&nv_lits[22])));
+        nv_eprintln(nv_add_chain(3, (&nv_lits[2177]), l_arg, (&nv_lits[22])));
         (void)nv_exit(nv_int(1LL));
     }
-    if (nv_eq_bool(nv_ic0(&nv_ics[906], l_cfg, "source"), (&nv_lits[5]))) {
-        nv l_proj = f_driver__currentProject_0();
-        (void)nv_ic1(&nv_ics[909], l_cfg, "source", (nvt0 = nv_ic0(&nv_ics[907], l_proj, "dir"), nv_path_join(2, nvt0, nv_ic0(&nv_ics[908], l_proj, "main"))));
-    }
-    if (nv_eq_bool(nv_file_exists(nv_ic0(&nv_ics[910], l_cfg, "source")), nv_bool(0))) {
-        nv_eprintln(nv_add_chain(3, (&nv_lits[2177]), nv_ic0(&nv_ics[911], l_cfg, "source"), (&nv_lits[22])));
-        (void)nv_exit(nv_int(1LL));
-    }
-    (void)f_bundle__applyManifestDefaults_2(l_cfg, nv_ic0(&nv_ics[912], l_cfg, "source"));
-    (void)f_bundle__finalizeBundleDefaults_1(l_cfg);
-    if (nv_length_int(nv_ic0(&nv_ics[913], l_cfg, "formats"), "length") == 0LL) {
-        {
-            NvArr *it_item = nv_iter(f_bundle__defaultFormatsForOs_1(nv_platform()));
-            int n_item = it_item->len;
-            for (int i_item = 0; i_item < n_item; i_item++) {
-                nv l_item = it_item->items[i_item];
-                (void)nv_append(nv_ic0(&nv_ics[914], l_cfg, "formats"), "append", l_item);
-            }
-        }
-    }
-    nv_trace_leave(); return l_cfg;
+    nv_trace_leave(); return f_bundle__finalizeParsedBundleConfig_1(l_cfg);
     nv_trace_leave();
     return nv_nil;
 }
@@ -50956,13 +50969,13 @@ static nv f_archive__cpioHex8_1(nv a0) {
 
 static nv f_archive__cpioOctal_2_raw(long long l_value, long long l_width) {
     nv l_out = (&nv_lits[5]);
-    long long l_v = l_value;
-    if (l_v <= 0LL) {
+    long long l_remaining = l_value;
+    if (l_remaining <= 0LL) {
         l_out = (&nv_lits[82]);
     }
-    while (l_v > 0LL) {
-        l_out = nv_add_chain(3, (&nv_lits[5]), nv_int((l_v & 7LL)), l_out);
-        l_v = nv_ishr(l_v, 3LL);
+    while (l_remaining > 0LL) {
+        l_out = nv_add_chain(3, (&nv_lits[5]), nv_int((l_remaining & 7LL)), l_out);
+        l_remaining = nv_ishr(l_remaining, 3LL);
     }
     if (nv_length_int(l_out, "length") < l_width) {
         l_out = nv_add_fast(f_strings__repeat_2_raw((&nv_lits[82]), nv_isub(l_width, nv_length_int(l_out, "length"))), l_out);
@@ -51064,16 +51077,10 @@ static nv f_archive__rpmMetadataHeader_6(nv a0, nv a1, nv a2, nv a3, nv a4, nv a
     return (&nv_empty_str_val);
 }
 
-static nv f_archive__buildRpmBytes_7_raw(nv a0, nv a1, nv a2, nv a3, nv a4, nv a5, long long l_mtime) {
-    nv l_name = nv_coerce_string(a0);
-    nv l_version = nv_coerce_string(a1);
-    nv l_arch = nv_coerce_string(a2);
-    nv l_summary = nv_coerce_string(a3);
-    nv l_vendor = nv_coerce_string(a4);
-    nv l_files = a5;
-    nv nvt0, nvt1, nvt2, nvt3, nvt4;
-    long long nvi0;
-    nv l_cpio = nv_construct0(&nv_cls_NewcCpioWriter, "NewcCpioWriter");
+static nv f_archive__collectRpmFileTable_3_raw(nv a0, long long l_mtime, nv a2) {
+    nv l_files = a0;
+    nv l_cpio = a2;
+    nv nvt0, nvt1, nvt2, nvt3;
     nv l_dirNames = nv_arr();
     nv l_dirIndex = nv_map();
     nv l_baseNames = nv_arr();
@@ -51148,15 +51155,32 @@ static nv f_archive__buildRpmBytes_7_raw(nv a0, nv a1, nv a2, nv a3, nv a4, nv a
             }
         }
     }
+    return nv_map_of(16, (&nv_lits[2251]), nv_int(l_totalSize), (&nv_lits[2254]), l_sizes, (&nv_lits[2255]), l_modes, (&nv_lits[2256]), l_rdevs, (&nv_lits[2257]), l_mtimes, (&nv_lits[2258]), l_md5s, (&nv_lits[2259]), l_linktos, (&nv_lits[2260]), l_flags, (&nv_lits[2261]), l_users, (&nv_lits[2262]), l_groups, (&nv_lits[2263]), l_devices, (&nv_lits[2264]), l_inodes, (&nv_lits[2265]), l_langs, (&nv_lits[2266]), l_dirIndices, (&nv_lits[2267]), l_baseNames, (&nv_lits[2268]), l_dirNames);
+    return nv_nil;
+}
+static nv f_archive__collectRpmFileTable_3(nv a0, nv a1, nv a2) {
+    return f_archive__collectRpmFileTable_3_raw(a0, nv_as_int(a1), a2);
+}
+
+static nv f_archive__buildRpmBytes_7_raw(nv a0, nv a1, nv a2, nv a3, nv a4, nv a5, long long l_mtime) {
+    nv l_name = nv_coerce_string(a0);
+    nv l_version = nv_coerce_string(a1);
+    nv l_arch = nv_coerce_string(a2);
+    nv l_summary = nv_coerce_string(a3);
+    nv l_vendor = nv_coerce_string(a4);
+    nv l_files = a5;
+    nv nvt0;
+    long long nvi0;
+    nv l_cpio = nv_construct0(&nv_cls_NewcCpioWriter, "NewcCpioWriter");
+    nv l_table = f_archive__collectRpmFileTable_3_raw(l_files, l_mtime, l_cpio);
     nv l_payload = nv_ic0(&nv_ics[1066], l_cpio, "finishGzip");
-    nv l_table = nv_map_of(16, (&nv_lits[2251]), nv_int(l_totalSize), (&nv_lits[2254]), l_sizes, (&nv_lits[2255]), l_modes, (&nv_lits[2256]), l_rdevs, (&nv_lits[2257]), l_mtimes, (&nv_lits[2258]), l_md5s, (&nv_lits[2259]), l_linktos, (&nv_lits[2260]), l_flags, (&nv_lits[2261]), l_users, (&nv_lits[2262]), l_groups, (&nv_lits[2263]), l_devices, (&nv_lits[2264]), l_inodes, (&nv_lits[2265]), l_langs, (&nv_lits[2266]), l_dirIndices, (&nv_lits[2267]), l_baseNames, (&nv_lits[2268]), l_dirNames);
     nv l_metaBytes = f_archive__rpmMetadataHeader_6(l_name, l_version, l_arch, l_summary, l_vendor, l_table);
     nv l_sig = nv_construct0(&nv_cls_RpmHeaderBuilder, "RpmHeaderBuilder");
     (void)nv_ic2(&nv_ics[1067], l_sig, "addString", nv_int(269LL), f_crypto__hex_1(nv_crypto_sha1(l_metaBytes)));
     (void)nv_ic2(&nv_ics[1068], l_sig, "addInt32Array", nv_int(1000LL), nv_arr_of(1, (nvi0 = nv_bytes_size_raw(l_metaBytes), nv_int(nv_iadd(nvi0, nv_bytes_size_raw(l_payload))))));
     (void)nv_ic2(&nv_ics[1069], l_sig, "addBin", nv_int(1004LL), nv_crypto_md5(nv_add_fast(l_metaBytes, l_payload)));
-    (void)nv_ic2(&nv_ics[1070], l_sig, "addInt32Array", nv_int(1007LL), nv_arr_of(1, nv_int(l_totalSize)));
-    return nv_coerce_string(nv_bytes_join((nvt4 = f_archive__rpmLead_2(nv_add_chain(4, l_name, (&nv_lits[55]), l_version, (&nv_lits[2272])), l_arch), nv_arr_of(4, nvt4, nv_ic1(&nv_ics[1071], l_sig, "finish", nv_bool(1)), l_metaBytes, l_payload))));
+    (void)nv_ic2(&nv_ics[1070], l_sig, "addInt32Array", nv_int(1007LL), nv_arr_of(1, nv_index(l_table, (&nv_lits[2251]))));
+    return nv_coerce_string(nv_bytes_join((nvt0 = f_archive__rpmLead_2(nv_add_chain(4, l_name, (&nv_lits[55]), l_version, (&nv_lits[2272])), l_arch), nv_arr_of(4, nvt0, nv_ic1(&nv_ics[1071], l_sig, "finish", nv_bool(1)), l_metaBytes, l_payload))));
     return (&nv_empty_str_val);
 }
 static nv f_archive__buildRpmBytes_7(nv a0, nv a1, nv a2, nv a3, nv a4, nv a5, nv a6) {
@@ -51166,13 +51190,13 @@ static nv f_archive__buildRpmBytes_7(nv a0, nv a1, nv a2, nv a3, nv a4, nv a5, n
 static nv f_archive__tarOctal_2_raw(long long l_value, long long l_width) {
     long long nvi0;
     nv l_digits = (&nv_lits[5]);
-    long long l_v = l_value;
-    if (l_v <= 0LL) {
+    long long l_remaining = l_value;
+    if (l_remaining <= 0LL) {
         l_digits = (&nv_lits[82]);
     }
-    while (l_v > 0LL) {
-        l_digits = nv_add_chain(3, (&nv_lits[5]), nv_int((l_v & 7LL)), l_digits);
-        l_v = nv_ishr(l_v, 3LL);
+    while (l_remaining > 0LL) {
+        l_digits = nv_add_chain(3, (&nv_lits[5]), nv_int((l_remaining & 7LL)), l_digits);
+        l_remaining = nv_ishr(l_remaining, 3LL);
     }
     long long l_pad = nv_isub(nv_isub(l_width, 1LL), nv_length_int(l_digits, "length"));
     if (l_pad > 0LL) {
@@ -51190,11 +51214,11 @@ static nv f_archive__tarOctal_2(nv a0, nv a1) {
 
 static nv f_archive__tarField_2_raw(nv a0, long long l_width) {
     nv l_text = nv_coerce_string(a0);
-    long long l_n = nv_bytes_size_raw(l_text);
-    if (l_n >= l_width) {
+    long long l_byteCount = nv_bytes_size_raw(l_text);
+    if (l_byteCount >= l_width) {
         return nv_coerce_string(nv_bytes_slice(l_text, nv_int(0LL), nv_int(l_width)));
     }
-    return nv_coerce_string(nv_add_fast(l_text, f_strings__repeat_2_raw(g_archive__ZERO_BYTE, nv_isub(l_width, l_n))));
+    return nv_coerce_string(nv_add_fast(l_text, f_strings__repeat_2_raw(g_archive__ZERO_BYTE, nv_isub(l_width, l_byteCount))));
     return (&nv_empty_str_val);
 }
 static nv f_archive__tarField_2(nv a0, nv a1) {
@@ -51256,12 +51280,12 @@ static nv f_archive__zipU32_1(nv a0) {
 static nv f_archive__zipDeflateRaw_1(nv a0) {
     nv l_data = nv_coerce_string(a0);
     nv_trace_enter("method archive.zipDeflateRaw");
-    nv l_z = nv_zlib_compress(l_data);
-    long long l_n = nv_bytes_size_raw(l_z);
-    if ((nv_truthy(nv_zlib_failed()) || l_n <= 6LL)) {
+    nv l_compressed = nv_zlib_compress(l_data);
+    long long l_compLen = nv_bytes_size_raw(l_compressed);
+    if ((nv_truthy(nv_zlib_failed()) || l_compLen <= 6LL)) {
         nv_trace_leave(); return (&nv_lits[5]);
     }
-    nv_trace_leave(); return nv_coerce_string(nv_bytes_slice(l_z, nv_int(2LL), nv_int(nv_isub(l_n, 4LL))));
+    nv_trace_leave(); return nv_coerce_string(nv_bytes_slice(l_compressed, nv_int(2LL), nv_int(nv_isub(l_compLen, 4LL))));
     nv_trace_leave();
     return (&nv_empty_str_val);
 }
@@ -52077,17 +52101,35 @@ static nv f_bundle__escapeNovusString_1(nv a0) {
     return (&nv_empty_str_val);
 }
 
+static nv f_bundle__winSetupHelpersCode_3(nv a0, nv a1, nv a2) {
+    nv l_cfg = a0;
+    nv l_exeB64 = nv_coerce_string(a1);
+    nv l_icoB64 = nv_coerce_string(a2);
+    nv_trace_enter("method bundle.winSetupHelpersCode");
+    nv nvt0, nvt1;
+    nv l_qApp = f_bundle__escapeNovusString_1(nv_ic0(&nv_ics[1312], l_cfg, "appName"));
+    nv l_qVer = f_bundle__escapeNovusString_1(nv_ic0(&nv_ics[1313], l_cfg, "version"));
+    nv l_qId = f_bundle__escapeNovusString_1(nv_ic0(&nv_ics[1314], l_cfg, "identifier"));
+    nv l_qAuthor = f_bundle__escapeNovusString_1(nv_ic0(&nv_ics[1315], l_cfg, "author"));
+    nv_trace_leave(); return nv_coerce_string(nv_add_chain(16, nv_add_chain(16, (nvt0 = nv_add_chain(3, (&nv_lits[2560]), (&nv_lits[2561]), l_qApp), nvt1 = nv_ic0(&nv_ics[1316], l_cfg, "slug"), nv_add_chain(16, nvt0, (&nv_lits[1963]), (&nv_lits[2562]), nvt1, (&nv_lits[1963]), (&nv_lits[2563]), l_qVer, (&nv_lits[1963]), (&nv_lits[2564]), l_qId, (&nv_lits[1963]), (&nv_lits[2565]), l_qAuthor, (&nv_lits[1963]), (&nv_lits[2566]), f_bundle__chunkBase64Literals_2_raw(l_exeB64, 3000LL))), (&nv_lits[266]), (&nv_lits[2567]), l_icoB64, (&nv_lits[2568]), (&nv_lits[2569]), (&nv_lits[2570]), (&nv_lits[2571]), (&nv_lits[2572]), (&nv_lits[2573]), (&nv_lits[2574]), (&nv_lits[2575]), (&nv_lits[2571]), (&nv_lits[2576]), (&nv_lits[2577]), (&nv_lits[2578])), (&nv_lits[2579]), (&nv_lits[2571]), (&nv_lits[2580]), (&nv_lits[2581]), (&nv_lits[2582]), (&nv_lits[2583]), (&nv_lits[2584]), (&nv_lits[2585]), (&nv_lits[2586]), (&nv_lits[2587]), (&nv_lits[2588]), (&nv_lits[2589]), (&nv_lits[2308]), (&nv_lits[2590]), (&nv_lits[2571])));
+    nv_trace_leave();
+    return (&nv_empty_str_val);
+}
+
+static nv f_bundle__winSetupMainCode_0(void) {
+    nv_trace_enter("method bundle.winSetupMainCode");
+    nv_trace_leave(); return nv_coerce_string(nv_add_chain(16, nv_add_chain(16, nv_add_chain(6, (&nv_lits[2591]), (&nv_lits[2592]), (&nv_lits[2593]), (&nv_lits[2594]), (&nv_lits[2595]), (&nv_lits[2596])), (&nv_lits[2597]), (&nv_lits[2598]), (&nv_lits[2599]), (&nv_lits[2600]), (&nv_lits[2601]), (&nv_lits[2602]), (&nv_lits[2308]), (&nv_lits[2603]), (&nv_lits[2604]), (&nv_lits[2605]), (&nv_lits[2606]), (&nv_lits[2607]), (&nv_lits[2608]), (&nv_lits[2609]), (&nv_lits[2610])), (&nv_lits[2611]), (&nv_lits[2612]), (&nv_lits[2613]), (&nv_lits[2614]), (&nv_lits[2615]), (&nv_lits[2308]), (&nv_lits[2585]), (&nv_lits[2616]), (&nv_lits[2617]), (&nv_lits[2618]), (&nv_lits[2619]), (&nv_lits[2620]), (&nv_lits[2621]), (&nv_lits[2622]), (&nv_lits[2126])));
+    nv_trace_leave();
+    return (&nv_empty_str_val);
+}
+
 static nv f_bundle__generateWinSetupSource_3(nv a0, nv a1, nv a2) {
     nv l_cfg = a0;
     nv l_exeB64 = nv_coerce_string(a1);
     nv l_icoB64 = nv_coerce_string(a2);
     nv_trace_enter("method bundle.generateWinSetupSource");
     nv nvt0;
-    nv l_qApp = f_bundle__escapeNovusString_1(nv_ic0(&nv_ics[1312], l_cfg, "appName"));
-    nv l_qVer = f_bundle__escapeNovusString_1(nv_ic0(&nv_ics[1313], l_cfg, "version"));
-    nv l_qId = f_bundle__escapeNovusString_1(nv_ic0(&nv_ics[1314], l_cfg, "identifier"));
-    nv l_qAuthor = f_bundle__escapeNovusString_1(nv_ic0(&nv_ics[1315], l_cfg, "author"));
-    nv_trace_leave(); return nv_coerce_string(nv_add_chain(16, nv_add_chain(16, nv_add_chain(16, nv_add_chain(16, (nvt0 = nv_add_chain(9, (&nv_lits[2560]), (&nv_lits[2561]), l_qApp, (&nv_lits[1963]), (&nv_lits[2562]), nv_ic0(&nv_ics[1316], l_cfg, "slug"), (&nv_lits[1963]), (&nv_lits[2563]), l_qVer), nv_add_chain(16, nvt0, (&nv_lits[1963]), (&nv_lits[2564]), l_qId, (&nv_lits[1963]), (&nv_lits[2565]), l_qAuthor, (&nv_lits[1963]), (&nv_lits[2566]), f_bundle__chunkBase64Literals_2_raw(l_exeB64, 3000LL), (&nv_lits[266]), (&nv_lits[2567]), l_icoB64, (&nv_lits[2568]), (&nv_lits[2569]), (&nv_lits[2570]))), (&nv_lits[2571]), (&nv_lits[2572]), (&nv_lits[2573]), (&nv_lits[2574]), (&nv_lits[2575]), (&nv_lits[2571]), (&nv_lits[2576]), (&nv_lits[2577]), (&nv_lits[2578]), (&nv_lits[2579]), (&nv_lits[2571]), (&nv_lits[2580]), (&nv_lits[2581]), (&nv_lits[2582]), (&nv_lits[2583])), (&nv_lits[2584]), (&nv_lits[2585]), (&nv_lits[2586]), (&nv_lits[2587]), (&nv_lits[2588]), (&nv_lits[2589]), (&nv_lits[2308]), (&nv_lits[2590]), (&nv_lits[2571]), (&nv_lits[2591]), (&nv_lits[2592]), (&nv_lits[2593]), (&nv_lits[2594]), (&nv_lits[2595]), (&nv_lits[2596])), (&nv_lits[2597]), (&nv_lits[2598]), (&nv_lits[2599]), (&nv_lits[2600]), (&nv_lits[2601]), (&nv_lits[2602]), (&nv_lits[2308]), (&nv_lits[2603]), (&nv_lits[2604]), (&nv_lits[2605]), (&nv_lits[2606]), (&nv_lits[2607]), (&nv_lits[2608]), (&nv_lits[2609]), (&nv_lits[2610])), (&nv_lits[2611]), (&nv_lits[2612]), (&nv_lits[2613]), (&nv_lits[2614]), (&nv_lits[2615]), (&nv_lits[2308]), (&nv_lits[2585]), (&nv_lits[2616]), (&nv_lits[2617]), (&nv_lits[2618]), (&nv_lits[2619]), (&nv_lits[2620]), (&nv_lits[2621]), (&nv_lits[2622]), (&nv_lits[2126])));
+    nv_trace_leave(); return nv_coerce_string((nvt0 = f_bundle__winSetupHelpersCode_3(l_cfg, l_exeB64, l_icoB64), nv_add_fast(nvt0, f_bundle__winSetupMainCode_0())));
     nv_trace_leave();
     return (&nv_empty_str_val);
 }

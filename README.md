@@ -122,7 +122,9 @@ manual installation steps for Linux, macOS and Windows.
 novusc <file.nv> [args...]         run a script directly (same as `novusc run`)
 novusc -e '<code>' [args...]       evaluate an inline Novus snippet
 novusc run [file.nv] [args...]     compile (cached) and run it
-novusc build [file.nv] [options]   compile to a native executable
+novusc build [file.nv] [options]   compile to a native executable (parallel multi-TU & cached runtime)
+novusc bundle [file.nv] [options]  package installers & archives (deb, rpm, AppImage, exe, msi, msix, pkg, dmg, apk, ipa, zip)
+novusc export [file.nv] [options]  alias for `novusc bundle`
 novusc emit [file.nv] [-o out.c]   write the generated C (single file, runtime included)
 novusc check [file.nv] [--offline] parse and analyze only (starts no C compiler)
 novusc fmt [--check] [paths...]    format .nv files via novus-lsp
@@ -140,10 +142,10 @@ novusc version
 `run` and `build` also take a `.nvh` component: it is served as the page at
 `/` (see [Web components](#web-components-nvh)).
 
-Build options: `-o <path>`, `--cc <compiler>`, `--cflags <flags>`,
+Build options: `-o <path>`, `-j`/`--jobs <N>` (parallel C compilation for large programs, also `$NOVUS_JOBS`), `--cc <compiler>`, `--cflags <flags>`,
 `--target <triple>` (cross compile through `zig cc -target`, e.g.
-`--target x86_64-windows-gnu`), `--keep-c`, `--no-runtime`, `--cache` (take the
-executable from the cache of `run`, see below) and `--offline`. The C compiler
+`--target x86_64-windows-gnu`), `--icon <path>` (native window & app icon), `--keep-c`, `--no-runtime`, `--cache` (take the
+executable from the cache of `run`, see below), `-q`/`--quiet` and `--offline`. The C compiler
 defaults to `$NOVUS_CC`, then `cc` (`gcc` on Windows); `$NOVUS_CFLAGS` adds
 flags to the default `-O2 -ffp-contract=off` (no fused multiply-add: floats
 print the same everywhere). Programs are single, self-contained C files: `novusc emit` output can
@@ -232,6 +234,12 @@ version "0.1.0"
 main "main.nv"                            // entry file (default main.nv)
 lib "lib.nv"                              // entry when imported as a dependency (default: main)
 output "app"                              // executable name (default: last path segment)
+mode "window"                             // optional native app mode ("window" or "web") for .nvh
+title "My App"                            // optional window / bundle display title
+icon "assets/icon.png"                    // optional native window & installer icon
+identifier "com.example.app"              // optional reverse-DNS bundle identifier
+author "Your Name"                        // optional publisher / maintainer
+description "Short app description"       // optional package description
 
 require "github.com/user/geo" "v1.2.0"    // git tag, branch, commit hash or "latest"
 require "github.com/user/colors"          // = latest

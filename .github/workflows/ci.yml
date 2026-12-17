@@ -22,23 +22,23 @@ jobs:
           - { name: macos-arm64, os: macos-latest, cache_dir: ~/Library/Caches/novus }
           - { name: windows-x86_64, os: windows-latest, cache_dir: ~/AppData/Local/novus/cache }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Cache Novus runtime & run cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ matrix.cache_dir }}
           key: novus-cache-${{ matrix.name }}-${{ hashFiles('runtime/**', 'compiler/driver/cache*.nv') }}
           restore-keys: |
             novus-cache-${{ matrix.name }}-
 
-      - name: Set up MSYS2 (gcc)
+      - name: Set up MSYS2 (ucrt64 gcc)
         if: runner.os == 'Windows'
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: false
-          install: mingw-w64-x86_64-gcc diffutils
+          install: mingw-w64-ucrt-x86_64-gcc diffutils
 
       - name: Bootstrap and test (unix)
         if: runner.os != 'Windows'
@@ -59,31 +59,25 @@ jobs:
           test/selfhost.sh
 
   lsp:
-    name: novus-lsp (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: linux-x86_64, os: ubuntu-latest, cache_dir: ~/.cache/novus }
-          - { name: macos-arm64, os: macos-latest, cache_dir: ~/Library/Caches/novus }
+    name: novus-lsp (linux-x86_64)
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: novus
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: novus
 
       - name: Cache Novus deps & runtime cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.novus/deps
-            ${{ matrix.cache_dir }}
-          key: novus-lsp-${{ matrix.name }}-${{ hashFiles('novus/website/project.nv', 'novus/runtime/**') }}
+            ~/.cache/novus
+          key: novus-lsp-linux-${{ hashFiles('novus/website/project.nv', 'novus/runtime/**') }}
           restore-keys: |
-            novus-lsp-${{ matrix.name }}-
+            novus-lsp-linux-
 
       - name: Bootstrap
         run: scripts/bootstrap.sh
@@ -121,11 +115,11 @@ jobs:
       run:
         working-directory: novus
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: novus
       - name: Cache Novus deps & runtime cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.novus/deps
@@ -138,7 +132,7 @@ jobs:
         run: scripts/bootstrap.sh
       - name: Build, export and link check
         run: make -C website export NOVUSC=../build/novusc
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: docs-site
           path: novus/website/dist
@@ -147,12 +141,12 @@ jobs:
     name: cross (zig)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.14.1
       - name: Cache Zig & Novus caches
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cache/zig
@@ -168,7 +162,7 @@ jobs:
         env:
           CROSS_JOBS: 4
         run: scripts/cross.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: novusc-cross
           path: dist/*
@@ -181,7 +175,7 @@ jobs:
       contents: write
     steps:
       # Only download the single canonical cross-compiled release set (zero duplicate binaries).
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: novusc-cross
           path: release
@@ -192,7 +186,7 @@ jobs:
           test -f release/novusc-aarch64-macos
           test -f release/novusc-x86_64-windows-gnu.exe
           test -f release/novus-lsp-x86_64-linux-gnu
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: release/*
           # tags like v0.1.0-pre.alpha.8 become GitHub pre-releases

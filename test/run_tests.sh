@@ -264,8 +264,9 @@ if ! on_windows; then
 fi
 
 schedule_case "syntax" "$ROOT/test/syntax.nv" "$ROOT/test/syntax.golden" "/nonexistent" "/nonexistent" "" "$ROOT/test"
-schedule_case "examples/mccloud" "$ROOT/examples/mccloud/main.nv" "$ROOT/examples/mccloud/main.golden" "$ROOT/examples/mccloud/main.rc" "/nonexistent" "" "$WORK"
-schedule_case "examples/shapes" "$ROOT/examples/shapes/main.nv" "$ROOT/examples/shapes/main.golden" "/nonexistent" "/nonexistent" "" "$WORK"
+mkdir -p "$WORK/ex_mccloud" "$WORK/ex_shapes"
+schedule_case "examples/mccloud" "$ROOT/examples/mccloud/main.nv" "$ROOT/examples/mccloud/main.golden" "$ROOT/examples/mccloud/main.rc" "/nonexistent" "" "$WORK/ex_mccloud"
+schedule_case "examples/shapes" "$ROOT/examples/shapes/main.nv" "$ROOT/examples/shapes/main.golden" "/nonexistent" "/nonexistent" "" "$WORK/ex_shapes"
 
 WC_DIR="$WORK/wordcount_dir"
 mkdir -p "$WC_DIR"

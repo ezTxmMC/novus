@@ -29,7 +29,7 @@ method escapeNovusString(string raw): string {
     return raw.replace("\\", "\\\\").replace("\"", "\\\"")
 }
 
-method generateWinSetupSource(BundleConfig cfg, string exeB64, string icoB64): string {
+method winSetupHelpersCode(BundleConfig cfg, string exeB64, string icoB64): string {
     var qApp = escapeNovusString(cfg.appName())
     var qVer = escapeNovusString(cfg.version())
     var qId = escapeNovusString(cfg.identifier())
@@ -67,8 +67,11 @@ method generateWinSetupSource(BundleConfig cfg, string exeB64, string icoB64): s
         "        os.run(\"start /b cmd /c ping 127.0.0.1 -n 2 > nul & rmdir /s /q \" + os.shellQuote(dir))\n" +
         "    }\n" +
         "    println \"Uninstalled \" + APP_NAME\n" +
-        "}\n\n" +
-        "method main(array<string> args) {\n" +
+        "}\n\n"
+}
+
+method winSetupMainCode(): string {
+    return "method main(array<string> args) {\n" +
         "    var dir = defaultInstallDir()\n" +
         "    var silent = false\n" +
         "    var uninstall = false\n" +
@@ -104,6 +107,10 @@ method generateWinSetupSource(BundleConfig cfg, string exeB64, string icoB64): s
         "    if (silent == false) { println \"Installed \" + APP_NAME + \" \" + APP_VER + \" -> \" + dir }\n" +
         "    return 0\n" +
         "}\n"
+}
+
+method generateWinSetupSource(BundleConfig cfg, string exeB64, string icoB64): string {
+    return winSetupHelpersCode(cfg, exeB64, icoB64) + winSetupMainCode()
 }
 
 method bundleNsisInstaller(BundleConfig cfg, string binPath, string stageDir, string outFile): bool {

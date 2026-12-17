@@ -95,9 +95,9 @@ method buildUnitCompileCmds(array<string> sources, map<string, string> rtInfo, m
     }
     objFiles.append(rtInfo["obj"])
     for (src in sources) {
-        var obj = src.substring(0, src.length() - 2) + ".o"
-        objFiles.append(obj)
-        cmds.append(compiler + " " + flags + incFlag + " -c " + os.shellQuote(src) + " -o " + os.shellQuote(obj))
+        var objPath = src.substring(0, src.length() - 2) + ".o"
+        objFiles.append(objPath)
+        cmds.append(compiler + " " + flags + incFlag + " -c " + os.shellQuote(src) + " -o " + os.shellQuote(objPath))
     }
     return cmds
 }
@@ -179,8 +179,8 @@ method compileShardedProgram(map<string, object> build, string output, string re
         return false
     }
     var quotedObjs = []
-    for (obj in objFiles) {
-        quotedObjs.append(os.shellQuote(obj))
+    for (objPath in objFiles) {
+        quotedObjs.append(os.shellQuote(objPath))
     }
     if (resFile != "") {
         quotedObjs.append(os.shellQuote(resFile))

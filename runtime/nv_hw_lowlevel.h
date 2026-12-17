@@ -361,16 +361,21 @@ static nv nv_hw_mmap_open(nv pathVal, nv offsetVal, nv lengthVal, nv writableVal
     return nv_int(slot);
 }
 
+static int nv_hw_mmap_in_bounds(NvHwMmap *mm, long long off, size_t len) {
+    return mm != 0 && off >= 0 && (size_t)off <= mm->length && len <= mm->length - (size_t)off;
+}
+
 static nv nv_hw_mmap_read(nv id, nv offVal, nv lenVal) {
     NvHwMmap *mm = nv_hw_get_mmap(nv_as_int(id));
     long long off = nv_as_int(offVal);
     long long len = nv_as_int(lenVal);
     char *buf;
     nv_hw_clear_err();
-    if (!mm || off < 0 || len <= 0 || (size_t)(off + len) > mm->length) {
+    if (len <= 0 || !nv_hw_mmap_in_bounds(mm, off, (size_t)len)) {
         nv_hw_set_err("mmapRead", "offset/length out of bounds");
         return nv_str("");
     }
+    nv_check_text_length((size_t)len);
     buf = (char *)nv_alloc_atomic((size_t)len + 1);
     memcpy(buf, mm->ptr + off, (size_t)len);
     buf[len] = 0;
@@ -383,7 +388,7 @@ static nv nv_hw_mmap_write(nv id, nv offVal, nv dataVal) {
     int len = 0;
     const char *src = nv_bin(dataVal, &len);
     nv_hw_clear_err();
-    if (!mm || !mm->writable || off < 0 || len < 0 || (size_t)(off + len) > mm->length) {
+    if (!mm || !mm->writable || len < 0 || !nv_hw_mmap_in_bounds(mm, off, (size_t)len)) {
         nv_hw_set_err("mmapWrite", "not writable or out of bounds");
         return nv_int(-1);
     }
@@ -394,7 +399,7 @@ static nv nv_hw_mmap_write(nv id, nv offVal, nv dataVal) {
 static nv nv_hw_mmap_read_u8(nv id, nv offVal) {
     NvHwMmap *mm = nv_hw_get_mmap(nv_as_int(id));
     long long off = nv_as_int(offVal);
-    if (!mm || off < 0 || (size_t)(off + 1) > mm->length) return nv_int(-1);
+    if (!nv_hw_mmap_in_bounds(mm, off, 1)) return nv_int(-1);
     return nv_int((long long)(*(volatile uint8_t *)(mm->ptr + off)));
 }
 
@@ -402,7 +407,7 @@ static nv nv_hw_mmap_read_u16(nv id, nv offVal) {
     NvHwMmap *mm = nv_hw_get_mmap(nv_as_int(id));
     long long off = nv_as_int(offVal);
     uint16_t v;
-    if (!mm || off < 0 || (size_t)(off + 2) > mm->length) return nv_int(-1);
+    if (!nv_hw_mmap_in_bounds(mm, off, 2)) return nv_int(-1);
     memcpy(&v, mm->ptr + off, 2);
     return nv_int((long long)v);
 }
@@ -411,7 +416,7 @@ static nv nv_hw_mmap_read_u32(nv id, nv offVal) {
     NvHwMmap *mm = nv_hw_get_mmap(nv_as_int(id));
     long long off = nv_as_int(offVal);
     uint32_t v;
-    if (!mm || off < 0 || (size_t)(off + 4) > mm->length) return nv_int(-1);
+    if (!nv_hw_mmap_in_bounds(mm, off, 4)) return nv_int(-1);
     memcpy(&v, mm->ptr + off, 4);
     return nv_int((long long)v);
 }
@@ -420,7 +425,7 @@ static nv nv_hw_mmap_read_u64(nv id, nv offVal) {
     NvHwMmap *mm = nv_hw_get_mmap(nv_as_int(id));
     long long off = nv_as_int(offVal);
     uint64_t v;
-    if (!mm || off < 0 || (size_t)(off + 8) > mm->length) return nv_int(-1);
+    if (!nv_hw_mmap_in_bounds(mm, off, 8)) return nv_int(-1);
     memcpy(&v, mm->ptr + off, 8);
     return nv_int((long long)v);
 }
@@ -428,7 +433,7 @@ static nv nv_hw_mmap_read_u64(nv id, nv offVal) {
 static nv nv_hw_mmap_write_u8(nv id, nv offVal, nv val) {
     NvHwMmap *mm = nv_hw_get_mmap(nv_as_int(id));
     long long off = nv_as_int(offVal);
-    if (!mm || !mm->writable || off < 0 || (size_t)(off + 1) > mm->length) return nv_bool(0);
+    if (!mm || !mm->writable || !nv_hw_mmap_in_bounds(mm, off, 1)) return nv_bool(0);
     *(volatile uint8_t *)(mm->ptr + off) = (uint8_t)nv_as_int(val);
     return nv_bool(1);
 }
@@ -437,7 +442,7 @@ static nv nv_hw_mmap_write_u16(nv id, nv offVal, nv val) {
     NvHwMmap *mm = nv_hw_get_mmap(nv_as_int(id));
     long long off = nv_as_int(offVal);
     uint16_t v = (uint16_t)nv_as_int(val);
-    if (!mm || !mm->writable || off < 0 || (size_t)(off + 2) > mm->length) return nv_bool(0);
+    if (!mm || !mm->writable || !nv_hw_mmap_in_bounds(mm, off, 2)) return nv_bool(0);
     memcpy(mm->ptr + off, &v, 2);
     return nv_bool(1);
 }
@@ -446,7 +451,7 @@ static nv nv_hw_mmap_write_u32(nv id, nv offVal, nv val) {
     NvHwMmap *mm = nv_hw_get_mmap(nv_as_int(id));
     long long off = nv_as_int(offVal);
     uint32_t v = (uint32_t)nv_as_int(val);
-    if (!mm || !mm->writable || off < 0 || (size_t)(off + 4) > mm->length) return nv_bool(0);
+    if (!mm || !mm->writable || !nv_hw_mmap_in_bounds(mm, off, 4)) return nv_bool(0);
     memcpy(mm->ptr + off, &v, 4);
     return nv_bool(1);
 }
@@ -455,7 +460,7 @@ static nv nv_hw_mmap_write_u64(nv id, nv offVal, nv val) {
     NvHwMmap *mm = nv_hw_get_mmap(nv_as_int(id));
     long long off = nv_as_int(offVal);
     uint64_t v = (uint64_t)nv_as_int(val);
-    if (!mm || !mm->writable || off < 0 || (size_t)(off + 8) > mm->length) return nv_bool(0);
+    if (!mm || !mm->writable || !nv_hw_mmap_in_bounds(mm, off, 8)) return nv_bool(0);
     memcpy(mm->ptr + off, &v, 8);
     return nv_bool(1);
 }

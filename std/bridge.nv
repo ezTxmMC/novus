@@ -113,32 +113,42 @@ method call(string name): map<string, object> {
 
 // Subscribes `target.<methodName>(payload)` to `event`.
 method on(string event, object target, string methodName) {
-    if (listeners.has(event) == false) {
-        listeners[event] = []
+    sync {
+        if (listeners.has(event) == false) {
+            listeners[event] = []
+        }
+        listeners[event].append([target, methodName])
     }
-    listeners[event].append([target, methodName])
 }
 
 // Removes all subscriptions of `target` on `event`.
 method off(string event, object target) {
-    if (listeners.has(event) == false) {
-        return
-    }
-    var kept = []
-    for (entry in listeners[event]) {
-        if (entry[0] != target) {
-            kept.append(entry)
+    sync {
+        if (listeners.has(event) == false) {
+            return
         }
+        var kept = []
+        for (entry in listeners[event]) {
+            if (entry[0] != target) {
+                kept.append(entry)
+            }
+        }
+        listeners[event] = kept
     }
-    listeners[event] = kept
 }
 
 // Delivers an event to local Novus listeners only.
 method emitLocal(string event, object payload) {
-    if (listeners.has(event) == false) {
-        return
+    var snapshot = []
+    sync {
+        if (listeners.has(event) == false) {
+            return
+        }
+        for (entry in listeners[event]) {
+            snapshot.append(entry)
+        }
     }
-    for (entry in listeners[event]) {
+    for (entry in snapshot) {
         var target = entry[0]
         var m = entry[1]
         if (hasMethod(target, m, 1)) {
@@ -165,40 +175,52 @@ method emit(string event) {
 // --- Shared reactive state (.nv <-> .nvh / JS) -------------------------------
 
 method set(string key, object value) {
-    sharedState[key] = value
+    sync {
+        sharedState[key] = value
+    }
     enqueueRaw(json.stringify({"t": "state", "k": key, "v": value}))
 }
 
 method patch(map<string, object> entries) {
-    for (k in entries) {
-        sharedState[k] = entries[k]
+    sync {
+        for (k in entries) {
+            sharedState[k] = entries[k]
+        }
     }
     enqueueRaw(json.stringify({"t": "statePatch", "patch": entries}))
 }
 
 method get(string key): object {
-    if (sharedState.has(key)) {
-        return sharedState[key]
+    sync {
+        if (sharedState.has(key)) {
+            return sharedState[key]
+        }
     }
     var unset
     return unset
 }
 
 method getOr(string key, object fallback): object {
-    if (sharedState.has(key)) {
-        return sharedState[key]
+    sync {
+        if (sharedState.has(key)) {
+            return sharedState[key]
+        }
     }
     return fallback
 }
 
 method has(string key): bool {
-    return sharedState.has(key)
+    sync {
+        return sharedState.has(key)
+    }
 }
 
 method state(): map<string, object> {
     var copy = {}
-    for (k in sharedState) {
-        copy[k] = sharedState[k]
+    sync {
+        for (k in sharedState) {
+            copy[k] = sharedState[k]
+        }
     }
     return copy
 }

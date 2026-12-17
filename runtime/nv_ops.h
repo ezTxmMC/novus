@@ -87,6 +87,12 @@ static nv nv_add_chain(int n, ...) {
     nv acc;
     size_t total = 0, at;
     int firstByteNonZero = 0;
+    if (n <= 0) {
+        return nv_nil;
+    }
+    if (n > 16) {
+        nv_error("too many concat operands (max 16)");
+    }
     va_start(ap, n);
     for (i = 0; i < n; i++) {
         parts[i] = va_arg(ap, nv);

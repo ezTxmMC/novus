@@ -21,12 +21,15 @@ static nv nv_math_exp(nv x) { return nv_float(exp(nv_as_double(x))); }
 
 static struct tm *nv_gmtime(nv unixSeconds, struct tm *out) {
     time_t t = (time_t)nv_as_int(unixSeconds);
-    struct tm *g = gmtime(&t);
-    if (g) {
-        *out = *g;
-    } else {
+#ifdef _WIN32
+    if (gmtime_s(out, &t) != 0) {
         memset(out, 0, sizeof(*out));
     }
+#else
+    if (!gmtime_r(&t, out)) {
+        memset(out, 0, sizeof(*out));
+    }
+#endif
     return out;
 }
 
@@ -78,7 +81,7 @@ static nv nv_random_next(void) {
 }
 
 static nv nv_fmt_fixed(nv x, nv decimals) {
-    char buf[64];
+    char buf[512];
     int d = (int)nv_as_int(decimals);
     int n;
     if (d < 0) {
@@ -87,7 +90,15 @@ static nv nv_fmt_fixed(nv x, nv decimals) {
     if (d > 20) {
         d = 20;
     }
-    n = sprintf(buf, "%.*f", d, nv_as_double(x));
+    n = snprintf(buf, sizeof(buf), "%.*f", d, nv_as_double(x));
+    if (n < 0) {
+        return &nv_empty_str_val;
+    }
+    if ((size_t)n >= sizeof(buf)) {
+        char *out = (char *)nv_alloc_atomic((size_t)n + 1);
+        snprintf(out, (size_t)n + 1, "%.*f", d, nv_as_double(x));
+        return nv_str_own(out, n);
+    }
     return nv_strn(buf, n);
 }
 
@@ -105,12 +116,12 @@ static long long nv_hash_fnv1a_raw(nv text) {
 static nv nv_hash_fnv1a(nv text) { return nv_int(nv_hash_fnv1a_raw(text)); }
 
 static uint32_t nv_crc32_tbl[8][256];
-static volatile int nv_crc32_ready = 0;
+static int nv_crc32_ready = 0;
 NV_STATIC_MUTEX(nv_crc32_lock);
 
 static NV_NOINLINE void nv_crc32_init(void) {
     NV_STATIC_LOCK(nv_crc32_lock);
-    if (!nv_crc32_ready) {
+    if (!NV_ATOMIC_LOAD(&nv_crc32_ready)) {
         unsigned i, k;
         for (i = 0; i < 256; i++) {
             uint32_t c = i;
@@ -126,8 +137,7 @@ static NV_NOINLINE void nv_crc32_init(void) {
                 nv_crc32_tbl[k][i] = c;
             }
         }
-        NV_COMPILER_BARRIER();
-        nv_crc32_ready = 1;
+        NV_ATOMIC_STORE(&nv_crc32_ready, 1);
     }
     NV_STATIC_UNLOCK(nv_crc32_lock);
 }
@@ -136,7 +146,7 @@ static long long nv_hash_crc32_raw(nv text) {
     size_t len;
     const unsigned char *p = (const unsigned char *)nv_arg_text(text, &len);
     uint32_t crc = 0xFFFFFFFFu;
-    if (NV_UNLIKELY(!nv_crc32_ready)) {
+    if (NV_UNLIKELY(!NV_ATOMIC_LOAD(&nv_crc32_ready))) {
         nv_crc32_init();
     }
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
@@ -177,12 +187,20 @@ static nv nv_read_all(void) {
 }
 
 static nv nv_io_write(nv text) {
-    fputs(nv_display(text), stdout);
+    int len;
+    const char *s = nv_bin(text, &len);
+    if (len > 0) {
+        fwrite(s, 1, (size_t)len, stdout);
+    }
     return nv_nil;
 }
 
 static nv nv_io_write_err(nv text) {
-    fputs(nv_display(text), stderr);
+    int len;
+    const char *s = nv_bin(text, &len);
+    if (len > 0) {
+        fwrite(s, 1, (size_t)len, stderr);
+    }
     return nv_nil;
 }
 

@@ -63,7 +63,7 @@ method wrapScriptMain(array<string> decls, bool hasLocalMethod): array<string> {
         }
         if (head == "topvar") {
             var exprNode = nodeChild(d, 2)
-            if (hasLocalMethod && seenStmt == false && exprNode.contains("args") == false) {
+            if (hasLocalMethod && seenStmt == false && nodeUsesIdent(exprNode, "args") == false) {
                 out.append("(global " + nodeChild(d, 1) + " " + exprNode + ")")
                 continue
             }
@@ -74,4 +74,48 @@ method wrapScriptMain(array<string> decls, bool hasLocalMethod): array<string> {
     }
     out.append("(method main void (params (p array<string> args)) (annos) (block " + stmts.join(" ") + "))")
     return out
+}
+
+method nodeUsesIdent(string node, string target): bool {
+    if (isList(node) == false) {
+        return node == target
+    }
+    var head = nodeHead(node)
+    if (head == "str" || head == "num" || head == "bool" || head == "null") {
+        return false
+    }
+    var count = nodeCount(node)
+    if (head == "mget" || head == "omget") {
+        return count > 1 && nodeUsesIdent(nodeChild(node, 1), target)
+    }
+    if (head == "mcall" || head == "omcall") {
+        if (count > 1 && nodeUsesIdent(nodeChild(node, 1), target)) {
+            return true
+        }
+        var k = 3
+        while (k < count) {
+            if (nodeUsesIdent(nodeChild(node, k), target)) {
+                return true
+            }
+            k = k + 1
+        }
+        return false
+    }
+    var start = 1
+    if (head == "new" || head == "obj") {
+        start = 2
+    }
+    var i = start
+    while (i < count) {
+        var child = nodeChild(node, i)
+        if (head == "obj" && isList(child) && nodeCount(child) > 2) {
+            if (nodeUsesIdent(nodeChild(child, 2), target)) {
+                return true
+            }
+        } else if (nodeUsesIdent(child, target)) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
 }

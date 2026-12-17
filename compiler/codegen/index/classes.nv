@@ -112,14 +112,21 @@ method classHasAnyCtor(map<string, string> prog, string cls): bool {
 
 // Field declared types of `cls` in slot order (base fields first).
 method classFlatFieldTypes(map<string, string> prog, string cls): array<string> {
+    return classFlatFieldTypesDepth(prog, cls, 0)
+}
+
+method classFlatFieldTypesDepth(map<string, string> prog, string cls, integer depth): array<string> {
     var out = []
+    if (depth > 64) {
+        fail("inheritance cycle involving class '" + cls + "'", "class " + cls)
+    }
     var node = typeNode(prog, cls)
     if (node == "") {
         return out
     }
     var base = classBase(node)
     if (base != "" && isClassLike(prog, base)) {
-        for (bt in classFlatFieldTypes(prog, base)) {
+        for (bt in classFlatFieldTypesDepth(prog, base, depth + 1)) {
             out.append(bt)
         }
     }

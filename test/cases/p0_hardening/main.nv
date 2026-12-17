@@ -1,0 +1,116 @@
+package main
+
+import bridge
+import bytes
+import crypto
+import fmt
+import http
+import math
+import os
+import path
+import thread
+
+// P0 hardening regression suite: float formatting bounds, sync unwind on
+// throw, fiber-local try/catch isolation, bare return in typed helpers,
+// file:// SSRF blocking, and binary file round-trips.
+
+define class EarlyCalc {
+    integer n
+
+    method value(): integer {
+        if (this.n < 0) {
+            return
+        }
+        return this.n * 2
+    }
+}
+
+method throwInsideSync(integer lockHandle) {
+    sync (lockHandle) {
+        throw "boom-in-sync"
+    }
+}
+
+method fiberWorker(integer id, integer ch): string {
+    try {
+        thread.sleep(5)
+        throw "err-" + id
+    } catch (e) {
+        thread.send(ch, "" + e)
+        return "" + e
+    }
+    return "missed"
+}
+
+method tryLockFromOther(integer lockHandle): bool {
+    var ok = thread.tryLock(lockHandle)
+    if (ok) {
+        thread.unlock(lockHandle)
+    }
+    return ok
+}
+
+method bridgeUpdater(string key, string val): bool {
+    bridge.set(key, val)
+    return true
+}
+
+method main {
+    // 1. Huge floats never overflow formatting buffers
+    var big = math.pow(10.0, 100.0)
+    var huge = math.pow(10.0, 308.0)
+    var sBig = "" + big
+    var sHuge = "" + huge
+    var sFix = fmt.fixed(big, 2)
+    println sBig.startsWith("100000") && sBig.length() > 100
+    println sHuge.startsWith("100000") && sHuge.length() > 300
+    println sFix.endsWith(".00") && sFix.length() > 100
+
+    // 2. Binary writeFile/appendFile/readFile round-trip (with embedded NUL)
+    var tmp = path.join(os.temp(), "novus-p0-test-" + os.pid() + ".bin")
+    var raw = bytes.fromHex("410042")
+    writeFile(tmp, raw)
+    os.appendFile(tmp, bytes.fromHex("0043"))
+    var back = readFile(tmp)
+    println bytes.hex(back)
+    removeFile(tmp)
+
+    // 3. sync lock is released when throw unwinds through try/catch
+    var lk = thread.mutex()
+    var caught = ""
+    try {
+        throwInsideSync(lk)
+    } catch (e) {
+        caught = "" + e
+    }
+    println caught
+    var locker = thread tryLockFromOther(lk)
+    println await locker
+
+    // 4. Fiber-local try/catch isolation across virtual thread switches
+    var ch = thread.channel(4)
+    var t1 = virtual fiberWorker(1, ch)
+    var t2 = virtual fiberWorker(2, ch)
+    var r1 = await t1
+    var r2 = await t2
+    println r1 + "," + r2
+
+    // 5. Bare return in typed class method
+    var neg = EarlyCalc{n=-5}
+    var pos = EarlyCalc{n=7}
+    println typeOf(neg.value())
+    println pos.value()
+
+    // 6. OS CSPRNG
+    var rnd = crypto.random(16)
+    println rnd.length()
+
+    // 7. http.request blocks file:// protocol
+    var blocked = http.request("GET", "file:///etc/hosts", "", {})
+    println blocked["status"] == 0 && blocked["ok"] == false && blocked["body"] == "" && blocked["error"] != ""
+
+    // 8. Thread-safe bridge state
+    var bt = thread bridgeUpdater("p0", "ok")
+    await bt
+    println bridge.get("p0")
+}

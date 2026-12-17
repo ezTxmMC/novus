@@ -10,9 +10,16 @@ import parser
 
 // Number of fields of a class including its bases.
 method classFieldCount(map<string, string> prog, string cls): integer {
+    return classFieldCountDepth(prog, cls, 0)
+}
+
+method classFieldCountDepth(map<string, string> prog, string cls, integer depth): integer {
     var cached = "fieldcount:" + cls
     if (prog.has(cached)) {
         return parseInt(prog[cached])
+    }
+    if (depth > 64) {
+        fail("inheritance cycle involving class '" + cls + "'", "class " + cls)
     }
     var node = typeNode(prog, cls)
     if (node == "") {
@@ -21,7 +28,7 @@ method classFieldCount(map<string, string> prog, string cls): integer {
     var count = nodeCount(classFields(node)) - 1
     var base = classBase(node)
     if (base != "" && isClassLike(prog, base)) {
-        count = count + classFieldCount(prog, base)
+        count = count + classFieldCountDepth(prog, base, depth + 1)
     }
     prog[cached] = intToStr(count)
     return count
@@ -66,18 +73,24 @@ method indexClassFields(map<string, string> prog, string cls): integer {
 // The layout is base classes first, which is why a slot stays valid for
 // every subclass (see nv_field_index in the runtime).
 method fieldSlot(map<string, string> prog, string cls, string name): integer {
-    indexClassFields(prog, cls)
-    var key = "fieldslot:" + cls + "." + name
-    if (prog.has(key)) {
-        return parseInt(prog[key])
-    }
-    var node = typeNode(prog, cls)
-    if (node == "") {
-        return -1
-    }
-    var base = classBase(node)
-    if (base != "" && isClassLike(prog, base)) {
-        return fieldSlot(prog, base, name)
+    var current = cls
+    var guard = 0
+    while (current != "" && guard < 64) {
+        indexClassFields(prog, current)
+        var key = "fieldslot:" + current + "." + name
+        if (prog.has(key)) {
+            return parseInt(prog[key])
+        }
+        var node = typeNode(prog, current)
+        if (node == "") {
+            return -1
+        }
+        var base = classBase(node)
+        if (base == "" || isClassLike(prog, base) == false) {
+            return -1
+        }
+        current = base
+        guard = guard + 1
     }
     return -1
 }
@@ -88,11 +101,21 @@ method fieldType(map<string, string> prog, string cls, string name): string {
     if (fieldSlot(prog, cls, name) < 0) {
         return ""
     }
-    var key = "fieldtype:" + cls + "." + name
-    if (prog.has(key)) {
-        return prog[key]
+    var current = cls
+    var guard = 0
+    while (current != "" && guard < 64) {
+        var key = "fieldtype:" + current + "." + name
+        if (prog.has(key)) {
+            return prog[key]
+        }
+        var node = typeNode(prog, current)
+        if (node == "") {
+            return ""
+        }
+        current = classBase(node)
+        guard = guard + 1
     }
-    return fieldType(prog, classBase(typeNode(prog, cls)), name)
+    return ""
 }
 
 // Is `name` a field of class `cls` or one of its bases?

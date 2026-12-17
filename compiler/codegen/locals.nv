@@ -120,6 +120,7 @@ method genDeferBlock(string block, string indent, map<string, string> prog, map<
     out = out + inner + "jmp_buf nv_djb" + id + ";" + nl()
     out = out + inner + "jmp_buf *" + outerTrapVar + " = nv_trap;" + nl()
     out = out + inner + "int nv_dvd" + id + " = nv_visit_depth;" + nl()
+    out = out + inner + "int nv_dss" + id + " = nv_sync_depth_get();" + nl()
     out = out + inner + "int volatile nv_derr" + id + " = 0;" + nl()
     out = out + inner + "nv_trap = &nv_djb" + id + ";" + nl()
     out = out + inner + "if (setjmp(nv_djb" + id + ") == 0) {" + nl()
@@ -128,6 +129,7 @@ method genDeferBlock(string block, string indent, map<string, string> prog, map<
     out = out + inner + "} else {" + nl()
     out = out + inner + INDENT_STEP + "nv_trap = " + outerTrapVar + ";" + nl()
     out = out + inner + INDENT_STEP + "nv_visit_depth = nv_dvd" + id + ";" + nl()
+    out = out + inner + INDENT_STEP + "nv_sync_unwind_to(nv_dss" + id + ");" + nl()
     out = out + inner + INDENT_STEP + "nv_derr" + id + " = 1;" + nl()
     out = out + inner + "}" + nl()
     ctx["traps"] = outerTraps

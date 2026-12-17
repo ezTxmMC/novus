@@ -142,7 +142,8 @@ method escapeChar(string c): string {
         return "\\r"
     }
     if (c == "$") {
-        return "\\$"
+        // keeps "${" out of the literal: close the string, splice the character
+        return "\" + chr(36) + \""
     }
     return c
 }

@@ -10,16 +10,95 @@ static nv nv_json_stringify(nv v);
 
 static volatile long nv_http_counter = 0;
 
-static nv nv_http_temp_name(const char *what) {
+static nv nv_http_temp_file(const char *what, const char *data, int dataLen) {
+#ifdef _WIN32
     char buf[96];
     long id;
-#ifdef __GNUC__
+#ifdef _MSC_VER
+    id = InterlockedIncrement(&nv_http_counter);
+#elif defined(__GNUC__)
     id = __atomic_add_fetch(&nv_http_counter, 1, __ATOMIC_RELAXED);
 #else
     id = ++nv_http_counter;
 #endif
     snprintf(buf, sizeof(buf), "novus-http-%lld-%ld-%s", (long long)NV_GETPID(), id, what);
-    return nv_path_join(2, nv_path_temp(), nv_str(buf));
+    {
+        nv path = nv_path_join(2, nv_path_temp(), nv_str(buf));
+        if (data) {
+            FILE *f = fopen(nv_cstr(path), "wb");
+            if (!f) {
+                nv_error("http: cannot create temp file");
+            }
+            if (dataLen > 0 && fwrite(data, 1, (size_t)dataLen, f) != (size_t)dataLen) {
+                fclose(f);
+                remove(nv_cstr(path));
+                nv_error("http: cannot write temp file");
+            }
+            if (fclose(f) != 0) {
+                remove(nv_cstr(path));
+                nv_error("http: cannot write temp file");
+            }
+        }
+        return path;
+    }
+#else
+    char tmplName[96];
+    nv joined;
+    char *pathBuf;
+    int fd;
+    snprintf(tmplName, sizeof(tmplName), "novus-http-%s-XXXXXX", what);
+    joined = nv_path_join(2, nv_path_temp(), nv_str(tmplName));
+    pathBuf = nv_strndup(nv_cstr(joined), (size_t)joined->slen);
+    fd = mkstemp(pathBuf);
+    if (fd < 0) {
+        nv_error("http: cannot create temp file");
+    }
+    if (data && dataLen > 0) {
+        size_t written = 0;
+        while (written < (size_t)dataLen) {
+            ssize_t w = write(fd, data + written, (size_t)dataLen - written);
+            if (w > 0) {
+                written += (size_t)w;
+            } else if (w < 0 && errno == EINTR) {
+                continue;
+            } else {
+                close(fd);
+                remove(pathBuf);
+                nv_error("http: cannot write temp file");
+            }
+        }
+    }
+    if (close(fd) != 0) {
+        remove(pathBuf);
+        nv_error("http: cannot close temp file");
+    }
+    return nv_str_own(pathBuf, (int)strlen(pathBuf));
+#endif
+}
+
+static void nv_http_append_cfg_header(NvSb *cfg, const char *key, const char *val) {
+    const char *p;
+    nv_sb_add(cfg, "header = \"");
+    for (p = key; *p; p++) {
+        if (*p == '\r' || *p == '\n') {
+            continue;
+        }
+        if (*p == '\\' || *p == '"') {
+            nv_sb_addc(cfg, '\\');
+        }
+        nv_sb_addc(cfg, *p);
+    }
+    nv_sb_add(cfg, ": ");
+    for (p = val; *p; p++) {
+        if (*p == '\r' || *p == '\n') {
+            continue;
+        }
+        if (*p == '\\' || *p == '"') {
+            nv_sb_addc(cfg, '\\');
+        }
+        nv_sb_addc(cfg, *p);
+    }
+    nv_sb_add(cfg, "\"\n");
 }
 
 /* Parses "Key: value" lines of a dumped header block into a map.
@@ -52,16 +131,18 @@ static nv nv_http_parse_headers(nv text) {
 
 /* {status, ok, body, headers, error} - never aborts on transport errors. */
 static nv nv_http_request(nv method, nv url, nv body, nv headers) {
-    nv outFile = nv_http_temp_name("body");
-    nv hdrFile = nv_http_temp_name("headers");
-    nv errFile = nv_http_temp_name("stderr");
+    nv outFile = nv_http_temp_file("body", 0, 0);
+    nv hdrFile = nv_http_temp_file("headers", 0, 0);
+    nv errFile = nv_http_temp_file("stderr", 0, 0);
+    nv cfgFile = 0;
     nv bodyFile = 0;
     nv result = nv_map();
     nv statusText;
-    NvSb cmd;
+    NvSb cmd, cfg;
     int hasContentType = 0, i;
     nv_sb_init(&cmd);
-    nv_sb_add(&cmd, "curl -s -S -L --max-redirs 10 -X ");
+    nv_sb_init(&cfg);
+    nv_sb_add(&cmd, "curl -s -S -L --max-redirs 10 --proto =http,https --proto-redir =http,https --connect-timeout 30 --max-time 300 -X ");
     nv_sb_add(&cmd, nv_shell_quote(nv_cstr(nv_str_case(nv_to_str(method), 1))));
     nv_sb_add(&cmd, " --output ");
     nv_sb_add(&cmd, nv_shell_quote(nv_cstr(outFile)));
@@ -74,33 +155,41 @@ static nv nv_http_request(nv method, nv url, nv body, nv headers) {
     if (headers && nv_type_of(headers) == NV_MAP) {
         nv_map_order(headers->m);
         for (i = 0; i < headers->m->len; i++) {
-            nv line = nv_concat(nv_concat(nv_str(nv_map_nth(headers->m, i)->key), nv_str(": ")), nv_map_nth(headers->m, i)->val);
-            if (strcmp(nv_cstr(nv_str_case(nv_str(nv_map_nth(headers->m, i)->key), 0)), "content-type") == 0) {
+            const char *k = nv_map_nth(headers->m, i)->key;
+            const char *v = nv_display(nv_map_nth(headers->m, i)->val);
+            if (strcmp(nv_cstr(nv_str_case(nv_str(k), 0)), "content-type") == 0) {
                 hasContentType = 1;
             }
-            nv_sb_add(&cmd, " -H ");
-            nv_sb_add(&cmd, nv_shell_quote(nv_cstr(line)));
+            nv_http_append_cfg_header(&cfg, k, v);
         }
     }
     if (body && nv_type_of(body) != NV_NULL && !(nv_type_of(body) == NV_STR && body->slen == 0)) {
         nv text = body;
+        int bodyLen = 0;
+        const char *bodyBytes;
         if (nv_type_of(body) == NV_MAP || nv_type_of(body) == NV_ARR || nv_type_of(body) == NV_OBJ) {
             text = nv_json_stringify(body);
             if (!hasContentType) {
-                nv_sb_add(&cmd, " -H ");
-                nv_sb_add(&cmd, nv_shell_quote("Content-Type: application/json"));
+                nv_http_append_cfg_header(&cfg, "Content-Type", "application/json");
             }
         }
-        bodyFile = nv_http_temp_name("request");
-        nv_write_file(bodyFile, text);
+        bodyBytes = nv_bin(text, &bodyLen);
+        bodyFile = nv_http_temp_file("request", bodyBytes, bodyLen);
         nv_sb_add(&cmd, " --data-binary @");
         nv_sb_add(&cmd, nv_shell_quote(nv_cstr(bodyFile)));
     }
+    if (cfg.len > 0) {
+        cfgFile = nv_http_temp_file("cfg", cfg.buf, cfg.len);
+        nv_sb_add(&cmd, " --config ");
+        nv_sb_add(&cmd, nv_shell_quote(nv_cstr(cfgFile)));
+    }
+    nv_sb_free(&cfg);
     nv_sb_add(&cmd, " -- ");
     nv_sb_add(&cmd, nv_shell_quote(nv_display(url)));
     {
         nv command = nv_sb_finish_val(&cmd);
-        statusText = nv_str_trim(nv_os_output(command));
+        nv runRes = nv_os_run(command);
+        statusText = nv_str_trim(nv_map_get(runRes->m, "output"));
     }
     {
         long long status = atoll(nv_cstr(statusText));
@@ -117,6 +206,9 @@ static nv nv_http_request(nv method, nv url, nv body, nv headers) {
     remove(nv_cstr(outFile));
     remove(nv_cstr(hdrFile));
     remove(nv_cstr(errFile));
+    if (cfgFile) {
+        remove(nv_cstr(cfgFile));
+    }
     if (bodyFile) {
         remove(nv_cstr(bodyFile));
     }

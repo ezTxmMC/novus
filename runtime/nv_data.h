@@ -144,6 +144,44 @@ static NV_TLS int nv_trap_failed = 0;
 static NV_TLS nv nv_trap_value = 0;
 static NV_TLS int nv_trap_has_value = 0;
 
+/* TLS stack of currently held `sync` locks so `try`/`catch` and `defer`
+ * unwind every acquired lock on `longjmp` without deadlocking. */
+typedef void (*NvSyncLeaveFn)(void *);
+#define NV_SYNC_STACK_MAX 64
+static NV_TLS void *nv_sync_locks[NV_SYNC_STACK_MAX];
+static NV_TLS NvSyncLeaveFn nv_sync_leave_fn = 0;
+static NV_TLS int nv_sync_depth = 0;
+
+static inline int nv_sync_depth_get(void) { return nv_sync_depth; }
+
+static inline void nv_sync_push(void *lock, NvSyncLeaveFn leaveFn) {
+    nv_sync_leave_fn = leaveFn;
+    if (nv_sync_depth < NV_SYNC_STACK_MAX) {
+        nv_sync_locks[nv_sync_depth] = lock;
+    }
+    nv_sync_depth++;
+}
+
+static inline void nv_sync_pop(void) {
+    if (nv_sync_depth > 0) {
+        nv_sync_depth--;
+        if (nv_sync_depth < NV_SYNC_STACK_MAX) {
+            nv_sync_locks[nv_sync_depth] = 0;
+        }
+    }
+}
+
+static void nv_sync_unwind_to(int saved) {
+    while (nv_sync_depth > saved) {
+        nv_sync_depth--;
+        if (nv_sync_depth < NV_SYNC_STACK_MAX && nv_sync_leave_fn && nv_sync_locks[nv_sync_depth]) {
+            void *l = nv_sync_locks[nv_sync_depth];
+            nv_sync_locks[nv_sync_depth] = 0;
+            nv_sync_leave_fn(l);
+        }
+    }
+}
+
 static NV_NOINLINE NV_COLD NV_NORETURN void nv_error(const char *fmt, ...) {
     va_list ap;
     if (nv_trap) {
@@ -501,7 +539,13 @@ static inline int nv_map_find_h(NvMap *m, const char *key, unsigned h) {
  * string `(key, len)` without ever reading past `ek`'s NUL terminator. */
 static inline int nv_cstr_eq_len(const char *ek, const char *s, size_t len) {
     size_t i;
-    for (i = 0; i < len; i++) {
+    if (len == 0) {
+        return ek[0] == 0;
+    }
+    if (ek[0] != s[0]) {
+        return 0;
+    }
+    for (i = 1; i < len; i++) {
         if (ek[i] != s[i] || ek[i] == 0) {
             return 0;
         }
@@ -520,7 +564,7 @@ static inline int nv_map_find_len(NvMap *m, const char *key, size_t len, unsigne
         if (m->len <= NV_MAP_LINEAR) {
             for (i = 0; i < m->len; i++) {
                 const char *ek = m->items[i].key;
-                if (nv_cstr_eq_len(ek, key, len)) {
+                if ((ek == key && ek[len] == 0) || nv_cstr_eq_len(ek, key, len)) {
                     return i;
                 }
             }
@@ -532,7 +576,7 @@ static inline int nv_map_find_len(NvMap *m, const char *key, size_t len, unsigne
     while (m->index[slot]) {
         int at = m->index[slot] - 1;
         const char *ek = m->items[at].key;
-        if (nv_cstr_eq_len(ek, key, len)) {
+        if ((ek == key && ek[len] == 0) || nv_cstr_eq_len(ek, key, len)) {
             return at;
         }
         slot = (slot + 1) & (unsigned)m->mask;
@@ -665,12 +709,28 @@ static inline nv nv_map_key_view(const char *key) {
     return v;
 }
 
+/* 1-entry TLS last-lookup cache for repeated map.has(k) / m[k] / m[k] = v
+ * on the same map & string value. Validated by pointer identity + GC epoch. */
+static NV_TLS NvMap *nv_mlast_m = 0;
+static NV_TLS nv nv_mlast_k = 0;
+static NV_TLS const char *nv_mlast_ek = 0;
+static NV_TLS int nv_mlast_at = -1;
+static NV_TLS long long nv_mlast_epoch = -1;
+
 static inline void nv_map_set_key(NvMap *m, nv key, nv val) {
     if (NV_LIKELY(nv_is_ptr(key) && key->type == NV_STR)) {
-        size_t klen = (size_t)key->slen;
+        size_t klen;
         unsigned h = 0;
         int haveHash = 0;
         int at;
+        if (NV_LIKELY(m == nv_mlast_m && key == nv_mlast_k && nv_mlast_epoch == nv_gc_epoch)) {
+            int cat = nv_mlast_at;
+            if (NV_LIKELY((unsigned)cat < (unsigned)m->len && m->items[cat].key == nv_mlast_ek)) {
+                m->items[cat].val = val;
+                return;
+            }
+        }
+        klen = (size_t)key->slen;
         if (m->index || m->len >= NV_MAP_LINEAR) {
             h = nv_key_hash_n(key->s, klen);
             haveHash = 1;
@@ -679,28 +739,42 @@ static inline void nv_map_set_key(NvMap *m, nv key, nv val) {
             at = haveHash ? nv_map_find_h(m, key->s, h) : nv_map_find(m, key->s);
             if (at >= 0) {
                 m->items[at].val = val;
-                return;
+            } else {
+                at = m->len;
+                nv_map_append_h(m, key->s, val, h, haveHash);
             }
-            nv_map_append_h(m, key->s, val, h, haveHash);
-            return;
+        } else {
+            at = haveHash ? nv_map_find_len(m, key->s, klen, h) : nv_map_find_len(m, key->s, klen, 0);
+            if (at >= 0) {
+                m->items[at].val = val;
+            } else {
+                at = m->len;
+                nv_map_append_h(m, nv_strndup(key->s, klen), val, h, haveHash);
+            }
         }
-        at = haveHash ? nv_map_find_len(m, key->s, klen, h) : nv_map_find_len(m, key->s, klen, 0);
-        if (at >= 0) {
-            m->items[at].val = val;
-            return;
-        }
-        nv_map_append_h(m, nv_strndup(key->s, klen), val, h, haveHash);
+        nv_mlast_m = m;
+        nv_mlast_k = key;
+        nv_mlast_at = at;
+        nv_mlast_ek = m->items[at].key;
+        nv_mlast_epoch = nv_gc_epoch;
         return;
     }
     nv_map_set(m, nv_display(key), val);
 }
 
 static inline nv nv_map_get_str(NvMap *m, nv key) {
-    size_t klen = (size_t)key->slen;
+    size_t klen;
     int at;
     if (m->len == 0) {
         return 0;
     }
+    if (NV_LIKELY(m == nv_mlast_m && key == nv_mlast_k && nv_mlast_epoch == nv_gc_epoch)) {
+        int cat = nv_mlast_at;
+        if (NV_LIKELY((unsigned)cat < (unsigned)m->len && m->items[cat].key == nv_mlast_ek)) {
+            return m->items[cat].val;
+        }
+    }
+    klen = (size_t)key->slen;
     if (!m->index && m->len <= NV_MAP_LINEAR) {
         at = nv_map_find_len(m, key->s, klen, 0);
     } else {
@@ -708,7 +782,15 @@ static inline nv nv_map_get_str(NvMap *m, nv key) {
         at = (key->flags & NV_F_STABLE) ? nv_map_find_h(m, key->s, h)
                                         : nv_map_find_len(m, key->s, klen, h);
     }
-    return at >= 0 ? m->items[at].val : 0;
+    if (at >= 0) {
+        nv_mlast_m = m;
+        nv_mlast_k = key;
+        nv_mlast_at = at;
+        nv_mlast_ek = m->items[at].key;
+        nv_mlast_epoch = nv_gc_epoch;
+        return m->items[at].val;
+    }
+    return 0;
 }
 
 static inline nv nv_map_get(NvMap *m, const char *key) {
@@ -758,6 +840,9 @@ static void nv_map_drop_ord(NvMap *m) {
 
 static void nv_map_remove(NvMap *m, const char *key) {
     int at = nv_map_find(m, key);
+    if (nv_mlast_m == m) {
+        nv_mlast_m = 0;
+    }
     int last;
     if (at < 0) {
         return;

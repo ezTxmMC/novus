@@ -341,7 +341,7 @@ static long long nv_arr_index_of(nv a, nv v) {
 static nv nv_html_escape(nv value) {
     const char *s;
     int len;
-    int extra = 0;
+    size_t extra = 0;
     int i;
     nv src = value;
     if (nv_type_of(value) == NV_NULL) {
@@ -370,7 +370,10 @@ static nv nv_html_escape(nv value) {
     }
     {
         char *out, *p;
-        nv res = nv_str_alloc_fused(len + extra, &out);
+        size_t total = (size_t)len + extra;
+        nv res;
+        nv_check_text_length(total);
+        res = nv_str_alloc_fused((int)total, &out);
         p = out;
         for (i = 0; i < len; i++) {
             char c = s[i];

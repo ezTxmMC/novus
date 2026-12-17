@@ -377,15 +377,14 @@ static NV_NOINLINE int nv_ic_fill(NvIc *ic, nv t, const char *name, int n) {
     ic->kind = e->kind;
     ic->ftype = e->ftype;
     ic->fn = e->fn;
-    NV_COMPILER_BARRIER();
-    ic->cls = t->cls;
+    NV_ATOMIC_STORE(&ic->cls, t->cls);
     return 1;
 }
 
 static inline int nv_is_object(nv t) { return nv_is_ptr(t) && t->type == NV_OBJ; }
 
 static inline nv nv_ic0(NvIc *ic, nv t, const char *name) {
-    if (NV_LIKELY(nv_is_object(t) && (ic->cls == t->cls || nv_ic_fill(ic, t, name, 0)))) {
+    if (NV_LIKELY(nv_is_object(t) && (NV_ATOMIC_LOAD(&ic->cls) == t->cls || nv_ic_fill(ic, t, name, 0)))) {
         return ic->slot >= 0 ? nv_obj_fields(t)[ic->slot] : ic->fn(t, 0, 0);
     }
     return nv_invoke_args(t, name, 0, 0);
@@ -393,7 +392,7 @@ static inline nv nv_ic0(NvIc *ic, nv t, const char *name) {
 
 static inline nv nv_ic1(NvIc *ic, nv t, const char *name, nv a) {
     nv args[1];
-    if (NV_LIKELY(nv_is_object(t) && (ic->cls == t->cls || nv_ic_fill(ic, t, name, 1)))) {
+    if (NV_LIKELY(nv_is_object(t) && (NV_ATOMIC_LOAD(&ic->cls) == t->cls || nv_ic_fill(ic, t, name, 1)))) {
         if (ic->slot >= 0) {
             nv_obj_fields(t)[ic->slot] = nv_coerce_kind(a, ic->kind, ic->ftype);
             return nv_nil;
@@ -406,7 +405,7 @@ static inline nv nv_ic1(NvIc *ic, nv t, const char *name, nv a) {
 
 static inline nv nv_ic2(NvIc *ic, nv t, const char *name, nv a, nv b) {
     nv args[2];
-    if (nv_is_object(t) && (ic->cls == t->cls || nv_ic_fill(ic, t, name, 2)) && ic->slot < 0) {
+    if (nv_is_object(t) && (NV_ATOMIC_LOAD(&ic->cls) == t->cls || nv_ic_fill(ic, t, name, 2)) && ic->slot < 0) {
         args[0] = a;
         args[1] = b;
         return ic->fn(t, args, 2);
@@ -416,7 +415,7 @@ static inline nv nv_ic2(NvIc *ic, nv t, const char *name, nv a, nv b) {
 
 static inline nv nv_ic3(NvIc *ic, nv t, const char *name, nv a, nv b, nv c) {
     nv args[3];
-    if (nv_is_object(t) && (ic->cls == t->cls || nv_ic_fill(ic, t, name, 3)) && ic->slot < 0) {
+    if (nv_is_object(t) && (NV_ATOMIC_LOAD(&ic->cls) == t->cls || nv_ic_fill(ic, t, name, 3)) && ic->slot < 0) {
         args[0] = a;
         args[1] = b;
         args[2] = c;
@@ -474,12 +473,15 @@ static nv nv_invoke(nv t, const char *name, int n, ...) {
     nv args[64];
     va_list ap;
     int i;
+    if (n > 64) {
+        nv_error("too many arguments (max 64)");
+    }
     va_start(ap, n);
-    for (i = 0; i < n && i < 64; i++) {
+    for (i = 0; i < n; i++) {
         args[i] = va_arg(ap, nv);
     }
     va_end(ap);
-    return nv_invoke_args(t, name, args, n);
+    return nv_invoke_args(t, name, args, i);
 }
 
 /* ------------------------------------------------------------------ */

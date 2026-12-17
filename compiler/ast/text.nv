@@ -10,24 +10,7 @@ package ast
 // inside a C literal, and "??" stays out of the C - trigraphs).
 method sexpStr(string text): string native "nv_sexp_str"
 
-// Joins many pieces into one string with O(n log n) copying.
+// Joins many pieces into one string in a single linear pass.
 method joinParts(array<string> parts): string {
-    var current = parts
-    while (current.length() > 1) {
-        var next = []
-        var i = 0
-        while (i < current.length()) {
-            var piece = current[i]
-            if (i + 1 < current.length()) {
-                piece = piece + current[i + 1]
-            }
-            next.append(piece)
-            i = i + 2
-        }
-        current = next
-    }
-    if (current.length() == 0) {
-        return ""
-    }
-    return current[0]
+    return parts.join("")
 }

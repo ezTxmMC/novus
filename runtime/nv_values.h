@@ -97,7 +97,7 @@ static inline nv *nv_obj_fields(nv v) { return (nv *)(v + 1); }
 #define NV_INT_BIAS      ((uint64_t)0xfffc000000000000ULL)
 #define NV_TAG_LIMIT     ((long long)1 << 50)
 #else
-#define NV_TAG_LIMIT     ((long long)1 << 61)
+#define NV_TAG_LIMIT     ((long long)1 << 30)
 #endif
 
 static inline int nv_is_tagged(nv v) {

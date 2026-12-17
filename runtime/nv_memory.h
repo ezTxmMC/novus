@@ -179,14 +179,10 @@ static NV_TLS NvThread *nv_cur_thread = 0;
 /* --- atomics ------------------------------------------------------- */
 
 #if defined(_MSC_VER)
-#define NV_ATOMIC_LOAD(p) (MemoryBarrier(), *(p))
-#define NV_ATOMIC_STORE(p, v) (*(p) = (v), MemoryBarrier())
 static size_t nv_atomic_add_size(volatile size_t *p, size_t v) {
     return (size_t)InterlockedExchangeAdd64((volatile LONGLONG *)p, (LONGLONG)v) + v;
 }
 #else
-#define NV_ATOMIC_LOAD(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
-#define NV_ATOMIC_STORE(p, v) __atomic_store_n((p), (v), __ATOMIC_RELEASE)
 static size_t nv_atomic_add_size(volatile size_t *p, size_t v) { return __atomic_add_fetch(p, v, __ATOMIC_ACQ_REL); }
 #endif
 
@@ -390,8 +386,17 @@ static void nv_gc_os_unmap(void *mapBase, size_t mapSize) {
 
 /* --- address -> region --------------------------------------------- */
 
+static inline size_t nv_gc_l1_idx(uintptr_t a) {
+#if UINTPTR_MAX > 0xffffffffu
+    return (a >> (NV_GC_REGION_SHIFT + NV_GC_L2_BITS)) & (((size_t)1 << NV_GC_L1_BITS) - 1);
+#else
+    (void)a;
+    return 0;
+#endif
+}
+
 static NvRegion **nv_gc_l2_for(uintptr_t a, int create) {
-    size_t i1 = (a >> (NV_GC_REGION_SHIFT + NV_GC_L2_BITS)) & (((size_t)1 << NV_GC_L1_BITS) - 1);
+    size_t i1 = nv_gc_l1_idx(a);
     NvRegion **l2 = nv_gc_l1[i1];
     if (!l2 && create) {
         size_t l2Bytes = ((size_t)1 << NV_GC_L2_BITS) * sizeof(void *); /* 512 KB */
@@ -429,7 +434,7 @@ static void nv_gc_dir_clear(char *base, size_t size) {
 }
 
 static inline NvRegion *nv_gc_region_of_fast(NvRegion ***l1, uintptr_t a) {
-    NvRegion **l2 = l1[(a >> (NV_GC_REGION_SHIFT + NV_GC_L2_BITS)) & (((size_t)1 << NV_GC_L1_BITS) - 1)];
+    NvRegion **l2 = l1[nv_gc_l1_idx(a)];
     if (NV_UNLIKELY(!l2)) {
         return 0;
     }
@@ -560,12 +565,19 @@ static int nv_gc_take_run(NvTlab *tl) {
     NvRegion *r = tl->region;
     unsigned i, n, end, maxCells;
     char *startPtr, *endPtr;
+    int mt = NV_UNLIKELY(NV_ATOMIC_LOAD(&nv_gc_signals_ready));
+    if (mt) {
+        NV_MUTEX_LOCK(&nv_gc_lock);
+    }
     nv_gc_commit_tlab(tl);
     i = r->cursor;
     n = r->ncells;
     if (r->fresh) {
         /* Fresh region: everything from cursor..ncells is contiguous and free! */
         if (i >= n) {
+            if (mt) {
+                NV_MUTEX_UNLOCK(&nv_gc_lock);
+            }
             return 0;
         }
         maxCells = (unsigned)(NV_GC_TLAB_SLICE_BYTES / r->cellSize);
@@ -580,7 +592,11 @@ static int nv_gc_take_run(NvTlab *tl) {
         while (i < n) {
             uint64_t w = r->alloc[i >> 6] >> (i & 63);
             if (w & 1) {
-                unsigned skip = (unsigned)nv_gc_ctz(~w);
+                unsigned room = 64 - (i & 63);
+                unsigned skip = (~w == 0) ? room : (unsigned)nv_gc_ctz(~w);
+                if (skip > room) {
+                    skip = room;
+                }
                 i += skip;
                 continue;
             }
@@ -588,6 +604,9 @@ static int nv_gc_take_run(NvTlab *tl) {
         }
         if (i >= n) {
             r->cursor = n;
+            if (mt) {
+                NV_MUTEX_UNLOCK(&nv_gc_lock);
+            }
             return 0;
         }
         maxCells = (unsigned)(NV_GC_TLAB_SLICE_BYTES / r->cellSize);
@@ -620,6 +639,9 @@ static int nv_gc_take_run(NvTlab *tl) {
     tl->cur = startPtr;
     NV_COMPILER_BARRIER();
     tl->end = endPtr;
+    if (mt) {
+        NV_MUTEX_UNLOCK(&nv_gc_lock);
+    }
     return 1;
 }
 
@@ -741,9 +763,9 @@ static NvThread *nv_gc_thread_attach(char *top) {
 #endif
     nv_cur_thread = t;
     NV_MUTEX_LOCK(&nv_gc_thread_lock);
-    if (!nv_gc_signals_ready) {
-        nv_gc_signals_ready = 1;
+    if (!NV_ATOMIC_LOAD(&nv_gc_signals_ready)) {
         nv_gc_signals_init();
+        NV_ATOMIC_STORE(&nv_gc_signals_ready, 1);
     }
     t->next = nv_gc_threads;
     nv_gc_threads = t;
@@ -1055,6 +1077,8 @@ static void nv_gc_scan_range(const char *lo, const char *hi) {
     }
 }
 
+#define NV_GC_MARK_CHUNK (512 * sizeof(uintptr_t))
+
 static void nv_gc_drain(void) {
     NvRegion ***l1 = nv_gc_l1;
     uintptr_t hlo = nv_gc_lo;
@@ -1065,8 +1089,15 @@ static void nv_gc_drain(void) {
             const char *cell = (const char *)nv_gc_mstack[--nv_gc_mstack_len];
             unsigned char kind = (unsigned char)(sizeKind & 3u);
             size_t size = sizeKind & ~(size_t)3u;
-            const uintptr_t *p = (const uintptr_t *)cell;
-            const uintptr_t *end = (const uintptr_t *)(cell + size);
+            const uintptr_t *p;
+            const uintptr_t *end;
+            if (NV_UNLIKELY(size > NV_GC_MARK_CHUNK)) {
+                nv_gc_mstack_push((void *)(cell + NV_GC_MARK_CHUNK), size - NV_GC_MARK_CHUNK, kind,
+                                  nv_gc_region_of_fast(l1, (uintptr_t)cell));
+                size = NV_GC_MARK_CHUNK;
+            }
+            p = (const uintptr_t *)cell;
+            end = (const uintptr_t *)(cell + size);
             if (kind == NV_GC_PTRS) {
                 /* Aligned pointer/nv slots: skip immediate ints/floats & unaligned words immediately. */
                 for (; p < end; p++) {
@@ -1292,6 +1323,7 @@ static void nv_gc_collect_locked(void) {
     }
     nv_gc_collecting = 1;
     t0 = nv_gc_now_us();
+    NV_MUTEX_LOCK(&nv_gc_root_lock);
     NV_MUTEX_LOCK(&nv_gc_thread_lock);
     nv_gc_stop_world(self);
     nv_gc_epoch++;
@@ -1299,6 +1331,14 @@ static void nv_gc_collect_locked(void) {
     nv_gc_mark_roots(self);
     nv_gc_drain();
     nv_gc_sweep();
+    if (nv_gc_mstack_mapsize > NV_GC_REGION) {
+        nv_gc_os_unmap(nv_gc_mstack_base, nv_gc_mstack_mapsize);
+        nv_gc_mstack = 0;
+        nv_gc_mstack_base = 0;
+        nv_gc_mstack_mapsize = 0;
+        nv_gc_mstack_cap = 0;
+        nv_gc_mstack_len = 0;
+    }
     nv_gc_threshold = (nv_gc_live / 100) * nv_gc_growth;
     {
         size_t floor = nv_gc_min_bytes * (size_t)nv_gc_thread_count();
@@ -1321,6 +1361,7 @@ static void nv_gc_collect_locked(void) {
     NV_ATOMIC_STORE(&nv_gc_since, (size_t)0);
     nv_gc_start_world(self);
     NV_MUTEX_UNLOCK(&nv_gc_thread_lock);
+    NV_MUTEX_UNLOCK(&nv_gc_root_lock);
     {
         long long took = nv_gc_now_us() - t0;
         nv_gc_count++;

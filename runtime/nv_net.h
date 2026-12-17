@@ -42,14 +42,13 @@ NV_STATIC_MUTEX(nv_net_start_lock);
 
 static void nv_net_start(void) {
 #ifdef _WIN32
-    static volatile int started = 0;
-    if (!started) {
+    static int started = 0;
+    if (!NV_ATOMIC_LOAD(&started)) {
         NV_STATIC_LOCK(nv_net_start_lock);
-        if (!started) {
+        if (!NV_ATOMIC_LOAD(&started)) {
             WSADATA data;
             WSAStartup(MAKEWORD(2, 2), &data);
-            NV_COMPILER_BARRIER();
-            started = 1;
+            NV_ATOMIC_STORE(&started, 1);
         }
         NV_STATIC_UNLOCK(nv_net_start_lock);
     }

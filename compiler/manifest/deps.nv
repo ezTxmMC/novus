@@ -24,6 +24,9 @@ method moduleKey(string module): string {
     var at = key.indexOf("://")
     if (at >= 0) {
         key = key.substring(at + 3, key.length())
+    } else if (key.contains("@") && key.contains(":")) {
+        var userAt = key.indexOf("@")
+        key = key.substring(userAt + 1, key.length()).replace(":", "/")
     }
     while (key.startsWith("/")) {
         key = key.substring(1, key.length())
@@ -33,6 +36,9 @@ method moduleKey(string module): string {
 
 method moduleUrl(string module): string {
     if (module.contains("://")) {
+        return module
+    }
+    if (module.contains("@") && module.contains(":")) {
         return module
     }
     return "https://" + module
@@ -59,7 +65,14 @@ method looksLikeCommit(string version): bool {
 }
 
 method quoted(string s): string {
-    return "\"" + s + "\""
+    return os.shellQuote(s)
+}
+
+method validateRef(string label, string value) {
+    if (value == "" || value.startsWith("-")) {
+        eprintln "novusc: invalid dependency " + label + ": '" + value + "'"
+        exit(1)
+    }
 }
 
 // Clones the dependency when it is not cached yet; returns its directory.
@@ -70,6 +83,8 @@ method fetchDependency(string module, string version): string {
 // With `offline` a dependency that is not cached is an error: nothing is
 // cloned (a language server checks files without touching the network).
 method fetchDependency(string module, string version, bool offline): string {
+    validateRef("module", module)
+    validateRef("version", version)
     var dir = dependencyDir(module, version)
     if (os.isDir(dir)) {
         return dir
@@ -87,12 +102,12 @@ method fetchDependency(string module, string version, bool offline): string {
     os.setEnv("GIT_TERMINAL_PROMPT", "0")
     var git = "git -c advice.detachedHead=false"
     var url = moduleUrl(module)
-    var command = git + " clone --quiet --depth 1 " + quoted(url) + " " + quoted(dir)
+    var command = git + " clone --quiet --depth 1 -- " + quoted(url) + " " + quoted(dir)
     if (version != "latest" && looksLikeCommit(version) == false) {
-        command = git + " clone --quiet --depth 1 --branch " + quoted(version) + " " + quoted(url) + " " + quoted(dir)
+        command = git + " clone --quiet --depth 1 --branch " + quoted(version) + " -- " + quoted(url) + " " + quoted(dir)
     }
     if (looksLikeCommit(version)) {
-        command = git + " clone --quiet " + quoted(url) + " " + quoted(dir) + " && " + git + " -C " + quoted(dir) + " checkout --quiet " + version
+        command = git + " clone --quiet -- " + quoted(url) + " " + quoted(dir) + " && " + git + " -C " + quoted(dir) + " checkout --quiet " + quoted(version)
     }
     if (exec(command) != 0) {
         os.removeAll(dir)
@@ -127,22 +142,28 @@ method moduleEntry(string dir): string {
 // Dependencies of dependencies are resolved as well; the first version
 // seen wins.
 method resolveModules(Manifest m, map<string, string> modules) {
-    resolveModules(m, modules, false)
+    resolveModules(m, modules, false, true)
 }
 
 method resolveModules(Manifest m, map<string, string> modules, bool offline) {
+    resolveModules(m, modules, offline, true)
+}
+
+method resolveModules(Manifest m, map<string, string> modules, bool offline, bool allowReplace) {
     for (d in m.requires()) {
         var key = d.module()
         if (modules.has(key)) {
             continue
         }
         var dir = ""
-        if (m.replaces().has(d.module())) {
+        var fromReplace = false
+        if (allowReplace && m.replaces().has(d.module())) {
             dir = path.absolute(path.join(m.dir(), m.replaces()[d.module()]))
             if (os.isDir(dir) == false) {
                 eprintln "novusc: replace target for " + d.module() + " not found: " + dir
                 exit(1)
             }
+            fromReplace = true
         }
         if (dir == "") {
             dir = fetchDependency(d.module(), d.version(), offline)
@@ -151,7 +172,7 @@ method resolveModules(Manifest m, map<string, string> modules, bool offline) {
         modules[key + "/"] = dir
         var nested = path.join(dir, "project.nv")
         if (fileExists(nested)) {
-            resolveModules(parseManifest(nested), modules, offline)
+            resolveModules(parseManifest(nested), modules, offline, fromReplace)
         }
     }
 }

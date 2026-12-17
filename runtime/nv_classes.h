@@ -375,12 +375,15 @@ static nv nv_construct(const char *className, int n, ...) {
     nv args[64];
     va_list ap;
     int i;
+    if (n > 64) {
+        nv_error("too many constructor arguments (max 64)");
+    }
     va_start(ap, n);
-    for (i = 0; i < n && i < 64; i++) {
+    for (i = 0; i < n; i++) {
         args[i] = va_arg(ap, nv);
     }
     va_end(ap);
-    return nv_construct_args(className, args, n);
+    return nv_construct_args(className, args, i);
 }
 
 /* The common arities without va_list - object construction is hot. */
@@ -414,12 +417,15 @@ static nv nv_construct_cached(NvClass **cache, const char *className, int n, ...
     nv args[64];
     va_list ap;
     int i;
+    if (n > 64) {
+        nv_error("too many constructor arguments (max 64)");
+    }
     va_start(ap, n);
-    for (i = 0; i < n && i < 64; i++) {
+    for (i = 0; i < n; i++) {
         args[i] = va_arg(ap, nv);
     }
     va_end(ap);
-    return nv_construct_obj(nv_new_object_cached(cache, className), args, n);
+    return nv_construct_obj(nv_new_object_cached(cache, className), args, i);
 }
 
 /* Object literal: Name{field=value, ...} - no constructor is run. */

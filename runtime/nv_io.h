@@ -58,34 +58,60 @@ static nv nv_args(void) {
 
 static nv nv_read_file(nv path) {
     FILE *f = fopen(nv_display(path), "rb");
-    long n;
-    char *buf;
-    size_t rd;
+    long n = -1;
     if (!f) {
         return nv_str("");
     }
-    fseek(f, 0, SEEK_END);
-    n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    buf = (char *)nv_alloc_atomic((size_t)n + 1);
-    rd = fread(buf, 1, (size_t)n, f);
-    buf[rd] = 0;
-    fclose(f);
-    return nv_str_own(buf, (int)rd);
+    if (fseek(f, 0, SEEK_END) == 0) {
+        n = ftell(f);
+        if (n > 0 && fseek(f, 0, SEEK_SET) == 0) {
+            char *buf;
+            size_t rd;
+            if ((size_t)n > NV_SB_MAX_BYTES - 1) {
+                fclose(f);
+                nv_check_text_length((size_t)n);
+            }
+            buf = (char *)nv_alloc_atomic((size_t)n + 1);
+            rd = fread(buf, 1, (size_t)n, f);
+            buf[rd] = 0;
+            fclose(f);
+            return nv_str_own(buf, (int)rd);
+        }
+        fseek(f, 0, SEEK_SET);
+    }
+    {
+        NvSb sb;
+        char chunk[4096];
+        size_t got;
+        int len;
+        nv_sb_init(&sb);
+        while ((got = fread(chunk, 1, sizeof(chunk), f)) > 0) {
+            nv_sb_addn(&sb, chunk, (int)got);
+        }
+        fclose(f);
+        len = sb.len;
+        return nv_str_own(nv_sb_finish(&sb), len);
+    }
 }
 
 static nv nv_write_file(nv path, nv content) {
-    FILE *f = fopen(nv_display(path), "wb");
-    const char *s;
+    const char *p = nv_display(path);
     int len;
+    const char *s = nv_bin(content, &len);
+    FILE *f = fopen(p, "wb");
+    int ok;
     if (!f) {
-        nv_error("cannot write file '%s'", nv_display(path));
+        nv_error("cannot write file '%s'", p);
     }
     /* by byte length, not to the first NUL: readFile() already returns
      * binary content faithfully, and writing it back has to match */
-    s = nv_bin(content, &len);
-    fwrite(s, 1, (size_t)len, f);
-    fclose(f);
+    ok = (len == 0 || fwrite(s, 1, (size_t)len, f) == (size_t)len);
+    if (fclose(f) != 0) {
+        ok = 0;
+    }
+    if (!ok) {
+        nv_error("cannot write file '%s'", p);
+    }
     return nv_nil;
 }
 

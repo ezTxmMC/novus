@@ -27,6 +27,7 @@ method checkClass(string d, map<string, string> prog) {
     if (base != "" && isClassLike(prog, base) == false && prog.has("iface:" + base) == false) {
         fail("unknown base type '" + base + "'", where)
     }
+    checkInheritanceCycle(name, where, prog)
     if (classIsAbstract(d)) {
         return
     }
@@ -34,6 +35,27 @@ method checkClass(string d, map<string, string> prog) {
         checkInterface(name, base, where, prog)
     }
     checkAbstractMethods(name, where, prog)
+}
+
+method checkInheritanceCycle(string name, string where, map<string, string> prog) {
+    var seen = {}
+    var current = name
+    var depth = 0
+    while (current != "" && depth <= MAX_BASE_DEPTH) {
+        if (seen.has(current)) {
+            fail("inheritance cycle involving class '" + name + "'", where)
+        }
+        seen[current] = "1"
+        var node = typeNode(prog, current)
+        if (node == "") {
+            return
+        }
+        current = classBase(node)
+        depth = depth + 1
+    }
+    if (current != "") {
+        fail("inheritance hierarchy too deep for class '" + name + "'", where)
+    }
 }
 
 method checkInterface(string name, string iface, string where, map<string, string> prog) {

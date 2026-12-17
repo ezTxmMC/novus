@@ -8,6 +8,13 @@ import parser
 // NOTE: this file is part of the bootstrap chain: it must stay compilable
 // by the previous compiler snapshot (bootstrap/novusc.c).
 
+method loopDepth(map<string, string> ctx): integer {
+    if (ctx.has("loopdepth") && ctx["loopdepth"] != "") {
+        return parseInt(ctx["loopdepth"])
+    }
+    return 0
+}
+
 method genControlStatement(string node, string head, string indent, map<string, string> prog, map<string, string> ctx, map<string, string> locals, map<string, string> blockVars): string {
     if (head == "sync") {
         return genSyncStatement(node, indent, prog, ctx, locals)
@@ -31,6 +38,9 @@ method genControlStatement(string node, string head, string indent, map<string, 
         return genTryStatement(node, indent, prog, ctx, locals)
     }
     if (head == "break" || head == "continue") {
+        if (loopDepth(ctx) <= 0) {
+            fail("'" + head + "' can only be used inside a loop", ctx["pos"])
+        }
         var leaveTrap = trapUnwind(trapHeld(ctx), trapLoopHeld(ctx))
         var leaveSync = syncUnwind(syncHeld(ctx), syncLoopHeld(ctx))
         var leaveDefer = deferUnwind(ctx, deferLoopDepth(ctx))
@@ -83,13 +93,16 @@ method genWhileStatement(string node, string indent, map<string, string> prog, m
     var outerSync = syncLoopHeld(ctx)
     var outerTrap = trapLoopHeld(ctx)
     var outerDefer = deferLoopDepth(ctx)
+    var outerLoop = loopDepth(ctx)
     ctx["syncloop"] = syncHeld(ctx)
     ctx["traploop"] = trapHeld(ctx)
     ctx["defloop"] = intToStr(deferDepth(ctx))
+    ctx["loopdepth"] = intToStr(outerLoop + 1)
     out = out + genLoopBlock(nodeChild(node, 2), indent + INDENT_STEP, prog, ctx, locals)
     ctx["syncloop"] = outerSync
     ctx["traploop"] = outerTrap
     ctx["defloop"] = intToStr(outerDefer)
+    ctx["loopdepth"] = intToStr(outerLoop)
     return out + indent + "}" + nl()
 }
 
@@ -115,9 +128,11 @@ method genForInStatement(string node, string indent, map<string, string> prog, m
     var outerSync = syncLoopHeld(ctx)
     var outerTrap = trapLoopHeld(ctx)
     var outerDefer = deferLoopDepth(ctx)
+    var outerLoop = loopDepth(ctx)
     ctx["syncloop"] = syncHeld(ctx)
     ctx["traploop"] = trapHeld(ctx)
     ctx["defloop"] = intToStr(deferDepth(ctx))
+    ctx["loopdepth"] = intToStr(outerLoop + 1)
     out = out + genLoopBlock(nodeChild(node, 3), inner + INDENT_STEP, prog, ctx, locals)
     if (loopVarIsNew) {
         locals.remove(v)
@@ -125,6 +140,7 @@ method genForInStatement(string node, string indent, map<string, string> prog, m
     ctx["syncloop"] = outerSync
     ctx["traploop"] = outerTrap
     ctx["defloop"] = intToStr(outerDefer)
+    ctx["loopdepth"] = intToStr(outerLoop)
     out = out + inner + "}" + nl()
     return out + indent + "}" + nl()
 }
@@ -171,9 +187,11 @@ method genForRangeStatement(string node, string indent, map<string, string> prog
     var outerSync = syncLoopHeld(ctx)
     var outerTrap = trapLoopHeld(ctx)
     var outerDefer = deferLoopDepth(ctx)
+    var outerLoop = loopDepth(ctx)
     ctx["syncloop"] = syncHeld(ctx)
     ctx["traploop"] = trapHeld(ctx)
     ctx["defloop"] = intToStr(deferDepth(ctx))
+    ctx["loopdepth"] = intToStr(outerLoop + 1)
     out = out + genLoopBlock(body, inner + INDENT_STEP, prog, ctx, locals)
     if (loopVarIsNew) {
         locals.remove(v)
@@ -184,6 +202,7 @@ method genForRangeStatement(string node, string indent, map<string, string> prog
     ctx["syncloop"] = outerSync
     ctx["traploop"] = outerTrap
     ctx["defloop"] = intToStr(outerDefer)
+    ctx["loopdepth"] = intToStr(outerLoop)
     out = out + inner + "}" + nl()
     return out + indent + "}" + nl()
 }
@@ -247,9 +266,11 @@ method genForInPairStatement(string node, string indent, map<string, string> pro
     var outerSync = syncLoopHeld(ctx)
     var outerTrap = trapLoopHeld(ctx)
     var outerDefer = deferLoopDepth(ctx)
+    var outerLoop = loopDepth(ctx)
     ctx["syncloop"] = syncHeld(ctx)
     ctx["traploop"] = trapHeld(ctx)
     ctx["defloop"] = intToStr(deferDepth(ctx))
+    ctx["loopdepth"] = intToStr(outerLoop + 1)
     out = out + genLoopBlock(body, inner + INDENT_STEP, prog, ctx, locals)
     if (kIsNew) {
         locals.remove(keyVar)
@@ -266,6 +287,7 @@ method genForInPairStatement(string node, string indent, map<string, string> pro
     ctx["syncloop"] = outerSync
     ctx["traploop"] = outerTrap
     ctx["defloop"] = intToStr(outerDefer)
+    ctx["loopdepth"] = intToStr(outerLoop)
     out = out + inner + "}" + nl()
     return out + indent + "}" + nl()
 }
@@ -287,6 +309,7 @@ method genTryStatement(string node, string indent, map<string, string> prog, map
     out = out + inner + "jmp_buf nv_jb" + id + ";" + nl()
     out = out + inner + "jmp_buf *" + outerVar + " = nv_trap;" + nl()
     out = out + inner + "int nv_vd" + id + " = nv_visit_depth;" + nl()
+    out = out + inner + "int nv_ss" + id + " = nv_sync_depth_get();" + nl()
     out = out + inner + "nv_trap = &nv_jb" + id + ";" + nl()
     out = out + inner + "if (setjmp(nv_jb" + id + ") == 0) {" + nl()
     out = out + genBlock(tryBlock, inner + INDENT_STEP, prog, ctx, locals)
@@ -295,6 +318,7 @@ method genTryStatement(string node, string indent, map<string, string> prog, map
     out = out + inner + "} else {" + nl()
     out = out + inner + INDENT_STEP + "nv_trap = " + outerVar + ";" + nl()
     out = out + inner + INDENT_STEP + "nv_visit_depth = nv_vd" + id + ";" + nl()
+    out = out + inner + INDENT_STEP + "nv_sync_unwind_to(nv_ss" + id + ");" + nl()
     var errIsNew = false
     if (errName != "_") {
         out = out + inner + INDENT_STEP + "nv volatile l_" + errName + " = nv_catch_value();" + nl()
@@ -343,7 +367,13 @@ method genForInBuffer(string v, string iterNode, string body, string indent, map
         markFloat(locals, v)
     }
     var outer = syncLoopHeld(ctx)
+    var outerTrap = trapLoopHeld(ctx)
+    var outerDefer = deferLoopDepth(ctx)
+    var outerLoop = loopDepth(ctx)
     ctx["syncloop"] = syncHeld(ctx)
+    ctx["traploop"] = trapHeld(ctx)
+    ctx["defloop"] = intToStr(deferDepth(ctx))
+    ctx["loopdepth"] = intToStr(outerLoop + 1)
     out = out + genLoopBlock(body, inner + INDENT_STEP, prog, ctx, locals)
     if (loopVarIsNew) {
         locals.remove(v)
@@ -355,6 +385,9 @@ method genForInBuffer(string v, string iterNode, string body, string indent, map
         locals.remove("float:" + v)
     }
     ctx["syncloop"] = outer
+    ctx["traploop"] = outerTrap
+    ctx["defloop"] = intToStr(outerDefer)
+    ctx["loopdepth"] = intToStr(outerLoop)
     out = out + inner + "}" + nl()
     return out + indent + "}" + nl()
 }

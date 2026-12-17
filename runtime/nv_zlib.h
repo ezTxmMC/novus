@@ -236,10 +236,10 @@ static int nv_infl_fixed(NvInfl *s) {
     static short distsym[30];
     static NvHuff lencode;
     static NvHuff distcode;
-    static volatile int built = 0;
-    if (!built) {
+    static int built = 0;
+    if (!NV_ATOMIC_LOAD(&built)) {
         NV_STATIC_LOCK(nv_zlib_fixed_lock);
-        if (!built) {
+        if (!NV_ATOMIC_LOAD(&built)) {
             short lengths[288];
             int symbol;
             for (symbol = 0; symbol < 144; symbol++) {
@@ -263,8 +263,7 @@ static int nv_infl_fixed(NvInfl *s) {
             distcode.count = distcnt;
             distcode.symbol = distsym;
             nv_huff_build(&distcode, lengths, 30);
-            NV_COMPILER_BARRIER();
-            built = 1;
+            NV_ATOMIC_STORE(&built, 1);
         }
         NV_STATIC_UNLOCK(nv_zlib_fixed_lock);
     }

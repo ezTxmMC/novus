@@ -72,7 +72,7 @@ method hasUnixCommand(string name): bool {
 // That rounds once instead of twice, so the last digits differ from the
 // boxed arithmetic and from other platforms. Novus floats are IEEE doubles,
 // one operation at a time.
-final FLOAT_FLAGS = "-ffp-contract=off"
+final FLOAT_FLAGS = "-ffp-contract=off -fno-math-errno"
 
 // `build` optimizes hard, the program is built once and run often.
 final BUILD_OPTIMIZATION = "2"

@@ -220,15 +220,21 @@ static nv nv_os_copy(nv from, nv to) {
 static nv nv_os_chdir(nv p) { return nv_bool(NV_CHDIR(nv_display(p)) == 0); }
 
 static nv nv_append_file(nv path, nv content) {
-    FILE *f = fopen(nv_display(path), "ab");
-    const char *s;
+    const char *p = nv_display(path);
     int len;
+    const char *s = nv_bin(content, &len);
+    FILE *f = fopen(p, "ab");
+    int ok;
     if (!f) {
-        nv_error("cannot write file '%s'", nv_display(path));
+        nv_error("cannot write file '%s'", p);
     }
-    s = nv_bin(content, &len);
-    fwrite(s, 1, (size_t)len, f);
-    fclose(f);
+    ok = (len == 0 || fwrite(s, 1, (size_t)len, f) == (size_t)len);
+    if (fclose(f) != 0) {
+        ok = 0;
+    }
+    if (!ok) {
+        nv_error("cannot write file '%s'", p);
+    }
     return nv_nil;
 }
 

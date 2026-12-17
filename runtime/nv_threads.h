@@ -77,6 +77,16 @@ struct NvVThread {
     NvMutexRaw *parkLock; /* the carrier releases it once the stack is off */
     long long wakeAt;     /* deadline while on the timer queue */
     NvVThread *next;      /* run queue, timer queue or free list */
+    /* Per-fiber saved TLS state across carrier context switches */
+    jmp_buf *savedTrap;
+    int savedTrapFailed;
+    int savedTrapHasValue;
+    nv savedTrapValue;
+    char *savedTrapMsg;
+    int savedVisitDepth;
+    int savedSyncDepth;
+    void **savedSyncLocks;
+    int savedChanGot;
 };
 
 struct NvCarrier {
@@ -184,37 +194,43 @@ static NvMutexRaw nv_rt_lock;    /* handles and task state */
 static NvCarrier *nv_carrier_table[NV_MAX_CARRIERS];
 static int nv_carriers_running = 0;
 static int nv_carriers_wanted = 0;
-static int nv_spawn_turn = 0;
+static unsigned int nv_spawn_turn = 0;
 static int nv_vt_live = 0;
 static size_t nv_vstack_size = 0;
 static int nv_conc_ready = 0;
+NV_STATIC_MUTEX(nv_conc_init_lock);
+NV_STATIC_MUTEX(nv_all_vts_lock);
 
 /* Set up before any second thread exists: nv_init_args() calls this, and so
  * does every entry point that can be the first one a program reaches. */
 static void nv_conc_init(void) {
     const char *env;
-    if (nv_conc_ready) {
+    if (NV_ATOMIC_LOAD(&nv_conc_ready)) {
         return;
     }
-    nv_conc_ready = 1;
-    if (nv_cur_thread == &nv_main_thread) {
-        nv_gc_ensure_main_stack_top();
+    NV_STATIC_LOCK(nv_conc_init_lock);
+    if (!NV_ATOMIC_LOAD(&nv_conc_ready)) {
+        if (nv_cur_thread == &nv_main_thread) {
+            nv_gc_ensure_main_stack_top();
+        }
+        NV_MUTEX_INIT(&nv_sched_lock);
+        NV_MUTEX_INIT(&nv_rt_lock);
+        nv_carriers_wanted = nv_cpu_count();
+        if (nv_carriers_wanted > NV_MAX_CARRIERS) {
+            nv_carriers_wanted = NV_MAX_CARRIERS;
+        }
+        env = getenv("NOVUS_THREADS");
+        if (env && atoi(env) > 0) {
+            nv_carriers_wanted = atoi(env) > NV_MAX_CARRIERS ? NV_MAX_CARRIERS : atoi(env);
+        }
+        nv_vstack_size = 128 * 1024;
+        env = getenv("NOVUS_VSTACK");
+        if (env && atoi(env) > 0) {
+            nv_vstack_size = (size_t)atoi(env) * 1024;
+        }
+        NV_ATOMIC_STORE(&nv_conc_ready, 1);
     }
-    NV_MUTEX_INIT(&nv_sched_lock);
-    NV_MUTEX_INIT(&nv_rt_lock);
-    nv_carriers_wanted = nv_cpu_count();
-    if (nv_carriers_wanted > NV_MAX_CARRIERS) {
-        nv_carriers_wanted = NV_MAX_CARRIERS;
-    }
-    env = getenv("NOVUS_THREADS");
-    if (env && atoi(env) > 0) {
-        nv_carriers_wanted = atoi(env) > NV_MAX_CARRIERS ? NV_MAX_CARRIERS : atoi(env);
-    }
-    nv_vstack_size = 128 * 1024;
-    env = getenv("NOVUS_VSTACK");
-    if (env && atoi(env) > 0) {
-        nv_vstack_size = (size_t)atoi(env) * 1024;
-    }
+    NV_STATIC_UNLOCK(nv_conc_init_lock);
 }
 
 /* Called with c->lock held. */
@@ -461,6 +477,74 @@ static void nv_vt_body(NvVThread *vt) {
     nv_ctx_switch(&vt->ctx, &vt->carrier->sched);
 }
 
+static NV_TLS int nv_chan_got = 0;
+
+static void nv_vt_save_tls(NvVThread *vt) {
+    vt->savedTrap = nv_trap;
+    vt->savedTrapFailed = nv_trap_failed;
+    vt->savedTrapHasValue = nv_trap_has_value;
+    vt->savedTrapValue = nv_trap_value;
+    if (nv_trap_failed) {
+        vt->savedTrapMsg = nv_strndup(nv_trap_message, strlen(nv_trap_message));
+    } else {
+        vt->savedTrapMsg = 0;
+    }
+    vt->savedVisitDepth = nv_visit_depth;
+    vt->savedSyncDepth = nv_sync_depth;
+    if (nv_sync_depth > 0) {
+        int count = nv_sync_depth < NV_SYNC_STACK_MAX ? nv_sync_depth : NV_SYNC_STACK_MAX;
+        if (!vt->savedSyncLocks) {
+            vt->savedSyncLocks = (void **)calloc(NV_SYNC_STACK_MAX, sizeof(void *));
+        }
+        if (vt->savedSyncLocks) {
+            memcpy(vt->savedSyncLocks, nv_sync_locks, (size_t)count * sizeof(void *));
+        }
+    }
+    vt->savedChanGot = nv_chan_got;
+    nv_trap = 0;
+    nv_trap_failed = 0;
+    nv_trap_has_value = 0;
+    nv_trap_value = 0;
+    nv_visit_depth = 0;
+    nv_sync_depth = 0;
+    nv_chan_got = 0;
+}
+
+static void nv_vt_restore_tls(NvVThread *vt) {
+    nv_trap = vt->savedTrap;
+    nv_trap_failed = vt->savedTrapFailed;
+    nv_trap_has_value = vt->savedTrapHasValue;
+    nv_trap_value = vt->savedTrapValue;
+    if (vt->savedTrapMsg) {
+        size_t len = strlen(vt->savedTrapMsg);
+        if (len >= NV_TRAP_MESSAGE_BYTES) {
+            len = NV_TRAP_MESSAGE_BYTES - 1;
+        }
+        memcpy(nv_trap_message, vt->savedTrapMsg, len);
+        nv_trap_message[len] = 0;
+    } else {
+        nv_trap_message[0] = 0;
+    }
+    nv_visit_depth = vt->savedVisitDepth;
+    nv_sync_depth = vt->savedSyncDepth;
+    if (vt->savedSyncDepth > 0 && vt->savedSyncLocks) {
+        int count = vt->savedSyncDepth < NV_SYNC_STACK_MAX ? vt->savedSyncDepth : NV_SYNC_STACK_MAX;
+        memcpy(nv_sync_locks, vt->savedSyncLocks, (size_t)count * sizeof(void *));
+    }
+    nv_chan_got = vt->savedChanGot;
+}
+
+static void nv_vt_reset_tls(NvVThread *vt) {
+    vt->savedTrap = 0;
+    vt->savedTrapFailed = 0;
+    vt->savedTrapHasValue = 0;
+    vt->savedTrapValue = 0;
+    vt->savedTrapMsg = 0;
+    vt->savedVisitDepth = 0;
+    vt->savedSyncDepth = 0;
+    vt->savedChanGot = 0;
+}
+
 static void nv_carrier_loop(NvCarrier *c) {
     NvThread *me = nv_cur_thread;
     nv_carrier_enter(c);
@@ -472,7 +556,9 @@ static void nv_carrier_loop(NvCarrier *c) {
         nv_cur_vt = vt;
         vt->state = NV_VT_RUNNING;
         me->vt = vt; /* a collection that stops this thread scans that stack */
+        nv_vt_restore_tls(vt);
         nv_ctx_switch(&c->sched, &vt->ctx);
+        nv_vt_save_tls(vt);
         me->vt = 0;
         nv_cur_vt = 0;
         /* Read the state before releasing the lock the virtual thread parked
@@ -484,6 +570,7 @@ static void nv_carrier_loop(NvCarrier *c) {
             NV_MUTEX_UNLOCK(held);
         }
         if (state == NV_VT_DONE) {
+            nv_vt_reset_tls(vt);
             NV_MUTEX_LOCK(&c->lock);
             vt->next = c->pool;
             c->pool = vt;
@@ -674,11 +761,15 @@ static void nv_class_warm_all(void) {
 static void nv_conc_boot(void) {
     static int booted = 0;
     nv_conc_init();
-    if (booted) {
+    if (NV_ATOMIC_LOAD(&booted)) {
         return;
     }
-    booted = 1;
-    nv_class_warm_all();
+    NV_STATIC_LOCK(nv_conc_init_lock);
+    if (!NV_ATOMIC_LOAD(&booted)) {
+        nv_class_warm_all();
+        NV_ATOMIC_STORE(&booted, 1);
+    }
+    NV_STATIC_UNLOCK(nv_conc_init_lock);
 }
 
 /* Called with c->lock held. */
@@ -696,8 +787,10 @@ static NvVThread *nv_vt_take(NvCarrier *c) {
         nv_root_free(vt);
         return 0;
     }
+    NV_STATIC_LOCK(nv_all_vts_lock);
     vt->allNext = nv_all_vts;
-    nv_all_vts = vt;
+    NV_ATOMIC_STORE(&nv_all_vts, vt);
+    NV_STATIC_UNLOCK(nv_all_vts_lock);
     return vt;
 }
 
@@ -734,7 +827,7 @@ static nv nv_spawn(int wantVirtual, NvSpawnFn fn, int nargs, ...) {
             nv_carrier_add();
         }
         if (nv_carriers_running > 0) {
-            c = nv_carrier_table[nv_spawn_turn++ % nv_carriers_running];
+            c = nv_carrier_table[nv_spawn_turn++ % (unsigned int)nv_carriers_running];
             nv_vt_live++;
         }
         NV_MUTEX_UNLOCK(&nv_sched_lock);
@@ -995,6 +1088,8 @@ static nv nv_lock_try_acquire(nv h) {
  * `sync (lock) { ... }` names one instead. */
 static NvLock *nv_sync_default = 0;
 
+static void nv_sync_leave_void(void *p) { nv_lock_leave((NvLock *)p); }
+
 static NvLock *nv_sync_enter(nv lock) {
     NvLock *l;
     nv_conc_init();
@@ -1009,10 +1104,14 @@ static NvLock *nv_sync_enter(nv lock) {
         NV_MUTEX_UNLOCK(&nv_rt_lock);
     }
     nv_lock_enter(l);
+    nv_sync_push(l, nv_sync_leave_void);
     return l;
 }
 
-static void nv_sync_leave(NvLock *l) { nv_lock_leave(l); }
+static void nv_sync_leave(NvLock *l) {
+    nv_sync_pop();
+    nv_lock_leave(l);
+}
 
 /* --- channels ------------------------------------------------------ */
 
@@ -1068,10 +1167,7 @@ static nv nv_chan_send(nv h, nv value) {
     return nv_bool(1);
 }
 
-/* A received value can be anything, the absence of one included, so the
- * receiving thread is told which of the two it got - the same way `net`
- * reports what its last call did. */
-static NV_TLS int nv_chan_got = 0;
+/* `nv_chan_got` is declared above nv_vt_save_tls so fibers preserve it across switches. */
 
 static nv nv_chan_received(void) { return nv_bool(nv_chan_got); }
 
@@ -1296,7 +1392,7 @@ static int nv_gc_vt_bounds(void *vtp, char **lo, char **hi) {
  * lies between the two is stale and merely harmless. */
 static void nv_gc_scan_fibers(void) {
     NvVThread *vt;
-    for (vt = nv_all_vts; vt; vt = vt->allNext) {
+    for (vt = NV_ATOMIC_LOAD(&nv_all_vts); vt; vt = vt->allNext) {
         if (vt->parkSp && vt->stackTop && vt->parkSp < vt->stackTop) {
             nv_gc_scan_range(vt->parkSp, vt->stackTop);
         }

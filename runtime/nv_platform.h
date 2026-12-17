@@ -78,6 +78,9 @@
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
 #define NV_GETCWD getcwd
 #define NV_CHDIR chdir
 #define NV_RMDIR rmdir
@@ -111,6 +114,17 @@
 #define NV_LIKELY(x) (x)
 #define NV_UNLIKELY(x) (x)
 #define NV_COMPILER_BARRIER() ((void)0)
+#endif
+
+#if defined(_MSC_VER)
+#define NV_ATOMIC_LOAD(p) (MemoryBarrier(), *(p))
+#define NV_ATOMIC_STORE(p, v) (MemoryBarrier(), (*(p) = (v)), MemoryBarrier())
+#elif defined(__GNUC__) || defined(__clang__)
+#define NV_ATOMIC_LOAD(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
+#define NV_ATOMIC_STORE(p, v) __atomic_store_n((p), (v), __ATOMIC_RELEASE)
+#else
+#define NV_ATOMIC_LOAD(p) (*(volatile typeof(*(p)) *)(p))
+#define NV_ATOMIC_STORE(p, v) (*(volatile typeof(*(p)) *)(p) = (v))
 #endif
 
 /* Thread local storage. Everything a thread mutates while it runs - its
@@ -164,15 +178,30 @@ typedef pthread_cond_t NvCondRaw;
 #define NV_STATIC_MUTEX(name) static pthread_mutex_t name = PTHREAD_MUTEX_INITIALIZER
 #define NV_STATIC_LOCK(name) pthread_mutex_lock(&(name))
 #define NV_STATIC_UNLOCK(name) pthread_mutex_unlock(&(name))
+#if defined(CLOCK_MONOTONIC) && defined(_POSIX_CLOCK_SELECTION) && (_POSIX_CLOCK_SELECTION > 0)
+static void nv_cond_init(NvCondRaw *c) {
+    pthread_condattr_t attr;
+    pthread_condattr_init(&attr);
+    pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+    pthread_cond_init(c, &attr);
+    pthread_condattr_destroy(&attr);
+}
+#define NV_COND_INIT(c) nv_cond_init(c)
+#define NV_COND_CLOCK CLOCK_MONOTONIC
+#else
 #define NV_COND_INIT(c) pthread_cond_init(c, 0)
+#ifdef CLOCK_REALTIME
+#define NV_COND_CLOCK CLOCK_REALTIME
+#endif
+#endif
 #define NV_COND_WAIT(c, m) pthread_cond_wait(c, m)
 #define NV_COND_SIGNAL(c) pthread_cond_signal(c)
 #define NV_COND_BROADCAST(c) pthread_cond_broadcast(c)
 
 static void nv_cond_wait_ms(NvCondRaw *c, NvMutexRaw *m, long long ms) {
     struct timespec ts;
-#if defined(CLOCK_REALTIME)
-    clock_gettime(CLOCK_REALTIME, &ts);
+#if defined(NV_COND_CLOCK)
+    clock_gettime(NV_COND_CLOCK, &ts);
 #else
     ts.tv_sec = time(0);
     ts.tv_nsec = 0;

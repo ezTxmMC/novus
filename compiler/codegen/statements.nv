@@ -205,6 +205,13 @@ method genReturnStatement(string node, string indent, map<string, string> prog, 
         return genDeferredReturn(node, indent, leaveTrap, leaveSync, prog, ctx, locals)
     }
     if (nodeCount(node) <= 1) {
+        if (ctx.has("rawret") && ctx["rawret"] != "") {
+            var zero = "0"
+            if (ctx["rawret"] == KIND_FLOAT) {
+                zero = "0.0"
+            }
+            return indent + leaveTrap + leaveSync + "return " + zero + ";" + nl()
+        }
         return indent + leaveTrap + leaveSync + "return nv_nil;" + nl()
     }
     if (ctx.has("rawret") && ctx["rawret"] != "") {

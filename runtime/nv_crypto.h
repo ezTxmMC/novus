@@ -529,16 +529,15 @@ static void nv_random_bytes_into(unsigned char *out, int count) {
     {
         typedef BOOLEAN(WINAPI *NvRtlGenRandomFn)(PVOID, ULONG);
         static NvRtlGenRandomFn rtlGenRandom = 0;
-        static volatile int probed = 0;
-        if (!probed) {
+        static int probed = 0;
+        if (!NV_ATOMIC_LOAD(&probed)) {
             NV_STATIC_LOCK(nv_rand_lock);
-            if (!probed) {
+            if (!NV_ATOMIC_LOAD(&probed)) {
                 HMODULE h = LoadLibraryA("advapi32.dll");
                 if (h) {
                     rtlGenRandom = (NvRtlGenRandomFn)(void *)GetProcAddress(h, "SystemFunction036");
                 }
-                NV_COMPILER_BARRIER();
-                probed = 1;
+                NV_ATOMIC_STORE(&probed, 1);
             }
             NV_STATIC_UNLOCK(nv_rand_lock);
         }
@@ -546,26 +545,48 @@ static void nv_random_bytes_into(unsigned char *out, int count) {
             return;
         }
     }
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    arc4random_buf(out, (size_t)count);
+    return;
 #else
+#if defined(__linux__) && defined(SYS_getrandom)
+    {
+        int got = 0;
+        while (got < count) {
+            long n = syscall(SYS_getrandom, out + got, (size_t)(count - got), 0);
+            if (n > 0) {
+                got += (int)n;
+            } else if (n < 0 && errno == EINTR) {
+                continue;
+            } else {
+                break;
+            }
+        }
+        if (got == count) {
+            return;
+        }
+    }
+#endif
     {
         static int urandomFd = -2;
-        if (urandomFd == -2) {
+        int fd = NV_ATOMIC_LOAD(&urandomFd);
+        if (fd == -2) {
             NV_STATIC_LOCK(nv_rand_lock);
-            if (urandomFd == -2) {
+            fd = NV_ATOMIC_LOAD(&urandomFd);
+            if (fd == -2) {
 #ifdef O_CLOEXEC
-                int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+                fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
 #else
-                int fd = open("/dev/urandom", O_RDONLY);
+                fd = open("/dev/urandom", O_RDONLY);
 #endif
-                NV_COMPILER_BARRIER();
-                urandomFd = fd;
+                NV_ATOMIC_STORE(&urandomFd, fd);
             }
             NV_STATIC_UNLOCK(nv_rand_lock);
         }
-        if (urandomFd >= 0) {
+        if (fd >= 0) {
             int got = 0;
             while (got < count) {
-                ssize_t n = read(urandomFd, out + got, (size_t)(count - got));
+                ssize_t n = read(fd, out + got, (size_t)(count - got));
                 if (n > 0) {
                     got += (int)n;
                 } else if (n < 0 && errno == EINTR) {
@@ -580,19 +601,7 @@ static void nv_random_bytes_into(unsigned char *out, int count) {
         }
     }
 #endif
-    {
-        static int seeded = 0;
-        int i;
-        NV_STATIC_LOCK(nv_rand_lock);
-        if (!seeded) {
-            srand((unsigned)time(0) ^ (unsigned)NV_GETPID() ^ (unsigned)(uintptr_t)&seeded);
-            seeded = 1;
-        }
-        for (i = 0; i < count; i++) {
-            out[i] = (unsigned char)(rand() & 0xff);
-        }
-        NV_STATIC_UNLOCK(nv_rand_lock);
-    }
+    nv_error("crypto: OS cryptographic random source unavailable");
 }
 
 static nv nv_crypto_random(nv count) {

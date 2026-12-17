@@ -71,6 +71,7 @@ method parseType(array<string> tokens, integer pos): map<string, string> {
 method parseParams(array<string> tokens, integer pos): map<string, string> {
     var p = expectSym(tokens, pos, "(")
     var node = "(params"
+    var seen = {}
     while (isSym(tokens, p, ")") == false) {
         if (atEnd(tokens, p)) {
             fail("unterminated parameter list", posOf(tokens, p))
@@ -78,7 +79,12 @@ method parseParams(array<string> tokens, integer pos): map<string, string> {
         var t = parseType(tokens, p)
         p = parseInt(t["pos"])
         p = expectIdent(tokens, p, "parameter name")
-        node = node + " (p " + t["node"] + " " + tokVal(tokens[p - 1]) + ")"
+        var pname = tokVal(tokens[p - 1])
+        if (seen.has(pname)) {
+            fail("duplicate parameter '" + pname + "'", posOf(tokens, p - 1))
+        }
+        seen[pname] = "1"
+        node = node + " (p " + t["node"] + " " + pname + ")"
         if (isSym(tokens, p, ",")) {
             p = p + 1
         }

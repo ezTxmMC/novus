@@ -39,9 +39,17 @@ static const char *nv_fmt_int(long long i) {
 }
 
 static const char *nv_fmt_float(double f) {
-    char buf[64];
-    sprintf(buf, "%f", f);
-    return nv_strndup(buf, strlen(buf));
+    char buf[512];
+    int n = snprintf(buf, sizeof(buf), "%f", f);
+    if (n < 0) {
+        return nv_strndup("", 0);
+    }
+    if ((size_t)n >= sizeof(buf)) {
+        char *out = (char *)nv_alloc_atomic((size_t)n + 1);
+        snprintf(out, (size_t)n + 1, "%f", f);
+        return out;
+    }
+    return nv_strndup(buf, (size_t)n);
 }
 
 /* Containers currently being printed/serialized, to cut reference cycles.
@@ -122,9 +130,16 @@ static void nv_display_into(NvSb *sb, nv v) {
         break;
     }
     case NV_FLOAT: {
-        char fbuf[64];
-        int flen = sprintf(fbuf, "%f", nv_fval(v));
-        nv_sb_addn(sb, fbuf, flen);
+        char fbuf[512];
+        int flen = snprintf(fbuf, sizeof(fbuf), "%f", nv_fval(v));
+        if (flen > 0) {
+            if ((size_t)flen < sizeof(fbuf)) {
+                nv_sb_addn(sb, fbuf, flen);
+            } else {
+                const char *s = nv_fmt_float(nv_fval(v));
+                nv_sb_addn(sb, s, flen);
+            }
+        }
         break;
     }
     case NV_BOOL:

@@ -51,13 +51,12 @@ method main {
 }
 
 method installSource(): string {
-    return "git clone https://github.com/ezTxmMC/novus
-cd novus
-scripts/bootstrap.sh          # or: make
+    return "curl -fsSL https://raw.githubusercontent.com/ezTxmMC/novus/master/install.sh | sh
 
-build/novusc run examples/01-basics/001-hello-world.nv
-build/novusc build App.nvh --window -o my-app
-build/novusc build main.nv --target x86_64-windows-gnu -o app.exe"
+novusc -e 'println \"Hello from Novus!\"'
+novusc build App.nvh --window -o my-app
+novusc build main.nv --target x86_64-windows-gnu -o app.exe
+novusc upgrade"
 }
 
 method fixpointSource(): string {

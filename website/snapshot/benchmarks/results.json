@@ -232,120 +232,120 @@
   "runs": {
     "startup": {
       "novus": {
-        "ms": 0.27,
+        "ms": 0.29,
         "mb": 1.6,
         "output": "hello novus",
         "agrees": true
       },
       "cpp": {
-        "ms": 0.57,
+        "ms": 0.67,
         "mb": 3.8,
         "output": "hello novus",
         "agrees": true
       },
       "rust": {
         "ms": 0.38,
-        "mb": 2.2,
+        "mb": 2.1,
         "output": "hello novus",
         "agrees": true
       },
       "go": {
-        "ms": 0.65,
+        "ms": 0.6,
         "mb": 3.5,
         "output": "hello novus",
         "agrees": true
       },
       "crystal": {
-        "ms": 0.91,
+        "ms": 0.92,
         "mb": 3.1,
         "output": "hello novus",
         "agrees": true
       },
       "java": {
         "ms": 9.7,
-        "mb": 42.8,
+        "mb": 42.5,
         "output": "hello novus",
         "agrees": true
       },
       "node": {
         "ms": 13.5,
-        "mb": 48.7,
+        "mb": 49.0,
         "output": "hello novus",
         "agrees": true
       },
       "python": {
         "ms": 6.3,
-        "mb": 9.5,
+        "mb": 9.4,
         "output": "hello novus",
         "agrees": true
       }
     },
     "threads": {
       "novus": {
-        "ms": 12.1,
+        "ms": 12.2,
         "mb": 1.8,
         "output": "49799999558",
         "agrees": true
       },
       "cpp": {
-        "ms": 10.3,
-        "mb": 3.9,
+        "ms": 10.2,
+        "mb": 3.7,
         "output": "49799999558",
         "agrees": true
       },
       "rust": {
-        "ms": 13.7,
-        "mb": 2.2,
+        "ms": 13.9,
+        "mb": 2.3,
         "output": "49799999558",
         "agrees": true
       },
       "go": {
-        "ms": 18.0,
+        "ms": 18.2,
         "mb": 5.6,
         "output": "49799999558",
         "agrees": true
       },
       "crystal": {
-        "ms": 52.7,
-        "mb": 2.8,
+        "ms": 53.3,
+        "mb": 3.4,
         "output": "49799999558",
         "agrees": true
       },
       "java": {
-        "ms": 33.6,
-        "mb": 46.1,
+        "ms": 35.1,
+        "mb": 46.3,
         "output": "49799999558",
         "agrees": true
       },
       "node": {
-        "ms": 192.1,
-        "mb": 103.9,
+        "ms": 193.2,
+        "mb": 103.7,
         "output": "49799999558",
         "agrees": true
       },
       "python": {
-        "ms": 5143.8,
-        "mb": 10.6,
+        "ms": 5101.1,
+        "mb": 10.4,
         "output": "49799999558",
         "agrees": true
       }
     },
     "fib": {
       "novus": {
-        "ms": 0.77,
+        "ms": 0.79,
         "mb": 1.6,
         "output": "832040",
         "agrees": true
       },
       "cpp": {
-        "ms": 1.2,
-        "mb": 3.9,
+        "ms": 1.1,
+        "mb": 4.0,
         "output": "832040",
         "agrees": true
       },
       "rust": {
         "ms": 1.6,
-        "mb": 2.2,
+        "mb": 2.1,
         "output": "832040",
         "agrees": true
       },
@@ -356,26 +356,26 @@
         "agrees": true
       },
       "crystal": {
-        "ms": 3.1,
-        "mb": 3.4,
+        "ms": 3.2,
+        "mb": 2.9,
         "output": "832040",
         "agrees": true
       },
       "java": {
-        "ms": 11.9,
-        "mb": 46.1,
+        "ms": 11.4,
+        "mb": 47.2,
         "output": "832040",
         "agrees": true
       },
       "node": {
-        "ms": 18.9,
-        "mb": 55.3,
+        "ms": 19.7,
+        "mb": 55.8,
         "output": "832040",
         "agrees": true
       },
       "python": {
-        "ms": 51.2,
-        "mb": 9.4,
+        "ms": 51.6,
+        "mb": 9.5,
         "output": "832040",
         "agrees": true
       }
@@ -395,36 +395,36 @@
       },
       "rust": {
         "ms": 5.5,
-        "mb": 2.3,
+        "mb": 2.2,
         "output": "29999994",
         "agrees": true
       },
       "go": {
-        "ms": 4.9,
-        "mb": 5.5,
+        "ms": 5.0,
+        "mb": 3.5,
         "output": "29999994",
         "agrees": true
       },
       "crystal": {
-        "ms": 6.0,
-        "mb": 3.3,
+        "ms": 6.1,
+        "mb": 3.2,
         "output": "29999994",
         "agrees": true
       },
       "java": {
-        "ms": 16.3,
-        "mb": 48.3,
+        "ms": 16.1,
+        "mb": 45.5,
         "output": "29999994",
         "agrees": true
       },
       "node": {
-        "ms": 23.5,
-        "mb": 54.8,
+        "ms": 24.7,
+        "mb": 56.2,
         "output": "29999994",
         "agrees": true
       },
       "python": {
-        "ms": 431.4,
+        "ms": 435.8,
         "mb": 9.5,
         "output": "29999994",
         "agrees": true
@@ -432,26 +432,26 @@
     },
     "primes": {
       "novus": {
-        "ms": 9.8,
-        "mb": 1.7,
+        "ms": 9.9,
+        "mb": 1.6,
         "output": "17984",
         "agrees": true
       },
       "cpp": {
-        "ms": 10.1,
+        "ms": 10.3,
         "mb": 4.0,
         "output": "17984",
         "agrees": true
       },
       "rust": {
-        "ms": 8.7,
-        "mb": 2.0,
+        "ms": 8.6,
+        "mb": 2.2,
         "output": "17984",
         "agrees": true
       },
       "go": {
         "ms": 10.2,
-        "mb": 5.5,
+        "mb": 5.6,
         "output": "17984",
         "agrees": true
       },
@@ -462,84 +462,84 @@
         "agrees": true
       },
       "java": {
-        "ms": 20.8,
-        "mb": 45.9,
+        "ms": 20.2,
+        "mb": 48.2,
         "output": "17984",
         "agrees": true
       },
       "node": {
-        "ms": 22.4,
-        "mb": 55.6,
+        "ms": 22.8,
+        "mb": 56.3,
         "output": "17984",
         "agrees": true
       },
       "python": {
-        "ms": 181.8,
-        "mb": 9.5,
+        "ms": 184.2,
+        "mb": 9.4,
         "output": "17984",
         "agrees": true
       }
     },
     "sieve": {
       "novus": {
-        "ms": 6.8,
-        "mb": 17.7,
+        "ms": 3.3,
+        "mb": 4.8,
         "output": "148933",
         "agrees": true
       },
       "cpp": {
         "ms": 2.2,
-        "mb": 5.5,
+        "mb": 5.6,
         "output": "148933",
         "agrees": true
       },
       "rust": {
-        "ms": 1.9,
+        "ms": 2.0,
         "mb": 4.0,
         "output": "148933",
         "agrees": true
       },
       "go": {
-        "ms": 2.5,
-        "mb": 7.6,
+        "ms": 2.6,
+        "mb": 5.3,
         "output": "148933",
         "agrees": true
       },
       "crystal": {
         "ms": 3.4,
-        "mb": 5.4,
+        "mb": 5.1,
         "output": "148933",
         "agrees": true
       },
       "java": {
-        "ms": 17.5,
-        "mb": 48.7,
+        "ms": 18.0,
+        "mb": 48.6,
         "output": "148933",
         "agrees": true
       },
       "node": {
-        "ms": 18.6,
-        "mb": 57.7,
+        "ms": 18.2,
+        "mb": 58.6,
         "output": "148933",
         "agrees": true
       },
       "python": {
-        "ms": 12.6,
-        "mb": 14.8,
+        "ms": 12.8,
+        "mb": 14.2,
         "output": "148933",
         "agrees": true
       }
     },
     "mandelbrot": {
       "novus": {
-        "ms": 4.7,
+        "ms": 4.6,
         "mb": 1.6,
         "output": "42461",
         "agrees": true
       },
       "cpp": {
-        "ms": 4.9,
-        "mb": 3.9,
+        "ms": 5.1,
+        "mb": 4.0,
         "output": "42461",
         "agrees": true
       },
@@ -550,58 +550,58 @@
         "agrees": true
       },
       "go": {
-        "ms": 4.9,
-        "mb": 5.5,
+        "ms": 4.8,
+        "mb": 3.5,
         "output": "42461",
         "agrees": true
       },
       "crystal": {
-        "ms": 5.1,
-        "mb": 3.2,
+        "ms": 5.3,
+        "mb": 2.9,
         "output": "42461",
         "agrees": true
       },
       "java": {
-        "ms": 16.1,
-        "mb": 46.2,
+        "ms": 15.8,
+        "mb": 45.8,
         "output": "42461",
         "agrees": true
       },
       "node": {
-        "ms": 23.4,
-        "mb": 58.2,
+        "ms": 21.5,
+        "mb": 57.4,
         "output": "42461",
         "agrees": true
       },
       "python": {
-        "ms": 459.6,
-        "mb": 9.8,
+        "ms": 460.2,
+        "mb": 9.5,
         "output": "42461",
         "agrees": true
       }
     },
     "matmul": {
       "novus": {
-        "ms": 21.3,
-        "mb": 3.0,
+        "ms": 3.8,
+        "mb": 2.8,
         "output": "1960200",
         "agrees": true
       },
       "cpp": {
-        "ms": 2.0,
-        "mb": 4.2,
+        "ms": 2.1,
+        "mb": 4.4,
         "output": "1960200",
         "agrees": true
       },
       "rust": {
-        "ms": 2.6,
-        "mb": 2.4,
+        "ms": 2.7,
+        "mb": 2.7,
         "output": "1960200",
         "agrees": true
       },
       "go": {
-        "ms": 3.4,
-        "mb": 5.6,
+        "ms": 3.5,
+        "mb": 5.5,
         "output": "1960200",
         "agrees": true
       },
@@ -612,70 +612,70 @@
         "agrees": true
       },
       "java": {
-        "ms": 16.7,
-        "mb": 48.3,
+        "ms": 16.1,
+        "mb": 46.1,
         "output": "1960200",
         "agrees": true
       },
       "node": {
-        "ms": 25.9,
-        "mb": 58.3,
+        "ms": 23.5,
+        "mb": 58.7,
         "output": "1960200",
         "agrees": true
       },
       "python": {
-        "ms": 665.7,
-        "mb": 12.7,
+        "ms": 663.4,
+        "mb": 13.3,
         "output": "1960200",
         "agrees": true
       }
     },
     "nbody": {
       "novus": {
-        "ms": 92.2,
-        "mb": 2.4,
+        "ms": 89.3,
+        "mb": 1.9,
         "output": "-0.169075164\n-0.169086185",
         "agrees": true
       },
       "cpp": {
-        "ms": 34.8,
-        "mb": 4.0,
+        "ms": 35.0,
+        "mb": 4.1,
         "output": "-0.169075164\n-0.169086185",
         "agrees": true
       },
       "rust": {
-        "ms": 26.0,
-        "mb": 2.0,
+        "ms": 26.3,
+        "mb": 2.2,
         "output": "-0.169075164\n-0.169086185",
         "agrees": true
       },
       "go": {
         "ms": 48.7,
-        "mb": 3.2,
+        "mb": 3.5,
         "output": "-0.169075164\n-0.169086185",
         "agrees": true
       },
       "crystal": {
-        "ms": 35.9,
-        "mb": 4.0,
+        "ms": 36.4,
+        "mb": 3.7,
         "output": "-0.169075164\n-0.169086185",
         "agrees": true
       },
       "java": {
-        "ms": 58.6,
-        "mb": 47.9,
+        "ms": 58.5,
+        "mb": 48.4,
         "output": "-0.169075164\n-0.169086185",
         "agrees": true
       },
       "node": {
-        "ms": 58.7,
-        "mb": 57.8,
+        "ms": 62.8,
+        "mb": 58.3,
         "output": "-0.169075164\n-0.169086185",
         "agrees": true
       },
       "python": {
-        "ms": 2915.5,
-        "mb": 9.9,
+        "ms": 2987.1,
+        "mb": 9.6,
         "output": "-0.169075164\n-0.169086185",
         "agrees": true
       }
@@ -683,48 +683,48 @@
     "spectral": {
       "novus": {
         "ms": 8.2,
-        "mb": 2.2,
+        "mb": 1.7,
         "output": "1.274224116",
         "agrees": true
       },
       "cpp": {
-        "ms": 5.8,
-        "mb": 3.9,
+        "ms": 5.9,
+        "mb": 4.0,
         "output": "1.274224116",
         "agrees": true
       },
       "rust": {
         "ms": 8.0,
-        "mb": 2.2,
+        "mb": 2.1,
         "output": "1.274224116",
         "agrees": true
       },
       "go": {
-        "ms": 8.1,
-        "mb": 3.5,
+        "ms": 8.2,
+        "mb": 5.5,
         "output": "1.274224116",
         "agrees": true
       },
       "crystal": {
-        "ms": 8.4,
-        "mb": 3.9,
+        "ms": 8.5,
+        "mb": 3.7,
         "output": "1.274224116",
         "agrees": true
       },
       "java": {
-        "ms": 33.3,
-        "mb": 50.6,
+        "ms": 34.3,
+        "mb": 48.5,
         "output": "1.274224116",
         "agrees": true
       },
       "node": {
-        "ms": 28.1,
-        "mb": 58.2,
+        "ms": 28.4,
+        "mb": 57.3,
         "output": "1.274224116",
         "agrees": true
       },
       "python": {
-        "ms": 883.8,
+        "ms": 886.9,
         "mb": 9.5,
         "output": "1.274224116",
         "agrees": true
@@ -732,49 +732,49 @@
     },
     "montecarlo": {
       "novus": {
-        "ms": 47.1,
+        "ms": 47.8,
         "mb": 1.6,
         "output": "7852669",
         "agrees": true
       },
       "cpp": {
-        "ms": 47.6,
-        "mb": 3.7,
+        "ms": 47.8,
+        "mb": 3.8,
         "output": "7852669",
         "agrees": true
       },
       "rust": {
-        "ms": 45.4,
-        "mb": 2.0,
+        "ms": 45.7,
+        "mb": 2.2,
         "output": "7852669",
         "agrees": true
       },
       "go": {
-        "ms": 47.7,
+        "ms": 47.5,
         "mb": 3.5,
         "output": "7852669",
         "agrees": true
       },
       "crystal": {
-        "ms": 69.3,
-        "mb": 3.2,
+        "ms": 69.6,
+        "mb": 3.1,
         "output": "7852669",
         "agrees": true
       },
       "java": {
-        "ms": 49.6,
-        "mb": 45.6,
+        "ms": 48.5,
+        "mb": 47.9,
         "output": "7852669",
         "agrees": true
       },
       "node": {
-        "ms": 281.7,
-        "mb": 56.2,
+        "ms": 282.5,
+        "mb": 55.9,
         "output": "7852669",
         "agrees": true
       },
       "python": {
-        "ms": 2866.3,
+        "ms": 2893.9,
         "mb": 9.8,
         "output": "7852669",
         "agrees": true
@@ -782,50 +782,50 @@
     },
     "array": {
       "novus": {
-        "ms": 3.8,
-        "mb": 17.7,
+        "ms": 2.7,
+        "mb": 17.8,
         "output": "1999999000000",
         "agrees": true
       },
       "cpp": {
-        "ms": 3.2,
-        "mb": 20.9,
+        "ms": 3.0,
+        "mb": 21.0,
         "output": "1999999000000",
         "agrees": true
       },
       "rust": {
-        "ms": 2.3,
+        "ms": 1.8,
         "mb": 17.4,
         "output": "1999999000000",
         "agrees": true
       },
       "go": {
-        "ms": 6.6,
-        "mb": 43.1,
+        "ms": 7.0,
+        "mb": 55.3,
         "output": "1999999000000",
         "agrees": true
       },
       "crystal": {
-        "ms": 6.0,
-        "mb": 43.4,
+        "ms": 6.9,
+        "mb": 47.0,
         "output": "1999999000000",
         "agrees": true
       },
       "java": {
-        "ms": 35.3,
-        "mb": 163.0,
+        "ms": 37.2,
+        "mb": 161.2,
         "output": "1999999000000",
         "agrees": true
       },
       "node": {
-        "ms": 49.1,
-        "mb": 143.3,
+        "ms": 54.7,
+        "mb": 143.4,
         "output": "1999999000000",
         "agrees": true
       },
       "python": {
-        "ms": 84.2,
-        "mb": 86.3,
+        "ms": 86.6,
+        "mb": 85.9,
         "output": "1999999000000",
         "agrees": true
       }
@@ -833,198 +833,198 @@
     "sort": {
       "novus": {
         "ms": 2.9,
-        "mb": 10.4,
+        "mb": 10.7,
         "output": "23 500454 999999",
         "agrees": true
       },
       "cpp": {
-        "ms": 13.9,
+        "ms": 13.8,
         "mb": 7.8,
         "output": "23 500454 999999",
         "agrees": true
       },
       "rust": {
-        "ms": 5.2,
-        "mb": 6.8,
+        "ms": 5.3,
+        "mb": 7.0,
         "output": "23 500454 999999",
         "agrees": true
       },
       "go": {
-        "ms": 26.7,
-        "mb": 15.3,
+        "ms": 26.5,
+        "mb": 15.7,
         "output": "23 500454 999999",
         "agrees": true
       },
       "crystal": {
-        "ms": 14.9,
-        "mb": 9.6,
+        "ms": 15.4,
+        "mb": 13.9,
         "output": "23 500454 999999",
         "agrees": true
       },
       "java": {
-        "ms": 38.4,
-        "mb": 53.6,
+        "ms": 40.0,
+        "mb": 53.3,
         "output": "23 500454 999999",
         "agrees": true
       },
       "node": {
-        "ms": 79.1,
-        "mb": 73.5,
+        "ms": 81.1,
+        "mb": 74.3,
         "output": "23 500454 999999",
         "agrees": true
       },
       "python": {
-        "ms": 72.9,
-        "mb": 22.7,
+        "ms": 75.5,
+        "mb": 22.1,
         "output": "23 500454 999999",
         "agrees": true
       }
     },
     "map": {
       "novus": {
-        "ms": 34.7,
-        "mb": 27.5,
+        "ms": 43.6,
+        "mb": 27.4,
         "output": "300000 44999850000",
         "agrees": true
       },
       "cpp": {
-        "ms": 42.9,
-        "mb": 24.6,
+        "ms": 51.6,
+        "mb": 24.7,
         "output": "300000 44999850000",
         "agrees": true
       },
       "rust": {
-        "ms": 59.6,
-        "mb": 33.8,
+        "ms": 68.9,
+        "mb": 34.1,
         "output": "300000 44999850000",
         "agrees": true
       },
       "go": {
-        "ms": 40.8,
+        "ms": 47.8,
         "mb": 30.1,
         "output": "300000 44999850000",
         "agrees": true
       },
       "crystal": {
-        "ms": 41.4,
-        "mb": 43.5,
+        "ms": 44.2,
+        "mb": 40.4,
         "output": "300000 44999850000",
         "agrees": true
       },
       "java": {
-        "ms": 53.1,
-        "mb": 135.5,
+        "ms": 55.9,
+        "mb": 135.3,
         "output": "300000 44999850000",
         "agrees": true
       },
       "node": {
-        "ms": 91.0,
-        "mb": 100.3,
+        "ms": 119.6,
+        "mb": 99.4,
         "output": "300000 44999850000",
         "agrees": true
       },
       "python": {
-        "ms": 98.7,
-        "mb": 44.5,
+        "ms": 114.0,
+        "mb": 44.3,
         "output": "300000 44999850000",
         "agrees": true
       }
     },
     "objects": {
       "novus": {
-        "ms": 12.1,
-        "mb": 51.0,
+        "ms": 13.8,
+        "mb": 40.4,
         "output": "1499998500000",
         "agrees": true
       },
       "cpp": {
-        "ms": 18.3,
-        "mb": 42.0,
+        "ms": 19.0,
+        "mb": 42.1,
         "output": "1499998500000",
         "agrees": true
       },
       "rust": {
-        "ms": 16.3,
+        "ms": 17.1,
         "mb": 40.1,
         "output": "1499998500000",
         "agrees": true
       },
       "go": {
-        "ms": 25.6,
-        "mb": 50.0,
+        "ms": 25.5,
+        "mb": 39.8,
         "output": "1499998500000",
         "agrees": true
       },
       "crystal": {
-        "ms": 15.3,
-        "mb": 57.1,
+        "ms": 17.2,
+        "mb": 59.0,
         "output": "1499998500000",
         "agrees": true
       },
       "java": {
-        "ms": 20.2,
-        "mb": 92.5,
+        "ms": 20.0,
+        "mb": 91.1,
         "output": "1499998500000",
         "agrees": true
       },
       "node": {
-        "ms": 93.3,
-        "mb": 214.3,
+        "ms": 93.9,
+        "mb": 202.6,
         "output": "1499998500000",
         "agrees": true
       },
       "python": {
-        "ms": 293.2,
-        "mb": 123.8,
+        "ms": 314.3,
+        "mb": 123.1,
         "output": "1499998500000",
         "agrees": true
       }
     },
     "bintree": {
       "novus": {
-        "ms": 59.5,
-        "mb": 10.2,
+        "ms": 68.0,
+        "mb": 10.1,
         "output": "6444382",
         "agrees": true
       },
       "cpp": {
-        "ms": 75.8,
-        "mb": 7.5,
+        "ms": 76.4,
+        "mb": 7.4,
         "output": "6444382",
         "agrees": true
       },
       "rust": {
-        "ms": 83.9,
-        "mb": 5.9,
+        "ms": 84.1,
+        "mb": 6.1,
         "output": "6444382",
         "agrees": true
       },
       "go": {
-        "ms": 55.6,
-        "mb": 11.0,
+        "ms": 53.6,
+        "mb": 14.2,
         "output": "6444382",
         "agrees": true
       },
       "crystal": {
-        "ms": 55.9,
-        "mb": 8.6,
+        "ms": 55.1,
+        "mb": 8.4,
         "output": "6444382",
         "agrees": true
       },
       "java": {
-        "ms": 28.8,
-        "mb": 150.6,
+        "ms": 29.9,
+        "mb": 152.6,
         "output": "6444382",
         "agrees": true
       },
       "node": {
-        "ms": 57.2,
-        "mb": 80.4,
+        "ms": 60.7,
+        "mb": 80.6,
         "output": "6444382",
         "agrees": true
       },
       "python": {
-        "ms": 277.5,
+        "ms": 278.1,
         "mb": 13.4,
         "output": "6444382",
         "agrees": true
@@ -1032,214 +1032,214 @@
     },
     "bfs": {
       "novus": {
-        "ms": 3.4,
-        "mb": 5.1,
+        "ms": 2.3,
+        "mb": 5.8,
         "output": "150000 1588272",
         "agrees": true
       },
       "cpp": {
         "ms": 1.9,
-        "mb": 4.9,
+        "mb": 4.8,
         "output": "150000 1588272",
         "agrees": true
       },
       "rust": {
-        "ms": 1.5,
-        "mb": 3.7,
+        "ms": 1.6,
+        "mb": 3.9,
         "output": "150000 1588272",
         "agrees": true
       },
       "go": {
         "ms": 2.0,
-        "mb": 5.5,
+        "mb": 7.6,
         "output": "150000 1588272",
         "agrees": true
       },
       "crystal": {
-        "ms": 2.3,
-        "mb": 4.6,
+        "ms": 2.4,
+        "mb": 4.1,
         "output": "150000 1588272",
         "agrees": true
       },
       "java": {
-        "ms": 19.5,
-        "mb": 49.0,
+        "ms": 18.2,
+        "mb": 48.8,
         "output": "150000 1588272",
         "agrees": true
       },
       "node": {
-        "ms": 16.3,
-        "mb": 57.6,
+        "ms": 16.2,
+        "mb": 57.9,
         "output": "150000 1588272",
         "agrees": true
       },
       "python": {
-        "ms": 62.7,
-        "mb": 16.5,
+        "ms": 64.6,
+        "mb": 16.2,
         "output": "150000 1588272",
         "agrees": true
       }
     },
     "strings": {
       "novus": {
-        "ms": 5.7,
-        "mb": 8.3,
+        "ms": 5.8,
+        "mb": 8.4,
         "output": "1199999 200000 1199999",
         "agrees": true
       },
       "cpp": {
-        "ms": 6.3,
-        "mb": 16.0,
+        "ms": 6.5,
+        "mb": 16.2,
         "output": "1199999 200000 1199999",
         "agrees": true
       },
       "rust": {
-        "ms": 3.8,
-        "mb": 8.7,
+        "ms": 3.9,
+        "mb": 8.5,
         "output": "1199999 200000 1199999",
         "agrees": true
       },
       "go": {
         "ms": 3.8,
-        "mb": 15.7,
+        "mb": 11.7,
         "output": "1199999 200000 1199999",
         "agrees": true
       },
       "crystal": {
-        "ms": 6.8,
-        "mb": 17.8,
+        "ms": 6.9,
+        "mb": 14.0,
         "output": "1199999 200000 1199999",
         "agrees": true
       },
       "java": {
-        "ms": 34.4,
-        "mb": 69.9,
+        "ms": 34.9,
+        "mb": 70.7,
         "output": "1199999 200000 1199999",
         "agrees": true
       },
       "node": {
-        "ms": 47.4,
-        "mb": 84.2,
+        "ms": 46.1,
+        "mb": 85.4,
         "output": "1199999 200000 1199999",
         "agrees": true
       },
       "python": {
-        "ms": 36.2,
-        "mb": 32.7,
+        "ms": 36.4,
+        "mb": 33.2,
         "output": "1199999 200000 1199999",
         "agrees": true
       }
     },
     "json": {
       "novus": {
-        "ms": 6.4,
-        "mb": 11.4,
+        "ms": 5.0,
+        "mb": 9.1,
         "output": "20000 4990000",
         "agrees": true
       },
       "cpp": {
-        "ms": 3.0,
-        "mb": 7.6,
+        "ms": 3.1,
+        "mb": 7.7,
         "output": "20000 4990000",
         "agrees": true
       },
       "rust": {
         "ms": 3.1,
-        "mb": 6.0,
+        "mb": 5.9,
         "output": "20000 4990000",
         "agrees": true
       },
       "go": {
-        "ms": 8.1,
-        "mb": 16.7,
+        "ms": 8.0,
+        "mb": 15.0,
         "output": "20000 4990000",
         "agrees": true
       },
       "crystal": {
-        "ms": 10.2,
-        "mb": 8.1,
+        "ms": 10.4,
+        "mb": 8.9,
         "output": "20000 4990000",
         "agrees": true
       },
       "java": {
-        "ms": 35.7,
-        "mb": 62.2,
+        "ms": 36.7,
+        "mb": 59.5,
         "output": "20000 4990000",
         "agrees": true
       },
       "node": {
-        "ms": 24.3,
-        "mb": 64.1,
+        "ms": 23.9,
+        "mb": 63.7,
         "output": "20000 4990000",
         "agrees": true
       },
       "python": {
-        "ms": 28.6,
-        "mb": 24.2,
+        "ms": 29.3,
+        "mb": 23.9,
         "output": "20000 4990000",
         "agrees": true
       }
     },
     "csv": {
       "novus": {
-        "ms": 14.5,
-        "mb": 12.6,
+        "ms": 11.0,
+        "mb": 12.5,
         "output": "20 1200000 74950000",
         "agrees": true
       },
       "cpp": {
         "ms": 4.5,
-        "mb": 5.0,
+        "mb": 4.7,
         "output": "20 1200000 74950000",
         "agrees": true
       },
       "rust": {
         "ms": 5.0,
-        "mb": 3.3,
+        "mb": 3.1,
         "output": "20 1200000 74950000",
         "agrees": true
       },
       "go": {
-        "ms": 7.0,
-        "mb": 16.0,
+        "ms": 7.1,
+        "mb": 13.9,
         "output": "20 1200000 74950000",
         "agrees": true
       },
       "crystal": {
-        "ms": 11.5,
-        "mb": 5.4,
+        "ms": 11.7,
+        "mb": 5.2,
         "output": "20 1200000 74950000",
         "agrees": true
       },
       "java": {
-        "ms": 48.3,
-        "mb": 106.6,
+        "ms": 50.0,
+        "mb": 105.0,
         "output": "20 1200000 74950000",
         "agrees": true
       },
       "node": {
-        "ms": 53.9,
-        "mb": 83.1,
+        "ms": 59.0,
+        "mb": 84.1,
         "output": "20 1200000 74950000",
         "agrees": true
       },
       "python": {
-        "ms": 54.2,
-        "mb": 18.0,
+        "ms": 54.8,
+        "mb": 17.9,
         "output": "20 1200000 74950000",
         "agrees": true
       }
     },
     "wordfreq": {
       "novus": {
-        "ms": 7.8,
-        "mb": 8.2,
+        "ms": 5.8,
+        "mb": 10.1,
         "output": "66668 epsilon\n66667 gamma\n66666 eta\n8 unique",
         "agrees": true
       },
       "cpp": {
         "ms": 9.6,
-        "mb": 10.8,
+        "mb": 11.8,
         "output": "66668 epsilon\n66667 gamma\n66666 eta\n8 unique",
         "agrees": true
       },
@@ -1251,39 +1251,39 @@
       },
       "go": {
         "ms": 7.6,
-        "mb": 17.6,
+        "mb": 19.7,
         "output": "66668 epsilon\n66667 gamma\n66666 eta\n8 unique",
         "agrees": true
       },
       "crystal": {
-        "ms": 11.2,
-        "mb": 7.6,
+        "ms": 11.1,
+        "mb": 7.0,
         "output": "66668 epsilon\n66667 gamma\n66666 eta\n8 unique",
         "agrees": true
       },
       "java": {
-        "ms": 61.4,
-        "mb": 95.9,
+        "ms": 62.4,
+        "mb": 96.2,
         "output": "66668 epsilon\n66667 gamma\n66666 eta\n8 unique",
         "agrees": true
       },
       "node": {
-        "ms": 62.8,
-        "mb": 102.4,
+        "ms": 65.6,
+        "mb": 102.9,
         "output": "66668 epsilon\n66667 gamma\n66666 eta\n8 unique",
         "agrees": true
       },
       "python": {
-        "ms": 44.4,
-        "mb": 35.5,
+        "ms": 45.0,
+        "mb": 35.0,
         "output": "66668 epsilon\n66667 gamma\n66666 eta\n8 unique",
         "agrees": true
       }
     },
     "lexer": {
       "novus": {
-        "ms": 30.2,
-        "mb": 6.6,
+        "ms": 3.4,
+        "mb": 6.8,
         "output": "300000 125000 50000 625000",
         "agrees": true
       },
@@ -1295,51 +1295,51 @@
       },
       "rust": {
         "ms": 2.8,
-        "mb": 6.7,
+        "mb": 6.9,
         "output": "300000 125000 50000 625000",
         "agrees": true
       },
       "go": {
         "ms": 2.8,
-        "mb": 11.4,
+        "mb": 11.6,
         "output": "300000 125000 50000 625000",
         "agrees": true
       },
       "crystal": {
-        "ms": 2.9,
-        "mb": 7.6,
+        "ms": 2.8,
+        "mb": 7.8,
         "output": "300000 125000 50000 625000",
         "agrees": true
       },
       "java": {
-        "ms": 26.2,
-        "mb": 62.0,
+        "ms": 25.3,
+        "mb": 61.3,
         "output": "300000 125000 50000 625000",
         "agrees": true
       },
       "node": {
-        "ms": 21.6,
-        "mb": 65.1,
+        "ms": 21.2,
+        "mb": 65.2,
         "output": "300000 125000 50000 625000",
         "agrees": true
       },
       "python": {
-        "ms": 474.9,
-        "mb": 18.7,
+        "ms": 499.8,
+        "mb": 18.3,
         "output": "300000 125000 50000 625000",
         "agrees": true
       }
     },
     "html": {
       "novus": {
-        "ms": 4.2,
-        "mb": 12.2,
+        "ms": 4.1,
+        "mb": 11.8,
         "output": "3802780",
         "agrees": true
       },
       "cpp": {
         "ms": 2.9,
-        "mb": 7.5,
+        "mb": 7.4,
         "output": "3802780",
         "agrees": true
       },
@@ -1351,31 +1351,31 @@
       },
       "go": {
         "ms": 3.3,
-        "mb": 9.5,
+        "mb": 11.5,
         "output": "3802780",
         "agrees": true
       },
       "crystal": {
         "ms": 4.7,
-        "mb": 8.4,
+        "mb": 8.3,
         "output": "3802780",
         "agrees": true
       },
       "java": {
-        "ms": 25.1,
-        "mb": 59.6,
+        "ms": 25.2,
+        "mb": 56.9,
         "output": "3802780",
         "agrees": true
       },
       "node": {
-        "ms": 43.4,
-        "mb": 86.8,
+        "ms": 45.6,
+        "mb": 87.0,
         "output": "3802780",
         "agrees": true
       },
       "python": {
-        "ms": 29.2,
-        "mb": 21.4,
+        "ms": 31.3,
+        "mb": 21.2,
         "output": "3802780",
         "agrees": true
       }
@@ -1383,49 +1383,49 @@
     "ssr_page": {
       "novus": {
         "ms": 3.0,
-        "mb": 9.9,
+        "mb": 9.4,
         "output": "3201860 16666",
         "agrees": true
       },
       "cpp": {
         "ms": 2.3,
-        "mb": 7.0,
+        "mb": 6.5,
         "output": "3201860 16666",
         "agrees": true
       },
       "rust": {
-        "ms": 2.3,
-        "mb": 5.6,
+        "ms": 2.4,
+        "mb": 5.5,
         "output": "3201860 16666",
         "agrees": true
       },
       "go": {
-        "ms": 2.6,
-        "mb": 11.5,
+        "ms": 2.4,
+        "mb": 9.7,
         "output": "3201860 16666",
         "agrees": true
       },
       "crystal": {
         "ms": 3.4,
-        "mb": 7.8,
+        "mb": 7.6,
         "output": "3201860 16666",
         "agrees": true
       },
       "java": {
-        "ms": 23.9,
-        "mb": 56.8,
+        "ms": 23.0,
+        "mb": 55.5,
         "output": "3201860 16666",
         "agrees": true
       },
       "node": {
-        "ms": 30.3,
-        "mb": 76.5,
+        "ms": 31.4,
+        "mb": 76.7,
         "output": "3201860 16666",
         "agrees": true
       },
       "python": {
-        "ms": 25.7,
-        "mb": 18.1,
+        "ms": 25.3,
+        "mb": 18.6,
         "output": "3201860 16666",
         "agrees": true
       }
@@ -1433,62 +1433,62 @@
     "sha256": {
       "novus": {
         "ms": 11.0,
-        "mb": 6.2,
+        "mb": 5.6,
         "output": "3101 895e3468b635ca3f",
         "agrees": true
       },
       "cpp": {
-        "ms": 9.6,
+        "ms": 9.7,
         "mb": 3.8,
         "output": "3101 895e3468b635ca3f",
         "agrees": true
       },
       "rust": {
-        "ms": 8.5,
-        "mb": 2.0,
+        "ms": 8.7,
+        "mb": 2.2,
         "output": "3101 895e3468b635ca3f",
         "agrees": true
       },
       "go": {
         "ms": 5.8,
-        "mb": 12.0,
+        "mb": 9.9,
         "output": "3101 895e3468b635ca3f",
         "agrees": true
       },
       "crystal": {
-        "ms": 32.3,
-        "mb": 7.4,
+        "ms": 32.4,
+        "mb": 7.0,
         "output": "3101 895e3468b635ca3f",
         "agrees": true
       },
       "java": {
-        "ms": 45.7,
-        "mb": 76.4,
+        "ms": 46.5,
+        "mb": 73.1,
         "output": "3101 895e3468b635ca3f",
         "agrees": true
       },
       "node": {
-        "ms": 52.9,
-        "mb": 66.3,
+        "ms": 49.3,
+        "mb": 65.8,
         "output": "3101 895e3468b635ca3f",
         "agrees": true
       },
       "python": {
-        "ms": 25.2,
-        "mb": 13.4,
+        "ms": 26.0,
+        "mb": 13.5,
         "output": "3101 895e3468b635ca3f",
         "agrees": true
       }
     },
     "crc32": {
       "novus": {
-        "ms": 79.7,
-        "mb": 5.6,
+        "ms": 6.9,
+        "mb": 5.8,
         "output": "342508074",
         "agrees": true
       },
       "cpp": {
-        "ms": 20.5,
+        "ms": 21.0,
         "mb": 3.7,
         "output": "342508074",
         "agrees": true
@@ -1500,31 +1500,31 @@
         "agrees": true
       },
       "go": {
-        "ms": 7.5,
-        "mb": 11.7,
+        "ms": 7.3,
+        "mb": 11.6,
         "output": "342508074",
         "agrees": true
       },
       "crystal": {
         "ms": 16.9,
-        "mb": 3.4,
+        "mb": 3.7,
         "output": "342508074",
         "agrees": true
       },
       "java": {
-        "ms": 27.1,
-        "mb": 80.6,
+        "ms": 26.0,
+        "mb": 79.6,
         "output": "342508074",
         "agrees": true
       },
       "node": {
-        "ms": 36.7,
-        "mb": 61.7,
+        "ms": 35.5,
+        "mb": 63.1,
         "output": "342508074",
         "agrees": true
       },
       "python": {
-        "ms": 32.8,
+        "ms": 33.7,
         "mb": 9.5,
         "output": "342508074",
         "agrees": true
@@ -1532,49 +1532,49 @@
     },
     "fnv1a": {
       "novus": {
-        "ms": 11.4,
+        "ms": 10.2,
         "mb": 5.8,
         "output": "71714936",
         "agrees": true
       },
       "cpp": {
-        "ms": 9.2,
-        "mb": 3.5,
+        "ms": 9.1,
+        "mb": 3.7,
         "output": "71714936",
         "agrees": true
       },
       "rust": {
-        "ms": 15.0,
+        "ms": 15.1,
         "mb": 2.2,
         "output": "71714936",
         "agrees": true
       },
       "go": {
-        "ms": 14.7,
-        "mb": 11.6,
+        "ms": 14.6,
+        "mb": 11.7,
         "output": "71714936",
         "agrees": true
       },
       "crystal": {
-        "ms": 34.3,
-        "mb": 3.1,
+        "ms": 41.2,
+        "mb": 3.3,
         "output": "71714936",
         "agrees": true
       },
       "java": {
-        "ms": 35.7,
-        "mb": 95.3,
+        "ms": 36.1,
+        "mb": 94.9,
         "output": "71714936",
         "agrees": true
       },
       "node": {
-        "ms": 388.1,
-        "mb": 95.8,
+        "ms": 397.7,
+        "mb": 97.4,
         "output": "71714936",
         "agrees": true
       },
       "python": {
-        "ms": 745.2,
+        "ms": 753.1,
         "mb": 9.7,
         "output": "71714936",
         "agrees": true

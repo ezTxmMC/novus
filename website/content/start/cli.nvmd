@@ -1,6 +1,6 @@
 ---
 title: "The novusc CLI"
-description: "run, build, emit, check, nvh, init, deps"
+description: "run, build, emit, check, fmt, lint, test, watch, update, upgrade, deps"
 slug: "cli"
 ---
 <?nv
@@ -10,13 +10,22 @@ import @components/Callout
 <DocLayout slug={slug} title={title} description={description}>
 
 ```
-novusc run [file.nv] [args...]     compile to a temporary binary and run it
+novusc <file.nv> [args...]         run a script directly (shorthand for run)
+novusc -e '<code>' [args...]       evaluate an inline Novus snippet
+novusc run [file.nv] [args...]     compile (cached) and run it
 novusc build [file.nv] [options]   compile to a native executable
 novusc emit [file.nv] [-o out.c]   write the generated C
 novusc check [file.nv]             parse and analyze only
+novusc fmt [--check] [paths...]    format .nv files via novus-lsp
+novusc lint [paths...]             run Pureline & semantic lints via novus-lsp
+novusc test [dir | file.nv]        discover and run *_test.nv files
+novusc watch [file.nv] [args...]   re-run automatically on file changes
 novusc nvh <file.nvh>              the Novus code a .nvh component compiles to
 novusc init [module-path]          create project.nv + main.nv
-novusc deps [add|update]           fetch dependencies
+novusc deps [add|update]           inspect, add or re-fetch dependencies
+novusc update [module]             re-fetch all (or one) project.nv dependencies
+novusc upgrade [options] [tag]     self-update novusc and novus-lsp
+novusc cache [dir | clear]         inspect or clear the compiled run cache
 novusc version | help
 ```
 
@@ -26,15 +35,15 @@ name.
 
 ## Commands
 
-### run
+### run, scripts and `-e`
 
 ```bash
-novusc run examples/01-basics/001-hello-world.nv
+novusc examples/01-basics/001-hello-world.nv
 novusc run app.nv --verbose input.txt     # arguments after the file go to the program
+novusc -e 'println 21 * 2'                # quick one-liner
 ```
 
-Compiles into the temporary directory and executes; the exit code is passed
-through.
+`run` keeps compiled executables in the run cache (`$NOVUS_CACHE`) and precompiles the shared runtime once (`rt.o` + precompiled header), giving ~30 ms cold script compiles and ~1-4 ms warm restarts; the exit code is passed through. Set `NOVUS_TRACE=1` to inspect per-stage timings.
 
 ### build
 
@@ -73,13 +82,32 @@ well. By default running a `.nvh` file serves it on `http://localhost:8080`
 webview (WebKitGTK, WebView2, WKWebView, or Android JNI). `nvh` prints the
 generated Novus source with matching line numbers.
 
-### init and deps
+### init, deps and update
 
 ```bash
 novusc init github.com/you/app
 novusc deps                       # fetch what project.nv requires
 novusc deps add github.com/you/lib v1.2.0
-novusc deps update                # re-fetch everything
+novusc update                     # re-fetch all dependencies (skips local replace)
+novusc update github.com/you/lib  # re-fetch one dependency
+```
+
+### fmt, lint, test and watch
+
+```bash
+novusc fmt .                      # format .nv files in place (via novus-lsp)
+novusc fmt --check .              # exit 1 if formatting is needed
+novusc lint .                     # run Pureline & semantic diagnostics
+novusc test                       # run all *_test.nv files in the project
+novusc watch app.nv               # re-run whenever .nv / .nvh files change
+```
+
+### upgrade
+
+```bash
+novusc upgrade --check            # check GitHub Releases for a newer version
+novusc upgrade                    # atomically replace novusc and novus-lsp
+novusc upgrade --from-source      # clone and bootstrap from git master
 ```
 
 ## Build options

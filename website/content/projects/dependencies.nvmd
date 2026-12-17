@@ -20,12 +20,14 @@ require "github.com/user/geo" "v1.2.0"
 require "github.com/user/colors"          // = latest
 ```
 
-## Fetching
+## Fetching and updating
 
 ```bash
 novusc deps                         # clone what is missing
 novusc deps add github.com/user/geo v1.2.0
-novusc deps update                  # re-fetch everything
+novusc update                       # re-fetch all dependencies (skips local replace)
+novusc update github.com/user/geo   # re-fetch a single dependency
+novusc deps update [module]         # alias for novusc update
 ```
 
 `novusc build` and `novusc run` fetch missing dependencies automatically.

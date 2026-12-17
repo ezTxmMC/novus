@@ -75,7 +75,21 @@ use it.
 
 ## Quick start
 
-Linux / macOS (any `cc`: gcc, clang or `zig cc`):
+Install prebuilt `novusc` and `novus-lsp` binaries on Linux or macOS in one command
+(automatically detects your OS, CPU architecture and glibc/musl, falls back to building from source if needed):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ezTxmMC/novus/master/install.sh | sh
+```
+
+Pass flags via `sh -s --` (for example `... | sh -s -- --dir /usr/local/bin`, `--version v0.1.0-pre.alpha.10`, `--from-source`, or `--no-lsp`) or env vars (`NOVUS_VERSION`, `NOVUS_INSTALL_DIR`, `NOVUS_FROM_SOURCE=1`, `NOVUS_NO_LSP=1`). Keep your installation up to date later with:
+
+```sh
+novusc upgrade --check        # check for newer releases
+novusc upgrade                # self-update novusc and novus-lsp
+```
+
+Or bootstrap directly from a git checkout — Linux / macOS (any `cc`: gcc, clang or `zig cc`):
 
 ```sh
 scripts/bootstrap.sh          # or: make
@@ -99,28 +113,25 @@ workflow for every push and attached to tagged releases. To cross compile
 all of them yourself from one machine, install [zig](https://ziglang.org)
 and run `scripts/cross.sh` (output in `dist/`).
 
-To install a release instead of building, download the files of your target
-from the [releases](https://github.com/ezTxmMC/novus/releases) and move them
-onto the `PATH` - on Linux:
-
-```sh
-TARGET=x86_64-linux-gnu        # or aarch64-linux-gnu, x86_64-linux-musl
-BASE=https://github.com/ezTxmMC/novus/releases/latest/download   # or .../download/<tag>
-curl -fLO $BASE/novusc-$TARGET && curl -fLO $BASE/novus-lsp-$TARGET
-chmod +x novusc-$TARGET novus-lsp-$TARGET
-sudo mv novusc-$TARGET /usr/bin/novusc && sudo mv novus-lsp-$TARGET /usr/bin/novus-lsp
-```
-
 A C compiler is still needed to compile programs. The documentation site has
-the macOS and Windows steps.
+manual installation steps for Linux, macOS and Windows.
 
 ## Using novusc
 
 ```
-novusc run <file.nv> [args...]     compile (cached) and run it
-novusc build <file.nv> [options]   compile to a native executable
-novusc emit <file.nv> [-o out.c]   write the generated C (single file, runtime included)
-novusc check <file.nv> [--offline] parse and analyze only (starts no C compiler)
+novusc <file.nv> [args...]         run a script directly (same as `novusc run`)
+novusc -e '<code>' [args...]       evaluate an inline Novus snippet
+novusc run [file.nv] [args...]     compile (cached) and run it
+novusc build [file.nv] [options]   compile to a native executable
+novusc emit [file.nv] [-o out.c]   write the generated C (single file, runtime included)
+novusc check [file.nv] [--offline] parse and analyze only (starts no C compiler)
+novusc fmt [--check] [paths...]    format .nv files via novus-lsp
+novusc lint [paths...]             run Pureline & semantic lints via novus-lsp
+novusc test [dir | file.nv]        discover and run *_test.nv files
+novusc watch [file.nv] [args...]   re-run automatically on file changes
+novusc update [module]             re-fetch all (or one) project.nv dependencies
+novusc upgrade [options] [tag]     self-update novusc (and novus-lsp)
+novusc deps [add|update]           inspect, add or update dependencies
 novusc nvh <file.nvh>              the Novus code a .nvh component compiles to
 novusc cache [dir | clear]         the cache of compiled programs
 novusc version
@@ -144,15 +155,18 @@ so `novusc` picks `gcc` when it is installed. Override with `NOVUS_CC`.
 
 ### Build latency: the cache of `run`
 
-The C compiler is what takes the time (about 0.2-0.3 s even for a hello
-world, the runtime is compiled with every program). `novusc run` therefore
+The C compiler is what takes the time (about 0.2-0.3 s if the entire runtime is
+recompiled every time). `novusc run` therefore
 
 - keeps what it compiled: the executable is stored under a key that is the
   hash of the generated C, the C compiler and its `--version`, the flags and
   the novusc version, and the next `run` of the same program starts it
-  directly - a hello world takes 4 ms instead of 190 ms. Any change to the
+  directly - a warm script run takes ~1-4 ms. Any change to the
   program, a standard module, a dependency, the compiler or the flags is a
   different key, so a stale executable is never run;
+- precompiles the shared runtime (`rt.o` + precompiled header) once per
+  compiler/flags tuple inside the cache directory, cutting cold script
+  compiles from ~260 ms down to **~30 ms**;
 - optimizes with `-O1` instead of `-O2` (`build` keeps `-O2`). `NOVUS_RUN_OPT`
   (`0`, `1`, `2`, `3` or `s`) changes it.
 
@@ -228,8 +242,9 @@ Inside a project the commands need no file argument: `novusc run`,
 `novusc build` (uses `main`/`output`), `novusc check`, `novusc emit`.
 `novusc init [module-path]` creates a manifest plus a hello world,
 `novusc deps` fetches the dependencies (done automatically on build as
-well), `novusc deps add <module> [version]` appends a `require`,
-`novusc deps update` re-fetches everything.
+well), `novusc deps add <module> [version]` appends a `require`, and
+`novusc update [module]` (or `novusc deps update [module]`) re-fetches all
+or one named dependency while skipping local `replace` overrides.
 
 Dependencies are git repositories, cloned with `git` into
 `$NOVUS_DEPS` (default `~/.novus/deps/<module>@<version>`), transitively
@@ -867,21 +882,24 @@ files and data/prose listed separately.
 
 ## Benchmarks
 
-Ten workloads implemented in eight languages, measured on one machine and
-rendered on the [benchmarks page](website/src/routes/Benchmarks.tsx) of the
+27 workloads across 6 categories (`runtime`, `compute`, `memory`, `text`, `web`, `crypto`),
+implemented in eight languages (`Novus`, `C++`, `Rust`, `Go`, `Crystal`, `Java`, `Node.js`, `Python`),
+measured on one machine and rendered on the [benchmarks page](website/pages/Benchmarks.nvh) of the
 site. Sources, runner and raw results live in [benchmarks/](benchmarks/README.md).
 
 ```sh
 make bench
 ```
 
-Novus matches the native compilers on unboxed arithmetic (integer loop,
-primes, mandelbrot) and uses the least memory of all of them there. On
-sorting, object allocation, dynamic arrays and hash maps it is within a few
-percent of C++ and Crystal and ahead of Go. It still trails them where a lot
-of small strings are built and hashed (string building, word frequency),
-which is where the dynamic value representation costs the most. It is faster
-than Java, Node and Python on every one of the ten workloads.
+Across all 27 workloads (every implementation verified for byte-identical output),
+Novus finishes **#1 fastest on 7/27 workloads** (`startup` 0.3 ms, `fib` 0.8 ms,
+`mandelbrot` 4.6 ms, `sort` 2.9 ms, `map` 43.6 ms, `objects` 13.8 ms, `crc32` 6.9 ms)
+and uses the **lowest peak RSS on 11/27 workloads** (1.6 MB process baseline).
+In geometric mean across the full suite it runs at **1.01× C++** (wins 14/27),
+**0.94× Rust** (11/27), **1.16× faster than Go** (14/27, lower RSS on 25/27),
+**1.54× faster than Crystal** (24/27), **4.26× faster than Java** (25/27),
+**6.90× faster than Node.js** (25/27), and **21.44× faster than Python** (27/27,
+lower RSS than Java, Node.js and Python on all 27 workloads).
 
 A language whose toolchain is not installed on the measuring machine is left
 out of `results.json` and of the site rather than shown as an empty column.

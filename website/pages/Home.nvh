@@ -8,7 +8,7 @@ method features(): array {
         ["Native desktop & mobile apps", "Compile .nvh UI directly into standalone native binaries using WebKitGTK, WebView2, WKWebView, or Android JNI - zero Electron bloat.", "/docs/web/native-apps"],
         ["Bidirectional nv <-> nvh bridge", "Expose Novus services, stream thread-safe events from OS threads, and sync reactive state over direct WebView IPC or HTTP/SSE.", "/docs/web/native-bridge"],
         ["Direct native hardware access", "Built-in std/hardware: CPU/GPU/RAM/thermal telemetry, Serial/UART, GPIO, I2C, SPI, mmap/MMIO, clipboard, audio, and HID.", "/docs/language/hardware"],
-        ["Batteries included & inline C", "Classes, interfaces, enums, cascades (..), raw c { ... } blocks, 32 built-in std modules, .nvmd Markdown, and Tailwind 4.3.", "/docs/language/modules"]
+        ["Batteries included & inline C", "Classes, interfaces, enums, cascades (..), raw c { ... } blocks, 34 built-in std modules, .nvmd Markdown, and Tailwind 4.3.", "/docs/language/modules"]
     ]
 }
 
@@ -58,7 +58,7 @@ method novusMemWins(): integer {
                 </div>
                 <dl class="mt-12 flex flex-wrap gap-x-10 gap-y-6">
                     <div><dt class="eyebrow">benchmarks</dt><dd class="font-mono text-2xl font-semibold text-ink-50">{data.benchWorkloads().length()}</dd></div>
-                    <div><dt class="eyebrow">std modules</dt><dd class="font-mono text-2xl font-semibold text-ink-50">32</dd></div>
+                    <div><dt class="eyebrow">std modules</dt><dd class="font-mono text-2xl font-semibold text-ink-50">34</dd></div>
                     <div><dt class="eyebrow">lines of compiler</dt><dd class="font-mono text-2xl font-semibold text-ink-50">{data.compilerKiloLines()}</dd></div>
                     <div><dt class="eyebrow">dependency</dt><dd class="font-mono text-2xl font-semibold text-ink-50">cc</dd></div>
                 </dl>
@@ -135,7 +135,7 @@ method novusMemWins(): integer {
         <div class="mx-auto grid max-w-[90rem] items-center gap-10 px-4 py-20 sm:px-6 lg:grid-cols-2 lg:px-8">
             <div>
                 <h2 class="text-3xl font-semibold tracking-tight text-ink-50">Install in one command</h2>
-                <p class="mt-4 text-ink-300">The repository carries the C that the compiler generates for itself. Compile that snapshot, let it build the current sources, and let the result rebuild itself - three stages, a few seconds.</p>
+                <p class="mt-4 text-ink-300">Grab prebuilt <code class="rounded border border-ink-700 bg-ink-800 px-1.5 font-mono text-sm text-accent-200">novusc</code> and <code class="rounded border border-ink-700 bg-ink-800 px-1.5 font-mono text-sm text-accent-200">novus-lsp</code> binaries with one curl command, or bootstrap directly from the checked-in C snapshot in seconds. Stay current anytime with <code class="rounded border border-ink-700 bg-ink-800 px-1.5 font-mono text-sm text-accent-200">novusc upgrade</code>.</p>
                 <a href="/docs/installation" class="mt-6 inline-block text-sm">Installation guide →</a>
             </div>
             <Code code={data.installSource()} lang="sh" />

@@ -1,5 +1,6 @@
 package web
 
+import base64
 import bridge
 import bytes
 import crypto
@@ -754,6 +755,13 @@ method nativeDocument(NvhView view): string {
 
 method documentWith(NvhView view, bool live, bool nativeMode): string {
     var out = ["<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"]
+    if (nativeMode == false && appIconBytes != "") {
+        var mime = appIconMime
+        if (mime == "") {
+            mime = "image/png"
+        }
+        out.append("<link rel=\"icon\" type=\"" + mime + "\" href=\"/favicon.ico\">\n")
+    }
     htmlInto(view.nvHead(), out)
     for (css in view.nvStyles()) {
         out.append("<style>" + css + "</style>\n")
@@ -783,12 +791,88 @@ method wvSetHtml(string html): bool native "nv_webview_set_html"
 method wvNavigate(string url): bool native "nv_webview_navigate"
 method wvEval(string js): bool native "nv_webview_eval"
 method wvSetTitle(string title): bool native "nv_webview_set_title"
+method wvSetIcon(string iconPath): bool native "nv_webview_set_icon"
+method wvSetIconBytes(string data): bool native "nv_webview_set_icon_bytes"
 method wvSetSize(integer w, integer h): bool native "nv_webview_set_size"
 method wvSetFullscreen(bool on): bool native "nv_webview_set_fullscreen"
 method wvMinimize(): bool native "nv_webview_minimize"
 method wvMaximize(): bool native "nv_webview_maximize"
 method wvClose(): bool native "nv_webview_close"
 method wvRun(object handler, integer tickMs): bool native "nv_webview_run"
+
+var appIconPath = ""
+var appIconBytes = ""
+var appIconMime = ""
+
+method detectIconMime(string raw, string filePath): string {
+    if (bytes.size(raw) >= 4) {
+        var b0 = ord(raw.charAt(0))
+        var b1 = ord(raw.charAt(1))
+        var b2 = ord(raw.charAt(2))
+        var b3 = ord(raw.charAt(3))
+        if (b0 == 137 && b1 == 80 && b2 == 78 && b3 == 71) { return "image/png" }
+        if (b0 == 0 && b1 == 0 && b2 == 1 && b3 == 0) { return "image/x-icon" }
+        if (b0 == 255 && b1 == 216) { return "image/jpeg" }
+    }
+    var trimmed = raw.trim()
+    if (trimmed.startsWith("<svg") || trimmed.startsWith("<?xml")) { return "image/svg+xml" }
+    var lower = filePath.toLower()
+    if (lower.endsWith(".ico")) { return "image/x-icon" }
+    if (lower.endsWith(".svg")) { return "image/svg+xml" }
+    if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) { return "image/jpeg" }
+    return "image/png"
+}
+
+method setIcon(string iconPath): bool {
+    appIconPath = iconPath
+    if (os.isFile(iconPath)) {
+        appIconBytes = os.readFile(iconPath)
+        appIconMime = detectIconMime(appIconBytes, iconPath)
+    }
+    if (windowOpen()) {
+        return wvSetIcon(iconPath)
+    }
+    return os.isFile(iconPath)
+}
+
+method setIconBytes(string rawBytes): bool {
+    appIconBytes = rawBytes
+    appIconMime = detectIconMime(rawBytes, "")
+    if (windowOpen()) {
+        return wvSetIconBytes(rawBytes)
+    }
+    return bytes.size(rawBytes) > 0
+}
+
+method setIconBase64(string encoded): bool {
+    if (encoded == "") { return false }
+    return setIconBytes(base64.decode(encoded))
+}
+
+method storeIconOption(map<string, object> opts) {
+    if (opts.has("iconBase64") && text(opts["iconBase64"]) != "") {
+        appIconBytes = base64.decode(text(opts["iconBase64"]))
+        appIconMime = detectIconMime(appIconBytes, "")
+        return
+    }
+    if (opts.has("icon") && text(opts["icon"]) != "") {
+        appIconPath = text(opts["icon"])
+        if (os.isFile(appIconPath)) {
+            appIconBytes = os.readFile(appIconPath)
+            appIconMime = detectIconMime(appIconBytes, appIconPath)
+        }
+    }
+}
+
+method applyWindowIcon(map<string, object> opts) {
+    storeIconOption(opts)
+    if (appIconBytes != "") {
+        if (wvSetIconBytes(appIconBytes)) { return }
+    }
+    if (appIconPath != "") {
+        wvSetIcon(appIconPath)
+    }
+}
 
 method setTitle(string title): bool {
     return wvSetTitle(title)
@@ -980,6 +1064,7 @@ method window(string title, integer width, integer height, map<string, object> o
     }
     if (wvCreate(title, width, height, resizable, devtools) == false) {
         if (fallback) {
+            storeIconOption(opts)
             var p = port(8080)
             if (opts.has("port")) {
                 p = toInt(opts["port"])
@@ -991,6 +1076,7 @@ method window(string title, integer width, integer height, map<string, object> o
         eprintln "web: cannot open native window: ${windowError()}"
         return false
     }
+    applyWindowIcon(opts)
     var firstRoute = routes[0][1]
     for (r in routes) {
         if (r[0].length() == 0) {
@@ -1265,6 +1351,15 @@ method dispatch(NvhConn conn, string verb, string target, string body, map<strin
     if (verb != "GET" && verb != "HEAD") {
         logRequest(verb, target, HTTP_NOT_ALLOWED)
         respond(conn, verb, HTTP_NOT_ALLOWED, "text/plain", "method not allowed")
+        return 0
+    }
+    if (where == "/favicon.ico" && appIconBytes != "") {
+        var mime = appIconMime
+        if (mime == "") {
+            mime = "image/png"
+        }
+        logRequest(verb, target, HTTP_OK)
+        respond(conn, verb, HTTP_OK, mime, appIconBytes)
         return 0
     }
     if (serveMounted(conn, verb, target, where)) {

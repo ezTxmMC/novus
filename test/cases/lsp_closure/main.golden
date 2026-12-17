@@ -1,12 +1,12 @@
 == packages, nested package, @file, std, unreachable files
-  root=[/p] files=17
+  root=[/p] files=18
   /p/main.nv Project root=/p q=[] package=[] module=[] rootLevel=true
   /p/geo/Sub.nvh Project root=/p q=[geo] package=[geo] module=[] rootLevel=false
   /p/geo/circle.nv Project root=/p q=[geo] package=[geo] module=[] rootLevel=false
   /p/geo/units.nv Project root=/p q=[geo] package=[geo] module=[] rootLevel=false
   /p/helpers.nv Project root=/p q=[] package=[] module=[] rootLevel=true
   /p/geo/shapes/square.nv Project root=/p q=[shapes] package=[geo/shapes] module=[] rootLevel=false
-  std: [web, strings, bridge, bytes, crypto, io, json, math, net, os, path]
+  std: [web, strings, base64, bridge, bytes, crypto, io, json, math, net, os, path]
 == qualifier is the last segment, package main means root level
   root=[/p] files=5
   /p/main.nv Project root=/p q=[] package=[] module=[] rootLevel=true
@@ -104,14 +104,14 @@
   loadStandard: std:strings Standard q=[strings] module=[strings] root=[]
   loadStandard of an unknown module is nothing true
 == entries are normalised
-  root=[/p] files=17
+  root=[/p] files=18
   /p/main.nv Project root=/p q=[] package=[] module=[] rootLevel=true
   /p/geo/Sub.nvh Project root=/p q=[geo] package=[geo] module=[] rootLevel=false
   /p/geo/circle.nv Project root=/p q=[geo] package=[geo] module=[] rootLevel=false
   /p/geo/units.nv Project root=/p q=[geo] package=[geo] module=[] rootLevel=false
   /p/helpers.nv Project root=/p q=[] package=[] module=[] rootLevel=true
   /p/geo/shapes/square.nv Project root=/p q=[shapes] package=[geo/shapes] module=[] rootLevel=false
-  std: [web, strings, bridge, bytes, crypto, io, json, math, net, os, path]
+  std: [web, strings, base64, bridge, bytes, crypto, io, json, math, net, os, path]
 == dependencies: entry, package, file, transitive, replace, statuses
   root=[/p] files=9
   /p/main.nv Project root=/p q=[] package=[] module=[] rootLevel=true
@@ -142,19 +142,19 @@
   /cache/ex.com/lib@v1/other.nv Dependency root=/cache/ex.com/lib@v1 q=[] package=[] module=[ex.com/lib] rootLevel=true
   std: []
 == components: implicit web, tags found next to the file, in components/ and ../components/
-  root=[/p] files=16
+  root=[/p] files=17
   /p/main.nv Project root=/p q=[] package=[] module=[] rootLevel=true
   /p/pages/Home.nvh Project root=/p q=[pages] package=[pages] module=[] rootLevel=false
   /p/pages/components/Item.nvh Project root=/p q=[components] package=[pages/components] module=[] rootLevel=false
   /p/components/Card.nvh Project root=/p q=[components] package=[components] module=[] rootLevel=false
   /p/helpers.nv Project root=/p q=[] package=[] module=[] rootLevel=true
-  std: [strings, web, bridge, bytes, crypto, io, json, math, net, os, path]
+  std: [strings, web, base64, bridge, bytes, crypto, io, json, math, net, os, path]
   Ghost (inside <style>) loaded false, Hidden (in a comment) loaded false
   page kind nvh imports 1 class Home
 == a component as the main file
-  root=[/p] files=12
+  root=[/p] files=13
   /p/Page.nvh Project root=/p q=[] package=[] module=[] rootLevel=true
-  std: [web, bridge, bytes, crypto, io, json, math, net, os, path, strings]
+  std: [web, base64, bridge, bytes, crypto, io, json, math, net, os, path, strings]
 == a local web folder wins over the std web module
   root=[/p] files=3
   /p/main.nv Project root=/p q=[] package=[] module=[] rootLevel=true
@@ -215,7 +215,7 @@
 == real examples/shapes/main.nv
   files 1 same set as novusc true; std modules 0 same set as novusc true; issues 0
 == real examples/web/main.nv
-  files 10 same set as novusc true; std modules 12 same set as novusc true; issues 0
+  files 10 same set as novusc true; std modules 13 same set as novusc true; issues 0
 == real test/cases/imports/main.nv
   files 4 same set as novusc true; std modules 1 same set as novusc true; issues 0
 == real test/cases/packages/main.nv
@@ -223,7 +223,7 @@
 == real test/cases/project/main.nv
   files 3 same set as novusc true; std modules 0 same set as novusc true; issues 0
 == real test/cases/web/main.nv
-  files 6 same set as novusc true; std modules 11 same set as novusc true; issues 0
+  files 6 same set as novusc true; std modules 12 same set as novusc true; issues 0
 == live compiler/main.nv
   issues 0 all files exist true follows imports true uses std true
 == qualifiers of test/cases/packages/main.nv

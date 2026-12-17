@@ -406,7 +406,7 @@ console.log('modern syntax (alpha.11)');
   const termItems = complete(modernWs, a, offsetOf(modernSrc, 'term.green') + 'term.'.length);
   check(termItems.some(i => i.label === 'green') && termItems.some(i => i.label === 'stripAnsi'), 'completion on term. lists term methods');
 
-  const manifestSrc = 'project "github.com/user/app"\nversion "0.1.0"\nmode "window"\ntitle "Demo"\nwidth "1200"\nheight "800"\n';
+  const manifestSrc = 'project "github.com/user/app"\nversion "0.1.0"\nmode "window"\ntitle "Demo"\nwidth "1200"\nheight "800"\nicon "assets/icon.png"\n';
   const manifestAnalysis = modernWs.analyze('file:///demo/project.nv', manifestSrc);
   check(manifestAnalysis.diagnostics.length === 0, `project.nv with mode/title/width/height validates cleanly (${manifestAnalysis.diagnostics.map(d => d.message).join('; ')})`);
 

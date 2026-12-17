@@ -186,6 +186,11 @@ method nvhEntryMain(string mainFile, map<string, string> appOpts): string {
     if (appOpts.has("mode")) {
         mode = appOpts["mode"]
     }
+    var iconPath = ""
+    if (appOpts.has("icon") && appOpts["icon"] != "") {
+        iconPath = appOpts["icon"]
+    }
+    var iconB64 = readIconBase64(iconPath)
     if (mode == "window" || mode == "app") {
         var title = cls
         if (appOpts.has("title") && appOpts["title"] != "") {
@@ -207,7 +212,22 @@ method nvhEntryMain(string mainFile, map<string, string> appOpts): string {
         if (appOpts.has("fallback") && appOpts["fallback"] == "true") {
             fallback = "true"
         }
-        return "import web\nimport os\nmethod main(array<string> args) {\n    var useServe = false\n    var useDevtools = " + devtools + "\n    for (a in args) {\n        if (a == \"--serve\") { useServe = true }\n        if (a == \"--devtools\") { useDevtools = true }\n    }\n    if (useServe) {\n        web.page(\"/\", " + cls + "())\n        web.serve(web.port(8080))\n        return 0\n    }\n    var ok = web.open(" + cls + "(), {\"title\": \"" + nvhEsc(title) + "\", \"width\": " + width + ", \"height\": " + height + ", \"devtools\": useDevtools, \"fallback\": " + fallback + "})\n    if (ok == false) { return 1 }\n    return 0\n}\n"
+        var iconOpt = ""
+        var serveIconLine = ""
+        if (iconB64 != "") {
+            iconOpt = ", \"iconBase64\": \"" + iconB64 + "\""
+            serveIconLine = "        web.setIconBase64(\"" + iconB64 + "\")\n"
+        } else if (iconPath != "") {
+            iconOpt = ", \"icon\": \"" + nvhEsc(iconPath) + "\""
+            serveIconLine = "        web.setIcon(\"" + nvhEsc(iconPath) + "\")\n"
+        }
+        return "import web\nimport os\nmethod main(array<string> args) {\n    var useServe = false\n    var useDevtools = " + devtools + "\n    for (a in args) {\n        if (a == \"--serve\") { useServe = true }\n        if (a == \"--devtools\") { useDevtools = true }\n    }\n    if (useServe) {\n" + serveIconLine + "        web.page(\"/\", " + cls + "())\n        web.serve(web.port(8080))\n        return 0\n    }\n    var ok = web.open(" + cls + "(), {\"title\": \"" + nvhEsc(title) + "\", \"width\": " + width + ", \"height\": " + height + ", \"devtools\": useDevtools, \"fallback\": " + fallback + iconOpt + "})\n    if (ok == false) { return 1 }\n    return 0\n}\n"
     }
-    return "import web\nmethod main {\n    web.page(\"/\", " + cls + "())\n    web.serve(web.port(8080))\n}\n"
+    var webIconLine = ""
+    if (iconB64 != "") {
+        webIconLine = "    web.setIconBase64(\"" + iconB64 + "\")\n"
+    } else if (iconPath != "") {
+        webIconLine = "    web.setIcon(\"" + nvhEsc(iconPath) + "\")\n"
+    }
+    return "import web\nmethod main {\n" + webIconLine + "    web.page(\"/\", " + cls + "())\n    web.serve(web.port(8080))\n}\n"
 }

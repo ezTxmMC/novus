@@ -55,6 +55,7 @@ method printUsage() {
     println "  --title <text>    initial window title"
     println "  --width <px>      initial window width (default: 1024)"
     println "  --height <px>     initial window height (default: 720)"
+    println "  --icon <path>     window & app icon (.png, .ico, .svg, .icns)"
     println "  --devtools        enable WebView developer tools"
     println "  --fallback        fall back to HTTP server when no graphical display is available"
 }
@@ -79,7 +80,7 @@ method optionsFrom(array<string> arguments, integer from): map<string, string> {
     var i = from
     while (i < arguments.length()) {
         var a = arguments[i]
-        if (a == "-o" || a == "--cc" || a == "--cflags" || a == "--target" || a == "--title" || a == "--width" || a == "--height") {
+        if (a == "-o" || a == "--cc" || a == "--cflags" || a == "--target" || a == "--title" || a == "--width" || a == "--height" || a == "--icon") {
             if (i + 1 >= arguments.length()) {
                 eprintln "novusc: option ${a} needs a value"
                 exit(1)

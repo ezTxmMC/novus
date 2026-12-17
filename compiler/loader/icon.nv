@@ -1,0 +1,91 @@
+package loader
+
+import base64
+import os
+
+// App icon embedding and PNG-to-ICO conversion for standalone native apps.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+private final MAX_EMBED_ICON_BYTES = 2097152
+
+method readIconBase64(string iconPath): string {
+    if (iconPath == "" || fileExists(iconPath) == false) {
+        return ""
+    }
+    var size = os.fileSize(iconPath)
+    if (size <= 0 || size > MAX_EMBED_ICON_BYTES) {
+        return ""
+    }
+    var raw = os.readFile(iconPath)
+    if (raw.length() <= 0) {
+        return ""
+    }
+    return base64.encode(raw)
+}
+
+method u16le(integer value): string {
+    return chr(value & 255) + chr((value >> 8) & 255)
+}
+
+method u32le(integer value): string {
+    return chr(value & 255) + chr((value >> 8) & 255) + chr((value >> 16) & 255) + chr((value >> 24) & 255)
+}
+
+method u32beAt(string raw, integer offset): integer {
+    return (ord(raw.charAt(offset)) << 24) | (ord(raw.charAt(offset + 1)) << 16) |
+        (ord(raw.charAt(offset + 2)) << 8) | ord(raw.charAt(offset + 3))
+}
+
+method isIcoBytes(string raw): bool {
+    if (raw.length() < 22) {
+        return false
+    }
+    return ord(raw.charAt(0)) == 0 && ord(raw.charAt(1)) == 0 && ord(raw.charAt(2)) == 1 && ord(raw.charAt(3)) == 0
+}
+
+method isPngBytes(string raw): bool {
+    if (raw.length() < 24) {
+        return false
+    }
+    return ord(raw.charAt(0)) == 137 && ord(raw.charAt(1)) == 80 && ord(raw.charAt(2)) == 78 && ord(raw.charAt(3)) == 71
+}
+
+// Wraps a raw PNG image in a valid 22-byte Windows Vista+ PNG-in-ICO header.
+method wrapPngAsIco(string pngRaw): string {
+    if (isPngBytes(pngRaw) == false) {
+        return ""
+    }
+    var width = u32beAt(pngRaw, 16)
+    var height = u32beAt(pngRaw, 20)
+    var wByte = width
+    if (wByte <= 0 || wByte >= 256) {
+        wByte = 0
+    }
+    var hByte = height
+    if (hByte <= 0 || hByte >= 256) {
+        hByte = 0
+    }
+    var dir = u16le(0) + u16le(1) + u16le(1)
+    var entry = chr(wByte) + chr(hByte) + chr(0) + chr(0) + u16le(1) + u16le(32) + u32le(pngRaw.length()) + u32le(22)
+    return dir + entry + pngRaw
+}
+
+// Writes a Windows .ico file from an existing .ico or .png icon source.
+method writeWindowsIco(string srcPath, string destPath): bool {
+    if (srcPath == "" || fileExists(srcPath) == false) {
+        return false
+    }
+    var raw = os.readFile(srcPath)
+    if (isIcoBytes(raw)) {
+        writeFile(destPath, raw)
+        return true
+    }
+    var wrapped = wrapPngAsIco(raw)
+    if (wrapped == "") {
+        return false
+    }
+    writeFile(destPath, wrapped)
+    return true
+}

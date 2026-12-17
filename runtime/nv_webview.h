@@ -88,6 +88,14 @@ typedef void (*nv_gtk_window_fullscreen_fn)(void *);
 typedef void (*nv_gtk_window_unfullscreen_fn)(void *);
 typedef void (*nv_gtk_window_maximize_fn)(void *);
 typedef void (*nv_gtk_window_iconify_fn)(void *);
+typedef int (*nv_gtk_window_set_icon_from_file_fn)(void *, const char *, void **);
+typedef void (*nv_gtk_window_set_icon_fn)(void *, void *);
+typedef void *(*nv_gdk_pixbuf_loader_new_fn)(void);
+typedef int (*nv_gdk_pixbuf_loader_write_fn)(void *, const unsigned char *, size_t, void **);
+typedef int (*nv_gdk_pixbuf_loader_close_fn)(void *, void **);
+typedef void *(*nv_gdk_pixbuf_loader_get_pixbuf_fn)(void *);
+typedef void (*nv_g_object_unref_fn)(void *);
+typedef void (*nv_g_error_free_fn)(void *);
 typedef void (*nv_gtk_container_add_fn)(void *, void *);
 typedef void (*nv_gtk_widget_show_all_fn)(void *);
 typedef void (*nv_gtk_widget_destroy_fn)(void *);
@@ -114,6 +122,7 @@ static struct {
     int ok;
     void *gtk_lib;
     void *wk_lib;
+    void *pixbuf_lib;
     nv_gtk_init_check_fn gtk_init_check;
     nv_gtk_window_new_fn gtk_window_new;
     nv_gtk_window_set_title_fn gtk_window_set_title;
@@ -123,6 +132,14 @@ static struct {
     nv_gtk_window_unfullscreen_fn gtk_window_unfullscreen;
     nv_gtk_window_maximize_fn gtk_window_maximize;
     nv_gtk_window_iconify_fn gtk_window_iconify;
+    nv_gtk_window_set_icon_from_file_fn gtk_window_set_icon_from_file;
+    nv_gtk_window_set_icon_fn gtk_window_set_icon;
+    nv_gdk_pixbuf_loader_new_fn pixbuf_loader_new;
+    nv_gdk_pixbuf_loader_write_fn pixbuf_loader_write;
+    nv_gdk_pixbuf_loader_close_fn pixbuf_loader_close;
+    nv_gdk_pixbuf_loader_get_pixbuf_fn pixbuf_loader_get_pixbuf;
+    nv_g_object_unref_fn g_object_unref;
+    nv_g_error_free_fn g_error_free;
     nv_gtk_container_add_fn gtk_container_add;
     nv_gtk_widget_show_all_fn gtk_widget_show_all;
     nv_gtk_widget_destroy_fn gtk_widget_destroy;
@@ -177,6 +194,15 @@ static int nv_gtk_load(void) {
     NV_GSYM(nv_gtk.gtk_lib, gtk_window_unfullscreen, "gtk_window_unfullscreen");
     NV_GSYM(nv_gtk.gtk_lib, gtk_window_maximize, "gtk_window_maximize");
     NV_GSYM(nv_gtk.gtk_lib, gtk_window_iconify, "gtk_window_iconify");
+    NV_GSYM(nv_gtk.gtk_lib, gtk_window_set_icon_from_file, "gtk_window_set_icon_from_file");
+    NV_GSYM(nv_gtk.gtk_lib, gtk_window_set_icon, "gtk_window_set_icon");
+    NV_GSYM(nv_gtk.gtk_lib, g_object_unref, "g_object_unref");
+    NV_GSYM(nv_gtk.gtk_lib, g_error_free, "g_error_free");
+    nv_gtk.pixbuf_lib = dlopen("libgdk_pixbuf-2.0.so.0", RTLD_LAZY | RTLD_GLOBAL);
+    NV_GSYM(nv_gtk.pixbuf_lib ? nv_gtk.pixbuf_lib : nv_gtk.gtk_lib, pixbuf_loader_new, "gdk_pixbuf_loader_new");
+    NV_GSYM(nv_gtk.pixbuf_lib ? nv_gtk.pixbuf_lib : nv_gtk.gtk_lib, pixbuf_loader_write, "gdk_pixbuf_loader_write");
+    NV_GSYM(nv_gtk.pixbuf_lib ? nv_gtk.pixbuf_lib : nv_gtk.gtk_lib, pixbuf_loader_close, "gdk_pixbuf_loader_close");
+    NV_GSYM(nv_gtk.pixbuf_lib ? nv_gtk.pixbuf_lib : nv_gtk.gtk_lib, pixbuf_loader_get_pixbuf, "gdk_pixbuf_loader_get_pixbuf");
     NV_GSYM(nv_gtk.gtk_lib, gtk_container_add, "gtk_container_add");
     NV_GSYM(nv_gtk.gtk_lib, gtk_widget_show_all, "gtk_widget_show_all");
     NV_GSYM(nv_gtk.gtk_lib, gtk_widget_destroy, "gtk_widget_destroy");
@@ -360,6 +386,61 @@ static nv nv_webview_set_title(nv titleVal) {
     return nv_bool(1);
 }
 
+static nv nv_webview_set_icon(nv pathVal) {
+    void *gerr = 0;
+    int ok;
+    if (!nv_wv_open || !nv_gtk.window || !nv_gtk.gtk_window_set_icon_from_file) return nv_bool(0);
+    ok = nv_gtk.gtk_window_set_icon_from_file(nv_gtk.window, nv_display(pathVal), &gerr);
+    if (gerr && nv_gtk.g_error_free) {
+        nv_gtk.g_error_free(gerr);
+    }
+    if (!ok) {
+        nv_wv_set_err("failed to load window icon from file");
+        return nv_bool(0);
+    }
+    return nv_bool(1);
+}
+
+static nv nv_webview_set_icon_bytes(nv dataVal) {
+    int len = 0;
+    const char *raw = nv_bin(dataVal, &len);
+    void *loader;
+    void *pixbuf = 0;
+    void *gerr = 0;
+    int wrote, closed;
+    if (!nv_wv_open || !nv_gtk.window || !raw || len <= 0) return nv_bool(0);
+    if (!nv_gtk.gtk_window_set_icon || !nv_gtk.pixbuf_loader_new || !nv_gtk.pixbuf_loader_write ||
+        !nv_gtk.pixbuf_loader_close || !nv_gtk.pixbuf_loader_get_pixbuf) {
+        nv_wv_set_err("gdk-pixbuf loader unavailable");
+        return nv_bool(0);
+    }
+    loader = nv_gtk.pixbuf_loader_new();
+    if (!loader) return nv_bool(0);
+    wrote = nv_gtk.pixbuf_loader_write(loader, (const unsigned char *)raw, (size_t)len, &gerr);
+    if (gerr && nv_gtk.g_error_free) {
+        nv_gtk.g_error_free(gerr);
+        gerr = 0;
+    }
+    closed = nv_gtk.pixbuf_loader_close(loader, &gerr);
+    if (gerr && nv_gtk.g_error_free) {
+        nv_gtk.g_error_free(gerr);
+    }
+    if (wrote && closed) {
+        pixbuf = nv_gtk.pixbuf_loader_get_pixbuf(loader);
+    }
+    if (pixbuf) {
+        nv_gtk.gtk_window_set_icon(nv_gtk.window, pixbuf);
+    }
+    if (nv_gtk.g_object_unref) {
+        nv_gtk.g_object_unref(loader);
+    }
+    if (!pixbuf) {
+        nv_wv_set_err("failed to decode window icon bytes");
+        return nv_bool(0);
+    }
+    return nv_bool(1);
+}
+
 static nv nv_webview_set_size(nv wVal, nv hVal) {
     if (!nv_wv_open || !nv_gtk.window) return nv_bool(0);
     nv_gtk.gtk_window_set_default_size(nv_gtk.window, (int)nv_as_int(wVal), (int)nv_as_int(hVal));
@@ -504,6 +585,8 @@ static struct {
     nv_co_init_fn co_init;
     nv_co_free_fn co_free;
     HWND hwnd;
+    HICON icon_big;
+    HICON icon_small;
     NvWV2Ctrl *ctrl;
     NvWV2Core *core;
     int devtools;
@@ -646,6 +729,14 @@ static LRESULT CALLBACK nv_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         }
         return 0;
     case WM_DESTROY:
+        if (nv_win.icon_big) {
+            DestroyIcon(nv_win.icon_big);
+            if (nv_win.icon_small && nv_win.icon_small != nv_win.icon_big) {
+                DestroyIcon(nv_win.icon_small);
+            }
+            nv_win.icon_big = 0;
+            nv_win.icon_small = 0;
+        }
         nv_wv_open = 0;
         nv_bridge_set_wake(0);
         PostQuitMessage(0);
@@ -689,6 +780,8 @@ static nv nv_webview_create(nv titleVal, nv widthVal, nv heightVal, nv resizable
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = nv_win_wndproc;
     wc.hInstance = GetModuleHandleW(0);
+    wc.hIcon = (HICON)LoadImageW(wc.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED);
+    wc.hIconSm = (HICON)LoadImageW(wc.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, 16, 16, LR_SHARED);
     wc.lpszClassName = L"NovusWebViewWindow";
     RegisterClassExW(&wc);
     if (!nv_truthy(resizableVal)) {
@@ -750,6 +843,105 @@ static nv nv_webview_set_title(nv titleVal) {
     if (!nv_wv_open || !nv_win.hwnd || !w) { free(w); return nv_bool(0); }
     SetWindowTextW(nv_win.hwnd, w);
     free(w);
+    return nv_bool(1);
+}
+
+static HICON nv_win_hicon_from_bytes(const unsigned char *buf, int len, int desired) {
+    if (!buf || len < 8) return 0;
+    if (buf[0] == 0x89 && buf[1] == 'P' && buf[2] == 'N' && buf[3] == 'G') {
+        return CreateIconFromResourceEx((PBYTE)buf, (DWORD)len, TRUE, 0x00030000, desired, desired, LR_DEFAULTCOLOR);
+    }
+    if (len >= 22 && buf[0] == 0 && buf[1] == 0 && buf[2] == 1 && buf[3] == 0) {
+        int count = (int)buf[4] | ((int)buf[5] << 8);
+        int bestOff = -1;
+        int bestSize = 0;
+        int bestScore = -1;
+        int i;
+        for (i = 0; i < count && 6 + (i + 1) * 16 <= len; i++) {
+            const unsigned char *ent = buf + 6 + i * 16;
+            int w = ent[0] == 0 ? 256 : (int)ent[0];
+            unsigned int sz = (unsigned int)ent[8] | ((unsigned int)ent[9] << 8) | ((unsigned int)ent[10] << 16) | ((unsigned int)ent[11] << 24);
+            unsigned int off = (unsigned int)ent[12] | ((unsigned int)ent[13] << 8) | ((unsigned int)ent[14] << 16) | ((unsigned int)ent[15] << 24);
+            int score;
+            if (off > (unsigned int)len || sz == 0 || sz > (unsigned int)len - off) continue;
+            score = desired > 0 ? (1000 - (w >= desired ? w - desired : (desired - w) * 4)) : w;
+            if (score > bestScore) {
+                bestScore = score;
+                bestOff = (int)off;
+                bestSize = (int)sz;
+            }
+        }
+        if (bestOff >= 0 && bestSize > 0) {
+            return CreateIconFromResourceEx((PBYTE)(buf + bestOff), (DWORD)bestSize, TRUE, 0x00030000, desired, desired, LR_DEFAULTCOLOR);
+        }
+    }
+    return 0;
+}
+
+static int nv_win_apply_icons(HICON bigIcon, HICON smallIcon) {
+    HICON oldBig = nv_win.icon_big;
+    HICON oldSmall = nv_win.icon_small;
+    if (!bigIcon && !smallIcon) return 0;
+    if (!bigIcon) bigIcon = smallIcon;
+    if (!smallIcon) smallIcon = bigIcon;
+    SendMessageW(nv_win.hwnd, WM_SETICON, ICON_BIG, (LPARAM)bigIcon);
+    SendMessageW(nv_win.hwnd, WM_SETICON, ICON_SMALL, (LPARAM)smallIcon);
+    nv_win.icon_big = bigIcon;
+    nv_win.icon_small = smallIcon;
+    if (oldBig) DestroyIcon(oldBig);
+    if (oldSmall && oldSmall != oldBig) DestroyIcon(oldSmall);
+    return 1;
+}
+
+static nv nv_webview_set_icon_bytes(nv dataVal) {
+    int len = 0;
+    const char *raw = nv_bin(dataVal, &len);
+    HICON bigIcon, smallIcon;
+    if (!nv_wv_open || !nv_win.hwnd || !raw || len <= 0) return nv_bool(0);
+    bigIcon = nv_win_hicon_from_bytes((const unsigned char *)raw, len, 0);
+    smallIcon = nv_win_hicon_from_bytes((const unsigned char *)raw, len, 16);
+    if (!nv_win_apply_icons(bigIcon, smallIcon)) {
+        nv_wv_set_err("failed to decode Windows window icon (expected PNG or ICO)");
+        return nv_bool(0);
+    }
+    return nv_bool(1);
+}
+
+static nv nv_webview_set_icon(nv pathVal) {
+    wchar_t *wpath;
+    FILE *fp;
+    long fsize;
+    unsigned char *buf;
+    HICON bigIcon = 0, smallIcon = 0;
+    if (!nv_wv_open || !nv_win.hwnd) return nv_bool(0);
+    wpath = nv_win_utf8_to_wide(nv_display(pathVal));
+    if (!wpath) return nv_bool(0);
+    fp = _wfopen(wpath, L"rb");
+    if (fp) {
+        if (fseek(fp, 0, SEEK_END) == 0) {
+            fsize = ftell(fp);
+            if (fsize > 0 && fsize <= 8 * 1024 * 1024 && fseek(fp, 0, SEEK_SET) == 0) {
+                buf = (unsigned char *)malloc((size_t)fsize);
+                if (buf) {
+                    if ((long)fread(buf, 1, (size_t)fsize, fp) == fsize) {
+                        bigIcon = nv_win_hicon_from_bytes(buf, (int)fsize, 0);
+                        smallIcon = nv_win_hicon_from_bytes(buf, (int)fsize, 16);
+                    }
+                    free(buf);
+                }
+            }
+        }
+        fclose(fp);
+    }
+    if (!bigIcon && !smallIcon) {
+        bigIcon = (HICON)LoadImageW(0, wpath, IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE);
+        smallIcon = (HICON)LoadImageW(0, wpath, IMAGE_ICON, 16, 16, LR_LOADFROMFILE);
+    }
+    free(wpath);
+    if (!nv_win_apply_icons(bigIcon, smallIcon)) {
+        nv_wv_set_err("failed to load Windows window icon from file");
+        return nv_bool(0);
+    }
     return nv_bool(1);
 }
 
@@ -1040,6 +1232,45 @@ static nv nv_webview_set_title(nv titleVal) {
     return nv_bool(1);
 }
 
+static nv nv_webview_set_icon(nv pathVal) {
+#if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
+    (void)pathVal;
+    return nv_bool(0);
+#else
+    nv_id img;
+    if (!nv_wv_open || !nv_mac.app) return nv_bool(0);
+    img = NV_MSG1(NV_MSG0(nv_mac.get_class("NSImage"), "alloc"), "initWithContentsOfFile:", nv_id, nv_mac_nsstr(nv_display(pathVal)));
+    if (!img) {
+        nv_wv_set_err("failed to load macOS app icon from file");
+        return nv_bool(0);
+    }
+    NV_MSG1(nv_mac.app, "setApplicationIconImage:", nv_id, img);
+    NV_MSG0(img, "release");
+    return nv_bool(1);
+#endif
+}
+
+static nv nv_webview_set_icon_bytes(nv dataVal) {
+#if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
+    (void)dataVal;
+    return nv_bool(0);
+#else
+    int len = 0;
+    const char *raw = nv_bin(dataVal, &len);
+    nv_id data, img;
+    if (!nv_wv_open || !nv_mac.app || !raw || len <= 0) return nv_bool(0);
+    data = NV_MSG2(nv_mac.get_class("NSData"), "dataWithBytes:length:", const void *, raw, unsigned long, (unsigned long)len);
+    img = data ? NV_MSG1(NV_MSG0(nv_mac.get_class("NSImage"), "alloc"), "initWithData:", nv_id, data) : 0;
+    if (!img) {
+        nv_wv_set_err("failed to decode macOS app icon bytes");
+        return nv_bool(0);
+    }
+    NV_MSG1(nv_mac.app, "setApplicationIconImage:", nv_id, img);
+    NV_MSG0(img, "release");
+    return nv_bool(1);
+#endif
+}
+
 static nv nv_webview_set_size(nv wVal, nv hVal) {
     NvCgSize sz;
     if (!nv_wv_open || !nv_mac.window) return nv_bool(0);
@@ -1166,6 +1397,8 @@ static nv nv_webview_set_title(nv titleVal) {
     nv_and.title_cb(nv_display(titleVal));
     return nv_bool(1);
 }
+static nv nv_webview_set_icon(nv pathVal) { (void)pathVal; return nv_bool(0); }
+static nv nv_webview_set_icon_bytes(nv dataVal) { (void)dataVal; return nv_bool(0); }
 
 static nv nv_webview_set_size(nv wVal, nv hVal) { (void)wVal; (void)hVal; return nv_bool(0); }
 static nv nv_webview_set_fullscreen(nv onVal) { (void)onVal; return nv_bool(0); }
@@ -1194,6 +1427,8 @@ static nv nv_webview_set_html(nv a) { (void)a; return nv_bool(0); }
 static nv nv_webview_navigate(nv a) { (void)a; return nv_bool(0); }
 static nv nv_webview_eval(nv a) { (void)a; return nv_bool(0); }
 static nv nv_webview_set_title(nv a) { (void)a; return nv_bool(0); }
+static nv nv_webview_set_icon(nv a) { (void)a; return nv_bool(0); }
+static nv nv_webview_set_icon_bytes(nv a) { (void)a; return nv_bool(0); }
 static nv nv_webview_set_size(nv a, nv b) { (void)a; (void)b; return nv_bool(0); }
 static nv nv_webview_set_fullscreen(nv a) { (void)a; return nv_bool(0); }
 static nv nv_webview_minimize(void) { return nv_bool(0); }

@@ -1,0 +1,82 @@
+package main
+
+import base64
+import os
+import path
+import test
+import web
+
+// End-to-end tests for native window & app icon support (runtime, std/web, project.nv, --icon).
+
+private final ONE_PX_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+
+method novuscBin(): string {
+    var envBin = os.env("NOVUSC")
+    if (envBin != "" && os.isFile(envBin)) {
+        return envBin
+    }
+    var ext = ""
+    if (os.platform() == "windows") {
+        ext = ".exe"
+    }
+    var local = path.join(os.cwd(), "build", "novusc" + ext)
+    if (os.isFile(local)) {
+        return local
+    }
+    return "novusc" + ext
+}
+
+method testWebIconApiHeadless() {
+    var dir = test.tempDir("nv-icon-api")
+    var pngFile = path.join(dir, "icon.png")
+    var rawPng = base64.decode(ONE_PX_PNG_B64)
+    os.writeFile(pngFile, rawPng)
+
+    test.assertTrue(web.setIconBase64(ONE_PX_PNG_B64), "setIconBase64 accepts valid PNG")
+    test.assertFalse(web.setIconBase64(""), "setIconBase64 rejects empty string")
+    test.assertTrue(web.setIconBytes(rawPng), "setIconBytes accepts raw PNG bytes")
+    test.assertTrue(web.setIcon(pngFile), "setIcon accepts existing file")
+    test.assertFalse(web.setIcon(path.join(dir, "missing.png")), "setIcon returns false for missing file")
+    test.assertFalse(web.wvSetIcon(pngFile), "wvSetIcon returns false when no window is open")
+    test.assertFalse(web.wvSetIconBytes(rawPng), "wvSetIconBytes returns false when no window is open")
+    test.assertEqual(web.detectIconMime(rawPng, ""), "image/png", "detects PNG magic bytes")
+    var icoHeader = chr(0) + chr(0) + chr(1) + chr(0) + "xxxx"
+    test.assertEqual(web.detectIconMime(icoHeader, ""), "image/x-icon", "detects ICO magic bytes")
+    test.assertEqual(web.detectIconMime("<svg></svg>", ""), "image/svg+xml", "detects SVG content")
+
+    os.removeAll(dir)
+}
+
+method testNvhIconManifestAndCliEmbed() {
+    var bin = novuscBin()
+    var dir = test.tempDir("nv-icon-cli")
+    var pngFile = path.join(dir, "logo.png")
+    var appFile = path.join(dir, "App.nvh")
+    var outBin = path.join(dir, "demo_app")
+    os.writeFile(pngFile, base64.decode(ONE_PX_PNG_B64))
+    os.writeFile(path.join(dir, "project.nv"),
+        "project \"example.com/icondemo\"\n" +
+        "main \"App.nvh\"\n" +
+        "mode \"window\"\n" +
+        "title \"IconDemo\"\n" +
+        "icon \"logo.png\"\n")
+    os.writeFile(appFile, "<div><h1>Hello Icon</h1></div>\n")
+
+    // Emit C for --window using project.nv `icon "logo.png"` -> must embed base64 icon + native runtime hook
+    var emitted = os.spawnWith(bin, ["emit", appFile, "--window"], {"cwd": dir})
+    var cCode = "" + emitted["stdout"]
+    test.assertEqual(emitted["code"], 0, "emit --window with project.nv icon exits 0")
+    test.assertContains(cCode, "nv_webview_set_icon_bytes", "emitted C includes nv_webview_set_icon_bytes")
+    test.assertContains(cCode, ONE_PX_PNG_B64, "emitted C embeds base64 icon bytes")
+
+    // Emit C for --serve with --icon override -> embeds favicon setter too
+    var served = os.spawnWith(bin, ["emit", appFile, "--serve", "--icon", pngFile], {"cwd": dir})
+    test.assertEqual(served["code"], 0, "emit --serve --icon exits 0")
+    test.assertContains("" + served["stdout"], ONE_PX_PNG_B64, "serve mode embeds base64 favicon")
+
+    // Compile full standalone native binary with --window --icon
+    var built = os.spawnWith(bin, ["build", appFile, "--window", "--icon", pngFile, "-o", outBin], {"cwd": dir})
+    test.assertEqual(built["code"], 0, "build --window --icon compiles cleanly: " + built["stderr"])
+
+    os.removeAll(dir)
+}

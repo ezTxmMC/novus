@@ -52,6 +52,13 @@ method appOptionsFor(string manifestFile, map<string, string> options): map<stri
         if (m.height() != "") {
             appOpts["height"] = m.height()
         }
+        if (m.icon() != "") {
+            var iconPath = m.icon()
+            if (path.isAbsolute(iconPath) == false) {
+                iconPath = path.join(m.dir(), iconPath)
+            }
+            appOpts["icon"] = iconPath
+        }
     }
     if (options.has("--window") || options.has("--app")) {
         appOpts["mode"] = "window"
@@ -67,6 +74,9 @@ method appOptionsFor(string manifestFile, map<string, string> options): map<stri
     }
     if (options.has("--height")) {
         appOpts["height"] = options["--height"]
+    }
+    if (options.has("--icon")) {
+        appOpts["icon"] = options["--icon"]
     }
     if (options.has("--devtools")) {
         appOpts["devtools"] = "true"
@@ -110,8 +120,12 @@ method generateWithOptions(string source, string mode, map<string, string> optio
         progressUpdateDetail(path.basename(manifest))
     }
     var modules = modulesFor(manifest, options.has("--offline"))
+    var appOpts = appOptionsFor(manifest, options)
+    if (appOpts.has("icon") && fileExists(appOpts["icon"])) {
+        deps["file:" + path.absolute(appOpts["icon"])] = "1"
+    }
     progressStep("Loading", path.basename(source))
-    var decls = loadProgramApp(source, modules, deps, appOptionsFor(manifest, options))
+    var decls = loadProgramApp(source, modules, deps, appOpts)
     progressUpdateDetail(loadedFilesLabel(deps))
     if (mode == "include" || mode == "check") {
         return generateProgram(decls, mode)
@@ -132,8 +146,12 @@ method generateSplitWithOptions(string source, map<string, string> options, map<
         progressUpdateDetail(path.basename(manifest))
     }
     var modules = modulesFor(manifest, options.has("--offline"))
+    var appOpts = appOptionsFor(manifest, options)
+    if (appOpts.has("icon") && fileExists(appOpts["icon"])) {
+        deps["file:" + path.absolute(appOpts["icon"])] = "1"
+    }
     progressStep("Loading", path.basename(source))
-    var decls = loadProgramApp(source, modules, deps, appOptionsFor(manifest, options))
+    var decls = loadProgramApp(source, modules, deps, appOpts)
     progressUpdateDetail(loadedFilesLabel(deps))
     return generateProgramSplit(decls, "embed")
 }

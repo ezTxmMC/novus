@@ -245,7 +245,7 @@ method markUsed(string executable) {
 
 method appModeFingerprint(map<string, string> options): string {
     var parts = []
-    for (k in ["--window", "--app", "--serve", "--devtools", "--fallback", "--title", "--width", "--height"]) {
+    for (k in ["--window", "--app", "--serve", "--devtools", "--fallback", "--title", "--width", "--height", "--icon"]) {
         if (options.has(k)) {
             parts.append(k + "=" + options[k])
         }

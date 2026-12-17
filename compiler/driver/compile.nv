@@ -216,6 +216,49 @@ method compilerLabel(map<string, string> options, string output): string {
     return base + " -> " + path.basename(output)
 }
 
+method resolvedIconPath(string source, map<string, string> options): string {
+    if (options.has("--icon") && options["--icon"] != "") {
+        return options["--icon"]
+    }
+    var manifest = findManifest(manifestSearchDir(source, options))
+    if (manifest == "") {
+        return ""
+    }
+    var icon = parseManifest(manifest).icon()
+    if (icon == "") {
+        return ""
+    }
+    if (path.isAbsolute(icon)) {
+        return icon
+    }
+    return path.join(path.dirname(manifest), icon)
+}
+
+method compileWindowsIconResource(string iconPath, string stem, map<string, string> options): string {
+    if (iconPath == "" || isWindows(options) == false || options.has("--target")) {
+        return ""
+    }
+    if (os.hasCommand("windres") == false) {
+        return ""
+    }
+    var icoFile = stem + ".nv_icon.ico"
+    var rcFile = stem + ".nv_icon.rc"
+    var resFile = stem + ".nv_icon.res"
+    if (writeWindowsIco(iconPath, icoFile) == false) {
+        return ""
+    }
+    var escaped = icoFile.replace("\\", "\\\\")
+    writeFile(rcFile, "1 ICON \"" + escaped + "\"\n")
+    var rc = os.run("windres " + quoted(rcFile) + " -O coff -o " + quoted(resFile) + " 2>&1")["code"]
+    removeFile(rcFile)
+    removeFile(icoFile)
+    if (rc != 0 || os.isFile(resFile) == false) {
+        removeFile(resFile)
+        return ""
+    }
+    return resFile
+}
+
 // Compiles `source` to a native executable and returns its path.
 method buildBinary(string source, map<string, string> options): string {
     rejectCacheConflicts(options)
@@ -223,6 +266,10 @@ method buildBinary(string source, map<string, string> options): string {
     var deps = {}
     var code = generateWithOptions(source, runtimeMode(options), options, deps)
     var output = defaultOutput(source, options)
+    var iconPath = resolvedIconPath(source, options)
+    if (iconPath != "") {
+        options["--resolved-icon"] = iconPath
+    }
     if (options.has("--cache")) {
         buildThroughCache(code, output, options)
         return output
@@ -258,12 +305,21 @@ method rejectCacheConflicts(map<string, string> options) {
 // with --keep-c or when the C compiler fails).
 method compileProgram(string code, string output, map<string, string> options) {
     progressStep("Compiling", compilerLabel(options, output))
-    var cFile = output + ".c"
+    var stem = output
     if (output.endsWith(".exe")) {
-        cFile = output.substring(0, output.length() - 4) + ".c"
+        stem = output.substring(0, output.length() - 4)
     }
+    var cFile = stem + ".c"
     writeFile(cFile, code)
-    var command = cCompiler(options) + " " + cFlags(options) + " " + quoted(cFile) + " -o " + quoted(output) + cLibraries(options)
+    var resFile = ""
+    if (options.has("--resolved-icon")) {
+        resFile = compileWindowsIconResource(options["--resolved-icon"], stem, options)
+    }
+    var extraObj = ""
+    if (resFile != "") {
+        extraObj = " " + quoted(resFile)
+    }
+    var command = cCompiler(options) + " " + cFlags(options) + " " + quoted(cFile) + extraObj + " -o " + quoted(output) + cLibraries(options)
     var rc = 0
     var captured = ""
     if (progressIsActive()) {
@@ -272,6 +328,9 @@ method compileProgram(string code, string output, map<string, string> options) {
         captured = "" + res["output"]
     } else {
         rc = exec(command)
+    }
+    if (resFile != "") {
+        removeFile(resFile)
     }
     if (rc != 0) {
         progressAbort()
@@ -367,7 +426,7 @@ method runCommandWithOptions(string source, array<string> arguments, integer arg
                 i = i + 1
                 continue
             }
-            if ((a == "--title" || a == "--width" || a == "--height") && i + 1 < arguments.length()) {
+            if ((a == "--title" || a == "--width" || a == "--height" || a == "--icon") && i + 1 < arguments.length()) {
                 options[a] = arguments[i + 1]
                 i = i + 2
                 continue

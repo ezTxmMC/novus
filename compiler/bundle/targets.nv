@@ -1,0 +1,197 @@
+package bundle
+
+import base64
+import crypto
+import os
+import path
+
+import driver
+import loader
+import progress
+
+// Target resolution, binary compilation caching, and shared metadata templates.
+
+method defaultFormatsForOs(string hostOs): array<string> {
+    if (hostOs == "windows") {
+        return ["exe", "msi", "msix", "zip"]
+    }
+    if (hostOs == "macos") {
+        return ["pkg", "dmg", "zip"]
+    }
+    return ["deb", "rpm", "appimage", "zip"]
+}
+
+method expandFormatGroup(string token, array<string> out) {
+    var lower = token.trim().toLower()
+    if (lower == "") {
+        return
+    }
+    if (lower == "desktop") {
+        for (item in defaultFormatsForOs(os.platform())) {
+            appendUniqueFormat(out, item)
+        }
+        return
+    }
+    if (lower == "linux") {
+        for (item in ["deb", "rpm", "appimage", "linux-zip"]) {
+            appendUniqueFormat(out, item)
+        }
+        return
+    }
+    if (lower == "windows") {
+        for (item in ["exe", "msi", "msix", "windows-zip"]) {
+            appendUniqueFormat(out, item)
+        }
+        return
+    }
+    if (lower == "macos") {
+        for (item in ["pkg", "dmg", "macos-zip"]) {
+            appendUniqueFormat(out, item)
+        }
+        return
+    }
+    if (lower == "mobile") {
+        appendUniqueFormat(out, "apk")
+        appendUniqueFormat(out, "ipa")
+        return
+    }
+    if (lower == "all") {
+        for (item in ["deb", "rpm", "appimage", "exe", "msi", "msix", "pkg", "dmg", "apk", "ipa", "zip"]) {
+            appendUniqueFormat(out, item)
+        }
+        return
+    }
+    if (lower == "ios") {
+        appendUniqueFormat(out, "ipa")
+        return
+    }
+    if (lower == "android") {
+        appendUniqueFormat(out, "apk")
+        return
+    }
+    appendUniqueFormat(out, lower)
+}
+
+method appendUniqueFormat(array<string> list, string fmt) {
+    if (list.contains(fmt) == false) {
+        list.append(fmt)
+    }
+}
+
+method isKnownFormat(string fmt): bool {
+    var valid = ["zip", "linux-zip", "windows-zip", "macos-zip", "deb", "rpm", "appimage", "exe", "msi", "msix", "pkg", "dmg", "apk", "ipa"]
+    return valid.contains(fmt)
+}
+
+method formatTargetOs(string fmt, BundleConfig cfg): string {
+    if (fmt == "deb" || fmt == "rpm" || fmt == "appimage" || fmt == "linux-zip") {
+        return "linux"
+    }
+    if (fmt == "exe" || fmt == "msi" || fmt == "msix" || fmt == "windows-zip") {
+        return "windows"
+    }
+    if (fmt == "pkg" || fmt == "dmg" || fmt == "macos-zip") {
+        return "macos"
+    }
+    if (fmt == "apk") {
+        return "android"
+    }
+    if (fmt == "ipa") {
+        return "ios"
+    }
+    if (cfg.osOverride() != "") {
+        return cfg.osOverride()
+    }
+    if (cfg.targetOverride().contains("windows")) {
+        return "windows"
+    }
+    if (cfg.targetOverride().contains("macos") || cfg.targetOverride().contains("darwin")) {
+        return "macos"
+    }
+    if (cfg.targetOverride().contains("linux")) {
+        return "linux"
+    }
+    return os.platform()
+}
+
+method targetTripleFor(string targetOs, string arch, BundleConfig cfg): string {
+    if (cfg.targetOverride() != "") {
+        return cfg.targetOverride()
+    }
+    if (targetOs == os.platform() && arch == normalizeArch(os.arch())) {
+        return ""
+    }
+    var cpu = "x86_64"
+    if (arch == "arm64") {
+        cpu = "aarch64"
+    }
+    if (targetOs == "linux") { return cpu + "-linux-gnu" }
+    if (targetOs == "windows") { return cpu + "-windows-gnu" }
+    if (targetOs == "macos") { return cpu + "-macos" }
+    return ""
+}
+
+method hasCrossCompiler(BundleConfig cfg): bool {
+    var zigBin = env("NOVUS_ZIG")
+    if (zigBin == "") {
+        zigBin = "zig"
+    }
+    if (cfg.ccOverride() != "") {
+        zigBin = cfg.ccOverride()
+    }
+    return os.hasCommand(zigBin)
+}
+
+method compileTargetBinary(BundleConfig cfg, string targetOs, string stageDir, map<string, string> cache): string {
+    var key = targetOs + ":" + cfg.arch()
+    if (cache.has(key)) {
+        return cache[key]
+    }
+    var triple = targetTripleFor(targetOs, cfg.arch(), cfg)
+    if (triple != "" && hasCrossCompiler(cfg) == false) {
+        return ""
+    }
+    var binDir = path.join(stageDir, "bin-" + targetOs + "-" + cfg.arch())
+    os.mkdir(binDir)
+    var outName = cfg.slug()
+    if (targetOs == "windows") {
+        outName = outName + ".exe"
+    }
+    var outPath = path.join(binDir, outName)
+    var opts = {}
+    for (optKey in cfg.buildOptions()) {
+        opts[optKey] = cfg.buildOptions()[optKey]
+    }
+    opts["-o"] = outPath
+    if (triple != "") {
+        opts["--target"] = triple
+    }
+    if (cfg.ccOverride() != "") {
+        opts["--cc"] = cfg.ccOverride()
+    }
+    if (cfg.cflagsOverride() != "") {
+        opts["--cflags"] = cfg.cflagsOverride()
+    }
+    progressStep("Compiling", targetOs + "/" + cfg.arch())
+    var built = buildBinary(cfg.source(), opts)
+    cache[key] = built
+    return built
+}
+
+method xmlEscape(string text): string {
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
+}
+
+method deterministicUuid(string seed): string {
+    return crypto.uuidText(crypto.uuid3("novus-bundle-v1:", seed)).toUpper()
+}
+
+method ensureIconPngBytes(BundleConfig cfg): string {
+    if (cfg.iconPath() != "" && os.isFile(cfg.iconPath())) {
+        var raw = os.readFile(cfg.iconPath())
+        if (isPngBytes(raw)) {
+            return raw
+        }
+    }
+    return base64.decode(DEFAULT_ICON_PNG_B64)
+}

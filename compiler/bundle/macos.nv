@@ -1,0 +1,100 @@
+package bundle
+
+import bytes
+import os
+import path
+
+import bundle/archive
+import progress
+
+// macOS installers and disk images: .pkg (pkgbuild or pure-Novus XAR+cpio) and .dmg (hdiutil or xorriso).
+
+private final MAC_MODE_DIR = 0x41ED
+private final MAC_MODE_EXEC = 0x81ED
+private final MAC_MODE_FILE = 0x81A4
+
+method bundlePkg(BundleConfig cfg, string binPath, string stageDir): BundleArtifact {
+    progressStep("Packaging", "pkg (" + cfg.arch() + ")")
+    var outFile = path.join(cfg.outDir(), cfg.slug() + "-" + cfg.version() + "-" + cfg.arch() + ".pkg")
+    if (os.platform() == "macos" && os.hasCommand("pkgbuild")) {
+        var pkgRoot = path.join(stageDir, "pkgroot")
+        var appsDir = path.join(pkgRoot, "Applications")
+        os.mkdir(appsDir)
+        stageMacAppDir(appsDir, cfg, binPath)
+        var cmd = "pkgbuild --root " + os.shellQuote(pkgRoot) +
+            " --identifier " + os.shellQuote(cfg.identifier()) +
+            " --version " + os.shellQuote(cfg.version()) +
+            " --install-location / " + os.shellQuote(outFile) + " 2>&1"
+        var res = os.run(cmd)
+        if (res["code"] == 0 && os.isFile(outFile)) {
+            return BundleArtifact("pkg", "macos", cfg.arch(), outFile, "native macOS .pkg installer")
+        }
+    }
+    var binBytes = os.readFile(binPath)
+    var iconBytes = ensureIconPngBytes(cfg)
+    var plistBytes = macInfoPlistText(cfg)
+    var now = os.time()
+    var appPrefix = "./Applications/" + cfg.appName() + ".app"
+
+    var cpio = OdcCpioWriter()
+    cpio.addEntry("./Applications", "", MAC_MODE_DIR, now)
+    cpio.addEntry(appPrefix, "", MAC_MODE_DIR, now)
+    cpio.addEntry(appPrefix + "/Contents", "", MAC_MODE_DIR, now)
+    cpio.addEntry(appPrefix + "/Contents/MacOS", "", MAC_MODE_DIR, now)
+    cpio.addEntry(appPrefix + "/Contents/Resources", "", MAC_MODE_DIR, now)
+    cpio.addEntry(appPrefix + "/Contents/Info.plist", plistBytes, MAC_MODE_FILE, now)
+    cpio.addEntry(appPrefix + "/Contents/MacOS/" + cfg.slug(), binBytes, MAC_MODE_EXEC, now)
+    cpio.addEntry(appPrefix + "/Contents/Resources/icon.png", iconBytes, MAC_MODE_FILE, now)
+    var payload = cpio.finishGzip()
+
+    var installKb = (bytes.size(binBytes) + bytes.size(iconBytes) + bytes.size(plistBytes) + 1023) / 1024
+    var pkgInfo = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+        "<pkg-info format-version=\"2\" identifier=\"" + xmlEscape(cfg.identifier()) + "\" version=\"" + xmlEscape(cfg.version()) + "\" install-location=\"/\" auth=\"root\">\n" +
+        "  <payload installKBytes=\"" + installKb + "\" numberOfFiles=\"8\"/>\n" +
+        "</pkg-info>\n"
+    var xar = XarWriter()
+    xar.addFile("PackageInfo", pkgInfo)
+    xar.addFile("Payload", payload)
+    os.writeFile(outFile, xar.finish())
+    return BundleArtifact("pkg", "macos", cfg.arch(), outFile, "macOS flat .pkg installer (XAR+cpio)")
+}
+
+method bundleDmg(BundleConfig cfg, string binPath, string stageDir): BundleArtifact {
+    progressStep("Packaging", "dmg (" + cfg.arch() + ")")
+    var outFile = path.join(cfg.outDir(), cfg.slug() + "-" + cfg.version() + "-" + cfg.arch() + ".dmg")
+    var dmgStage = path.join(stageDir, "dmg")
+    os.mkdir(dmgStage)
+    stageMacAppDir(dmgStage, cfg, binPath)
+    if (os.platform() != "windows") {
+        os.run("ln -sfn /Applications " + os.shellQuote(path.join(dmgStage, "Applications")))
+    }
+    if (os.platform() == "macos" && os.hasCommand("hdiutil")) {
+        var cmd = "hdiutil create -volname " + os.shellQuote(cfg.appName()) +
+            " -srcfolder " + os.shellQuote(dmgStage) +
+            " -ov -format UDZO " + os.shellQuote(outFile) + " 2>&1"
+        var res = os.run(cmd)
+        if (res["code"] == 0 && os.isFile(outFile)) {
+            return BundleArtifact("dmg", "macos", cfg.arch(), outFile, "compressed macOS disk image (hdiutil)")
+        }
+    }
+    if (os.hasCommand("xorriso")) {
+        var cmd = "xorriso -as mkisofs -V " + os.shellQuote(cfg.appName()) +
+            " -hfsplus -r -J -o " + os.shellQuote(outFile) + " " + os.shellQuote(dmgStage) + " 2>&1"
+        var res = os.run(cmd)
+        if (res["code"] == 0 && os.isFile(outFile)) {
+            return BundleArtifact("dmg", "macos", cfg.arch(), outFile, "macOS HFS+ disk image (xorriso)")
+        }
+    }
+    if (os.hasCommand("genisoimage")) {
+        var cmd = "genisoimage -V " + os.shellQuote(cfg.appName()) +
+            " -hfs -r -o " + os.shellQuote(outFile) + " " + os.shellQuote(dmgStage) + " 2>&1"
+        var res = os.run(cmd)
+        if (res["code"] == 0 && os.isFile(outFile)) {
+            return BundleArtifact("dmg", "macos", cfg.arch(), outFile, "macOS HFS disk image (genisoimage)")
+        }
+    }
+    var appOut = path.join(cfg.outDir(), cfg.appName() + ".app")
+    os.removeAll(appOut)
+    stageMacAppDir(cfg.outDir(), cfg, binPath)
+    return BundleArtifact("dmg", "macos", cfg.arch(), appOut, ".app bundle ready (install xorriso or hdiutil for .dmg)")
+}

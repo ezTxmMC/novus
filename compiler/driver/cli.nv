@@ -15,6 +15,8 @@ method printUsage() {
     println "  novusc -e '<code>' [args...]          compile and run an inline snippet"
     println "  novusc run [file.nv|.nvh] [args...]   compile and run (.nvh serves on :8080, --window opens native app)"
     println "  novusc build [file.nv|.nvh] [options] compile to a native executable"
+    println "  novusc bundle [file.nv|.nvh] [opts]   package installers & archives (deb, rpm, AppImage, exe, msi, msix, pkg, dmg, apk, ipa, zip)"
+    println "  novusc export [file.nv|.nvh] [opts]   alias for 'novusc bundle'"
     println "  novusc emit [file.nv|.nvh] [-o out.c] write the generated C"
     println "  novusc check [file.nv] [--offline] parse and analyze only (no C compiler needed)"
     println "  novusc fmt [--check] [paths...]    format .nv source files (via novus-lsp)"

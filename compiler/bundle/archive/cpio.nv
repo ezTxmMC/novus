@@ -1,0 +1,194 @@
+package archive
+
+import bytes
+import crypto
+import strings
+import zlib
+
+// Pure-Novus CPIO (SVR4 newc for RPM, POSIX odc for macOS .pkg) and XAR writers.
+
+private final CPIO_HEX = "0123456789abcdef"
+
+method cpioHex8(integer value): string {
+    var out = ""
+    var i = 28
+    while (i >= 0) {
+        out = out + CPIO_HEX.charAt((value >> i) & 15)
+        i = i - 4
+    }
+    return out
+}
+
+method cpioOctal(integer value, integer width): string {
+    var out = ""
+    var v = value
+    if (v <= 0) {
+        out = "0"
+    }
+    while (v > 0) {
+        out = "" + (v & 7) + out
+        v = v >> 3
+    }
+    if (out.length() < width) {
+        out = strings.repeat("0", width - out.length()) + out
+    }
+    return out
+}
+
+method beU16(integer value): string {
+    return chr((value >> 8) & 255) + chr(value & 255)
+}
+
+method beU32(integer value): string {
+    return chr((value >> 24) & 255) + chr((value >> 16) & 255) + chr((value >> 8) & 255) + chr(value & 255)
+}
+
+method beU64(integer value): string {
+    return beU32(value >> 32) + beU32(value & 0xFFFFFFFF)
+}
+
+// SVR4 newc CPIO (magic "070701") used by RPM payloads.
+define class NewcCpioWriter {
+    private final array<string> chunks: get
+    private integer nextIno: get, set
+
+    construct() {
+        this.chunks = []
+        this.nextIno = 1
+    }
+
+    method addEntry(string path, string data, integer mode, integer mtime) {
+        var name = path + chr(0)
+        var nameLen = bytes.size(name)
+        var size = bytes.size(data)
+        var nlink = 1
+        if ((mode & 0xF000) == 0x4000) {
+            nlink = 2
+        }
+        var header = "070701" +
+            cpioHex8(this.nextIno) +
+            cpioHex8(mode) +
+            cpioHex8(0) +
+            cpioHex8(0) +
+            cpioHex8(nlink) +
+            cpioHex8(mtime) +
+            cpioHex8(size) +
+            cpioHex8(0) +
+            cpioHex8(0) +
+            cpioHex8(0) +
+            cpioHex8(0) +
+            cpioHex8(nameLen) +
+            cpioHex8(0)
+        this.nextIno = this.nextIno + 1
+        this.chunks.append(header)
+        this.chunks.append(name)
+        var headPad = (4 - ((110 + nameLen) % 4)) % 4
+        if (headPad > 0) {
+            this.chunks.append(strings.repeat(chr(0), headPad))
+        }
+        if (size > 0) {
+            this.chunks.append(data)
+            var dataPad = (4 - (size % 4)) % 4
+            if (dataPad > 0) {
+                this.chunks.append(strings.repeat(chr(0), dataPad))
+            }
+        }
+    }
+
+    method finishGzip(): string {
+        this.addEntry("TRAILER!!!", "", 0, 0)
+        return zlib.gzipCompress(bytes.join(this.chunks))
+    }
+}
+
+// POSIX odc CPIO (magic "070707") used by macOS flat .pkg Payload archives.
+define class OdcCpioWriter {
+    private final array<string> chunks: get
+    private integer nextIno: get, set
+
+    construct() {
+        this.chunks = []
+        this.nextIno = 1
+    }
+
+    method addEntry(string path, string data, integer mode, integer mtime) {
+        var name = path + chr(0)
+        var nameLen = bytes.size(name)
+        var size = bytes.size(data)
+        var nlink = 1
+        if ((mode & 0xF000) == 0x4000) {
+            nlink = 2
+        }
+        var header = "070707" +
+            cpioOctal(0, 6) +
+            cpioOctal(this.nextIno, 6) +
+            cpioOctal(mode, 6) +
+            cpioOctal(0, 6) +
+            cpioOctal(0, 6) +
+            cpioOctal(nlink, 6) +
+            cpioOctal(0, 6) +
+            cpioOctal(mtime, 11) +
+            cpioOctal(nameLen, 6) +
+            cpioOctal(size, 11)
+        this.nextIno = this.nextIno + 1
+        this.chunks.append(header)
+        this.chunks.append(name)
+        if (size > 0) {
+            this.chunks.append(data)
+        }
+    }
+
+    method finishGzip(): string {
+        this.addEntry("TRAILER!!!", "", 0, 0)
+        return zlib.gzipCompress(bytes.join(this.chunks))
+    }
+}
+
+// Pure-Novus XAR archive writer (magic "xar!") for cross-OS macOS .pkg installers.
+define class XarWriter {
+    private final array<string> tocFiles: get
+    private final array<string> heapChunks: get
+    private integer heapOffset: get, set
+    private integer nextId: get, set
+
+    construct() {
+        this.tocFiles = []
+        this.heapChunks = []
+        this.heapOffset = 20 // first 20 bytes reserved for TOC SHA-1 checksum
+        this.nextId = 1
+    }
+
+    method addFile(string name, string data) {
+        var size = bytes.size(data)
+        var digest = crypto.hex(crypto.sha1(data))
+        var entry = "  <file id=\"" + this.nextId + "\">\n" +
+            "   <type>file</type>\n" +
+            "   <name>" + name + "</name>\n" +
+            "   <data>\n" +
+            "    <offset>" + this.heapOffset + "</offset>\n" +
+            "    <length>" + size + "</length>\n" +
+            "    <size>" + size + "</size>\n" +
+            "    <encoding style=\"application/octet-stream\"/>\n" +
+            "    <archived-checksum style=\"sha1\">" + digest + "</archived-checksum>\n" +
+            "    <extracted-checksum style=\"sha1\">" + digest + "</extracted-checksum>\n" +
+            "   </data>\n" +
+            "  </file>\n"
+        this.tocFiles.append(entry)
+        this.heapChunks.append(data)
+        this.heapOffset = this.heapOffset + size
+        this.nextId = this.nextId + 1
+    }
+
+    method finish(): string {
+        var tocXml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<xar>\n <toc>\n" +
+            "  <checksum style=\"sha1\">\n   <offset>0</offset>\n   <size>20</size>\n  </checksum>\n" +
+            this.tocFiles.join("") +
+            " </toc>\n</xar>\n"
+        var compToc = zlib.compress(tocXml)
+        var tocHash = crypto.sha1(compToc)
+        var header = "xar!" + beU16(28) + beU16(1) + beU64(bytes.size(compToc)) + beU64(bytes.size(tocXml)) + beU32(1)
+        var all = [header, compToc, tocHash]
+        for (chunk in this.heapChunks) { all.append(chunk) }
+        return bytes.join(all)
+    }
+}

@@ -36,6 +36,9 @@ define class Manifest {
     private final string width: get, set
     private final string height: get, set
     private final string icon: get, set
+    private final string identifier: get, set
+    private final string author: get, set
+    private final string description: get, set
     private final array<Dependency> requires: get
     private final map<string, string> replaces: get
 
@@ -53,6 +56,9 @@ define class Manifest {
         this.width = ""
         this.height = ""
         this.icon = ""
+        this.identifier = ""
+        this.author = ""
+        this.description = ""
         this.requires = []
         this.replaces = {}
     }
@@ -192,7 +198,19 @@ method applyValueSetting(Manifest m, string key, array<string> values, string li
         m.icon(value)
         return
     }
-    fail("unknown setting '" + key + "' (known: project, version, main, lib, output, novus, mode, title, width, height, icon, require, replace)", line)
+    if (key == "identifier") {
+        m.identifier(value)
+        return
+    }
+    if (key == "author") {
+        m.author(value)
+        return
+    }
+    if (key == "description") {
+        m.description(value)
+        return
+    }
+    fail("unknown setting '" + key + "' (known: project, version, main, lib, output, novus, mode, title, width, height, icon, identifier, author, description, require, replace)", line)
 }
 
 method dirOf(string file): string {

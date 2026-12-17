@@ -299,7 +299,7 @@ a keyword: 5 while (Keyword) keyword | `while (condition) { ... }` re
   5 method (Keyword) keyword
   5 define (Keyword) keyword
   5 import (Keyword) keyword
-manifest directive: project version main lib output novus mode title width height icon require replace
+manifest directive: project version main lib output novus mode title width height icon identifier author description require replace
 manifest module string: 0
 #### LexicalSources.snippetItems
 statement: 111 snippets
@@ -379,7 +379,7 @@ classMember: 26 offered, 24 ranked, duplicates []
 topLevel: 58 offered, 53 ranked, duplicates []
 nvhHeader: 8 offered, 6 ranked, duplicates []
 nvhOutside: 2 offered, 2 ranked, duplicates []
-manifest: 21 offered, 17 ranked
+manifest: 24 offered, 20 ranked
 #### unloaded files on disk
 == a named pipe is skipped (2)
   7 Alpha (Class) import @real => Alpha() +edit@14[import @real\n\n]

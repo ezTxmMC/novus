@@ -1,0 +1,165 @@
+package bundle
+
+import base64
+import bytes
+import crypto
+import os
+import path
+
+import bundle/archive
+import progress
+
+// Windows .msi (WiX / wixl) and pure-Novus .msix package builders.
+
+private final MSIX_BLOCK_SIZE = 65536
+private final WIN_MODE_EXEC = 0x81ED
+private final WIN_MODE_FILE = 0x81A4
+
+method windowsVersion4(string raw): string {
+    var base = raw.split("-")[0]
+    var parts = base.split(".")
+    var nums = []
+    for (part in parts) {
+        if (nums.length() < 4) {
+            nums.append(part)
+        }
+    }
+    while (nums.length() < 4) {
+        nums.append("0")
+    }
+    return nums.join(".")
+}
+
+method wixManifestXml(BundleConfig cfg, string exeRef): string {
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+        "<Wix xmlns=\"http://schemas.microsoft.com/wix/2006/wi\">\n" +
+        "  <Product Id=\"*\" Name=\"" + xmlEscape(cfg.appName()) + "\" Language=\"1033\" Version=\"" + windowsVersion4(cfg.version()) + "\" Manufacturer=\"" + xmlEscape(cfg.author()) + "\" UpgradeCode=\"" + deterministicUuid("upgrade:" + cfg.identifier()) + "\">\n" +
+        "    <Package InstallerVersion=\"500\" Compressed=\"yes\" InstallScope=\"perUser\" />\n" +
+        "    <MediaTemplate EmbedCab=\"yes\" />\n" +
+        "    <Directory Id=\"TARGETDIR\" Name=\"SourceDir\">\n" +
+        "      <Directory Id=\"LocalAppDataFolder\">\n" +
+        "        <Directory Id=\"INSTALLFOLDER\" Name=\"" + xmlEscape(cfg.appName()) + "\">\n" +
+        "          <Component Id=\"MainExe\" Guid=\"" + deterministicUuid("comp:" + cfg.identifier()) + "\">\n" +
+        "            <File Id=\"AppExe\" Source=\"" + xmlEscape(exeRef) + "\" KeyPath=\"yes\" />\n" +
+        "          </Component>\n" +
+        "        </Directory>\n" +
+        "      </Directory>\n" +
+        "    </Directory>\n" +
+        "    <Feature Id=\"MainFeature\" Title=\"" + xmlEscape(cfg.appName()) + "\" Level=\"1\">\n" +
+        "      <ComponentRef Id=\"MainExe\" />\n" +
+        "    </Feature>\n" +
+        "  </Product>\n</Wix>\n"
+}
+
+method bundleMsi(BundleConfig cfg, string binPath, string stageDir): BundleArtifact {
+    progressStep("Packaging", "msi (" + cfg.arch() + ")")
+    var outFile = path.join(cfg.outDir(), cfg.slug() + "-" + cfg.version() + "-" + cfg.arch() + ".msi")
+    var msiDir = path.join(stageDir, "msi")
+    os.mkdir(msiDir)
+    var localExe = path.join(msiDir, cfg.slug() + ".exe")
+    os.copy(binPath, localExe)
+    var wxsPath = path.join(msiDir, cfg.slug() + ".wxs")
+    os.writeFile(wxsPath, wixManifestXml(cfg, localExe))
+    if (os.hasCommand("wixl")) {
+        var res = os.run("wixl -v " + os.shellQuote(wxsPath) + " -o " + os.shellQuote(outFile) + " 2>&1")
+        if (res["code"] == 0 && os.isFile(outFile)) {
+            return BundleArtifact("msi", "windows", cfg.arch(), outFile, "Windows MSI installer (wixl)")
+        }
+    }
+    if (os.hasCommand("wix")) {
+        var res = os.run("wix build " + os.shellQuote(wxsPath) + " -o " + os.shellQuote(outFile) + " 2>&1")
+        if (res["code"] == 0 && os.isFile(outFile)) {
+            return BundleArtifact("msi", "windows", cfg.arch(), outFile, "Windows MSI installer (WiX)")
+        }
+    }
+    var exportDir = path.join(cfg.outDir(), cfg.slug() + "-msi")
+    os.mkdir(exportDir)
+    var exeName = cfg.slug() + ".exe"
+    os.copy(binPath, path.join(exportDir, exeName))
+    var outWxs = path.join(exportDir, cfg.slug() + ".wxs")
+    os.writeFile(outWxs, wixManifestXml(cfg, exeName))
+    return BundleArtifact("msi", "windows", cfg.arch(), exportDir, "WiX project ready (run wixl or wix build " + cfg.slug() + ".wxs)")
+}
+
+method msixBlockMapEntry(string name, string data): string {
+    var blocks = []
+    var total = bytes.size(data)
+    var pos = 0
+    while (pos < total) {
+        var end = pos + MSIX_BLOCK_SIZE
+        if (end > total) {
+            end = total
+        }
+        var digest = base64.encode(crypto.sha256(bytes.slice(data, pos, end)))
+        blocks.append("    <Block Hash=\"" + digest + "\"/>")
+        pos = end
+    }
+    var lfh = 30 + bytes.size(name)
+    return "  <File Name=\"" + xmlEscape(name.replace("/", "\\")) + "\" Size=\"" + total + "\" LfhSize=\"" + lfh + "\">\n" + blocks.join("\n") + "\n  </File>"
+}
+
+method msixManifestXml(BundleConfig cfg): string {
+    return "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+        "<Package xmlns=\"http://schemas.microsoft.com/appx/manifest/foundation/windows10\" " +
+        "xmlns:uap=\"http://schemas.microsoft.com/appx/manifest/uap/windows10\" " +
+        "xmlns:rescap=\"http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities\">\n" +
+        "  <Identity Name=\"" + xmlEscape(cfg.identifier()) + "\" Publisher=\"CN=" + xmlEscape(cfg.author()) + "\" Version=\"" + windowsVersion4(cfg.version()) + "\" ProcessorArchitecture=\"" + cfg.arch() + "\"/>\n" +
+        "  <Properties><DisplayName>" + xmlEscape(cfg.appName()) + "</DisplayName><PublisherDisplayName>" + xmlEscape(cfg.author()) + "</PublisherDisplayName><Logo>Assets\\StoreLogo.png</Logo></Properties>\n" +
+        "  <Dependencies><TargetDeviceFamily Name=\"Windows.Desktop\" MinVersion=\"10.0.17763.0\" MaxVersionTested=\"10.0.26100.0\"/></Dependencies>\n" +
+        "  <Resources><Resource Language=\"en-us\"/></Resources>\n" +
+        "  <Applications><Application Id=\"App\" Executable=\"" + xmlEscape(cfg.slug()) + ".exe\" EntryPoint=\"Windows.FullTrustApplication\">\n" +
+        "    <uap:VisualElements DisplayName=\"" + xmlEscape(cfg.appName()) + "\" Description=\"" + xmlEscape(cfg.description()) + "\" Square150x150Logo=\"Assets\\Square150x150Logo.png\" Square44x44Logo=\"Assets\\Square44x44Logo.png\" BackgroundColor=\"transparent\"/>\n" +
+        "  </Application></Applications>\n" +
+        "  <Capabilities><rescap:Capability Name=\"runFullTrust\"/></Capabilities>\n</Package>\n"
+}
+
+method bundleMsix(BundleConfig cfg, string binPath): BundleArtifact {
+    progressStep("Packaging", "msix (" + cfg.arch() + ")")
+    var outFile = path.join(cfg.outDir(), cfg.slug() + "-" + cfg.version() + "-" + cfg.arch() + ".msix")
+    var exeBytes = os.readFile(binPath)
+    var iconBytes = ensureIconPngBytes(cfg)
+    var manifestXml = msixManifestXml(cfg)
+    var contentTypes = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\n" +
+        "  <Default Extension=\"exe\" ContentType=\"application/x-msdownload\"/>\n" +
+        "  <Default Extension=\"png\" ContentType=\"image/png\"/>\n" +
+        "  <Default Extension=\"xml\" ContentType=\"application/xml\"/>\n" +
+        "  <Override PartName=\"/AppxManifest.xml\" ContentType=\"application/vnd.ms-appx.manifest+xml\"/>\n" +
+        "  <Override PartName=\"/AppxBlockMap.xml\" ContentType=\"application/vnd.ms-appx.blockmap+xml\"/>\n</Types>\n"
+    var blockEntries = [
+        msixBlockMapEntry(cfg.slug() + ".exe", exeBytes),
+        msixBlockMapEntry("Assets/StoreLogo.png", iconBytes),
+        msixBlockMapEntry("Assets/Square44x44Logo.png", iconBytes),
+        msixBlockMapEntry("Assets/Square150x150Logo.png", iconBytes),
+        msixBlockMapEntry("AppxManifest.xml", manifestXml)
+    ]
+    var blockMap = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<BlockMap xmlns=\"http://schemas.microsoft.com/appx/2010/blockmap\" HashMethod=\"http://www.w3.org/2001/04/xmlenc#sha256\">\n" + blockEntries.join("\n") + "\n</BlockMap>\n"
+
+    var writer = ZipWriter()
+    writer.addStoredFile(cfg.slug() + ".exe", exeBytes, WIN_MODE_EXEC)
+    writer.addStoredFile("Assets/StoreLogo.png", iconBytes, WIN_MODE_FILE)
+    writer.addStoredFile("Assets/Square44x44Logo.png", iconBytes, WIN_MODE_FILE)
+    writer.addStoredFile("Assets/Square150x150Logo.png", iconBytes, WIN_MODE_FILE)
+    writer.addStoredFile("AppxManifest.xml", manifestXml, WIN_MODE_FILE)
+    writer.addStoredFile("AppxBlockMap.xml", blockMap, WIN_MODE_FILE)
+    writer.addStoredFile("[Content_Types].xml", contentTypes, WIN_MODE_FILE)
+    os.writeFile(outFile, writer.finish())
+    var note = signMsixIfRequested(cfg, outFile)
+    return BundleArtifact("msix", "windows", cfg.arch(), outFile, note)
+}
+
+method signMsixIfRequested(BundleConfig cfg, string msixPath): string {
+    if (cfg.certPath() == "") {
+        return "Windows MSIX package (unsigned; pass --cert to sign)"
+    }
+    if (os.hasCommand("signtool")) {
+        var cmd = "signtool sign /fd SHA256 /f " + os.shellQuote(cfg.certPath())
+        if (cfg.certPass() != "") {
+            cmd = cmd + " /p " + os.shellQuote(cfg.certPass())
+        }
+        var res = os.run(cmd + " " + os.shellQuote(msixPath) + " 2>&1")
+        if (res["code"] == 0) {
+            return "Windows MSIX package (signed via signtool)"
+        }
+    }
+    return "Windows MSIX package (sign with signtool on Windows)"
+}

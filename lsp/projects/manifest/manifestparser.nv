@@ -3,7 +3,7 @@ package manifest
 import base/text
 import syntax/lexing
 
-private final MANIFEST_KEYS = ["project", "version", "main", "lib", "output", "novus", "mode", "title", "width", "height", "icon", "require", "replace"]
+private final MANIFEST_KEYS = ["project", "version", "main", "lib", "output", "novus", "mode", "title", "width", "height", "icon", "identifier", "author", "description", "require", "replace"]
 
 // Every setting novusc knows, in the order of its error message.
 method manifestKeys(): array<string> {

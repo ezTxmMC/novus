@@ -1,0 +1,162 @@
+package archive
+
+import bytes
+import strings
+import zlib
+
+// Pure-Novus POSIX ustar TAR writer and GNU/Debian `ar` archive writer.
+// Powers .deb packages (ar + control.tar.gz + data.tar.gz) with zero external tools.
+
+private final TAR_BLOCK = 512
+private final ZERO_BYTE = chr(0)
+
+method tarOctal(integer value, integer width): string {
+    var digits = ""
+    var v = value
+    if (v <= 0) {
+        digits = "0"
+    }
+    while (v > 0) {
+        digits = "" + (v & 7) + digits
+        v = v >> 3
+    }
+    var pad = width - 1 - digits.length()
+    if (pad > 0) {
+        digits = strings.repeat("0", pad) + digits
+    }
+    if (digits.length() > width - 1) {
+        digits = digits.substring(digits.length() - (width - 1), digits.length())
+    }
+    return digits + ZERO_BYTE
+}
+
+method tarField(string text, integer width): string {
+    var n = bytes.size(text)
+    if (n >= width) {
+        return bytes.slice(text, 0, width)
+    }
+    return text + strings.repeat(ZERO_BYTE, width - n)
+}
+
+method tarChecksum(string header): integer {
+    var sum = 0
+    var i = 0
+    while (i < TAR_BLOCK) {
+        sum = sum + ord(header.charAt(i))
+        i = i + 1
+    }
+    return sum
+}
+
+method tarSplitPath(string fullPath): array<string> {
+    if (bytes.size(fullPath) <= 100) {
+        return ["", fullPath]
+    }
+    var cut = fullPath.length() - 1
+    while (cut > 0) {
+        if (fullPath.charAt(cut) == "/" && cut <= 155 && (fullPath.length() - cut - 1) <= 100) {
+            return [fullPath.substring(0, cut), fullPath.substring(cut + 1, fullPath.length())]
+        }
+        cut = cut - 1
+    }
+    return ["", fullPath]
+}
+
+define class TarWriter {
+    private final array<string> chunks: get
+
+    construct() {
+        this.chunks = []
+    }
+
+    method addDir(string path, integer mode, integer mtime) {
+        var dirPath = path
+        if (dirPath.endsWith("/") == false) {
+            dirPath = dirPath + "/"
+        }
+        this.appendEntry(dirPath, "", "5", "", mode, mtime)
+    }
+
+    method addFile(string path, string data, integer mode, integer mtime) {
+        this.appendEntry(path, data, "0", "", mode, mtime)
+    }
+
+    method addSymlink(string path, string target, integer mtime) {
+        this.appendEntry(path, "", "2", target, 0x1FF, mtime)
+    }
+
+    method appendEntry(string fullPath, string data, string typeFlag, string linkName, integer mode, integer mtime) {
+        var split = tarSplitPath(fullPath)
+        var size = bytes.size(data)
+        var headA = bytes.join([
+            tarField(split[1], 100),
+            tarOctal(mode, 8),
+            tarOctal(0, 8),
+            tarOctal(0, 8),
+            tarOctal(size, 12),
+            tarOctal(mtime, 12)
+        ])
+        var headB = bytes.join([
+            typeFlag,
+            tarField(linkName, 100),
+            "ustar" + ZERO_BYTE,
+            "00",
+            tarField("root", 32),
+            tarField("root", 32),
+            tarOctal(0, 8),
+            tarOctal(0, 8),
+            tarField(split[0], 155),
+            strings.repeat(ZERO_BYTE, 12)
+        ])
+        var probe = bytes.join([headA, "        ", headB])
+        var sum = tarChecksum(probe)
+        var sumField = tarOctal(sum, 7) + " "
+        this.chunks.append(bytes.join([headA, sumField, headB]))
+        if (size > 0) {
+            this.chunks.append(data)
+            var rem = size % TAR_BLOCK
+            if (rem != 0) {
+                this.chunks.append(strings.repeat(ZERO_BYTE, TAR_BLOCK - rem))
+            }
+        }
+    }
+
+    method finish(): string {
+        var out = []
+        for (c in this.chunks) { out.append(c) }
+        out.append(strings.repeat(ZERO_BYTE, TAR_BLOCK * 2))
+        return bytes.join(out)
+    }
+
+    method finishGzip(): string {
+        return zlib.gzipCompress(this.finish())
+    }
+}
+
+define class ArWriter {
+    private final array<string> chunks: get
+
+    construct() {
+        this.chunks = ["!<arch>\n"]
+    }
+
+    method addMember(string name, string data, integer mtime) {
+        var size = bytes.size(data)
+        var header = strings.padRight(name, 16) +
+            strings.padRight("" + mtime, 12) +
+            strings.padRight("0", 6) +
+            strings.padRight("0", 6) +
+            strings.padRight("100644", 8) +
+            strings.padRight("" + size, 10) +
+            "`\n"
+        this.chunks.append(header)
+        this.chunks.append(data)
+        if ((size & 1) == 1) {
+            this.chunks.append("\n")
+        }
+    }
+
+    method finish(): string {
+        return bytes.join(this.chunks)
+    }
+}

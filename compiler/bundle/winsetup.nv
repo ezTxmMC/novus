@@ -1,0 +1,161 @@
+package bundle
+
+import base64
+import os
+import path
+import zlib
+
+import driver
+import loader
+import progress
+
+// Self-extracting Windows direct setup installer (.exe) and optional NSIS builder.
+
+method chunkBase64Literals(string b64, integer chunkSize): string {
+    var out = []
+    var pos = 0
+    while (pos < b64.length()) {
+        var end = pos + chunkSize
+        if (end > b64.length()) {
+            end = b64.length()
+        }
+        out.append("    \"" + b64.substring(pos, end) + "\"")
+        pos = end
+    }
+    return "[\n" + out.join(",\n") + "\n]"
+}
+
+method escapeNovusString(string raw): string {
+    return raw.replace("\\", "\\\\").replace("\"", "\\\"")
+}
+
+method generateWinSetupSource(BundleConfig cfg, string exeB64, string icoB64): string {
+    var qApp = escapeNovusString(cfg.appName())
+    var qVer = escapeNovusString(cfg.version())
+    var qId = escapeNovusString(cfg.identifier())
+    var qAuthor = escapeNovusString(cfg.author())
+    return "import base64\nimport os\nimport path\nimport zlib\n\n" +
+        "private final APP_NAME = \"" + qApp + "\"\n" +
+        "private final APP_SLUG = \"" + cfg.slug() + "\"\n" +
+        "private final APP_VER = \"" + qVer + "\"\n" +
+        "private final APP_ID = \"" + qId + "\"\n" +
+        "private final APP_AUTHOR = \"" + qAuthor + "\"\n" +
+        "private final EXE_CHUNKS = " + chunkBase64Literals(exeB64, 3000) + "\n" +
+        "private final ICO_B64 = \"" + icoB64 + "\"\n\n" +
+        "method psQuote(string text): string {\n" +
+        "    return \"'\" + text.replace(\"'\", \"''\") + \"'\"\n" +
+        "}\n\n" +
+        "method createShortcut(string lnk, string target, string iconFile) {\n" +
+        "    var script = \"$s=(New-Object -ComObject WScript.Shell).CreateShortcut(\" + psQuote(lnk) + \");\" +\n" +
+        "        \"$s.TargetPath=\" + psQuote(target) + \";$s.IconLocation=\" + psQuote(iconFile) + \";$s.Save()\"\n" +
+        "    os.run(\"powershell -NoProfile -NonInteractive -Command \" + os.shellQuote(script))\n" +
+        "}\n\n" +
+        "method defaultInstallDir(): string {\n" +
+        "    var local = os.env(\"LOCALAPPDATA\")\n" +
+        "    if (local == \"\") { local = os.home() }\n" +
+        "    return path.join(local, \"Programs\", APP_NAME)\n" +
+        "}\n\n" +
+        "method runUninstall(string dir) {\n" +
+        "    var startLnk = path.join(os.env(\"APPDATA\"), \"Microsoft\", \"Windows\", \"Start Menu\", \"Programs\", APP_NAME + \".lnk\")\n" +
+        "    var deskLnk = path.join(os.env(\"USERPROFILE\"), \"Desktop\", APP_NAME + \".lnk\")\n" +
+        "    os.remove(startLnk)\n" +
+        "    os.remove(deskLnk)\n" +
+        "    var regKey = \"HKCU\\\\Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\\" + APP_ID\n" +
+        "    os.run(\"reg delete \" + os.shellQuote(regKey) + \" /f\")\n" +
+        "    os.removeAll(dir)\n" +
+        "    if (os.platform() == \"windows\") {\n" +
+        "        os.run(\"start /b cmd /c ping 127.0.0.1 -n 2 > nul & rmdir /s /q \" + os.shellQuote(dir))\n" +
+        "    }\n" +
+        "    println \"Uninstalled \" + APP_NAME\n" +
+        "}\n\n" +
+        "method main(array<string> args) {\n" +
+        "    var dir = defaultInstallDir()\n" +
+        "    var silent = false\n" +
+        "    var uninstall = false\n" +
+        "    var shortcuts = true\n" +
+        "    var i = 0\n" +
+        "    while (i < args.length()) {\n" +
+        "        if (args[i] == \"/S\" || args[i] == \"--silent\") { silent = true }\n" +
+        "        else if (args[i] == \"--uninstall\") { uninstall = true }\n" +
+        "        else if (args[i] == \"--no-shortcut\") { shortcuts = false }\n" +
+        "        else if (args[i] == \"--dir\" && i + 1 < args.length()) { dir = args[i + 1]; i = i + 1 }\n" +
+        "        i = i + 1\n" +
+        "    }\n" +
+        "    if (uninstall) { runUninstall(dir); return 0 }\n" +
+        "    os.mkdir(dir)\n" +
+        "    var exeOut = path.join(dir, APP_SLUG + \".exe\")\n" +
+        "    var icoOut = path.join(dir, APP_SLUG + \".ico\")\n" +
+        "    os.writeFile(exeOut, zlib.gunzip(base64.decode(EXE_CHUNKS.join(\"\"))))\n" +
+        "    if (ICO_B64 != \"\") { os.writeFile(icoOut, base64.decode(ICO_B64)) }\n" +
+        "    var uninstOut = path.join(dir, \"uninstall.exe\")\n" +
+        "    os.copy(os.exePath(), uninstOut)\n" +
+        "    if (shortcuts) {\n" +
+        "        var startDir = path.join(os.env(\"APPDATA\"), \"Microsoft\", \"Windows\", \"Start Menu\", \"Programs\")\n" +
+        "        os.mkdir(startDir)\n" +
+        "        createShortcut(path.join(startDir, APP_NAME + \".lnk\"), exeOut, icoOut)\n" +
+        "        createShortcut(path.join(os.env(\"USERPROFILE\"), \"Desktop\", APP_NAME + \".lnk\"), exeOut, icoOut)\n" +
+        "    }\n" +
+        "    var regKey = \"HKCU\\\\Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\\" + APP_ID\n" +
+        "    os.run(\"reg add \" + os.shellQuote(regKey) + \" /v DisplayName /t REG_SZ /d \" + os.shellQuote(APP_NAME) + \" /f\")\n" +
+        "    os.run(\"reg add \" + os.shellQuote(regKey) + \" /v DisplayVersion /t REG_SZ /d \" + os.shellQuote(APP_VER) + \" /f\")\n" +
+        "    os.run(\"reg add \" + os.shellQuote(regKey) + \" /v Publisher /t REG_SZ /d \" + os.shellQuote(APP_AUTHOR) + \" /f\")\n" +
+        "    os.run(\"reg add \" + os.shellQuote(regKey) + \" /v DisplayIcon /t REG_SZ /d \" + os.shellQuote(icoOut) + \" /f\")\n" +
+        "    os.run(\"reg add \" + os.shellQuote(regKey) + \" /v UninstallString /t REG_SZ /d \" + os.shellQuote(uninstOut + \" --uninstall\") + \" /f\")\n" +
+        "    if (silent == false) { println \"Installed \" + APP_NAME + \" \" + APP_VER + \" -> \" + dir }\n" +
+        "    return 0\n" +
+        "}\n"
+}
+
+method bundleNsisInstaller(BundleConfig cfg, string binPath, string stageDir, string outFile): bool {
+    var nsiPath = path.join(stageDir, cfg.slug() + ".nsi")
+    var script = "Name \"" + cfg.appName() + "\"\n" +
+        "OutFile \"" + outFile + "\"\n" +
+        "InstallDir \"$LOCALAPPDATA\\Programs\\" + cfg.appName() + "\"\n" +
+        "RequestExecutionLevel user\n" +
+        "Section \"Install\"\n" +
+        "  SetOutPath \"$INSTDIR\"\n" +
+        "  File /oname=" + cfg.slug() + ".exe \"" + binPath + "\"\n" +
+        "  WriteUninstaller \"$INSTDIR\\uninstall.exe\"\n" +
+        "  CreateShortCut \"$SMPROGRAMS\\" + cfg.appName() + ".lnk\" \"$INSTDIR\\" + cfg.slug() + ".exe\"\n" +
+        "SectionEnd\n" +
+        "Section \"Uninstall\"\n" +
+        "  Delete \"$SMPROGRAMS\\" + cfg.appName() + ".lnk\"\n" +
+        "  RMDir /r \"$INSTDIR\"\n" +
+        "SectionEnd\n"
+    os.writeFile(nsiPath, script)
+    var res = os.run("makensis " + os.shellQuote(nsiPath) + " 2>&1")
+    return res["code"] == 0 && os.isFile(outFile)
+}
+
+method bundleExeInstaller(BundleConfig cfg, string binPath, string stageDir): BundleArtifact {
+    progressStep("Packaging", "exe setup (" + cfg.arch() + ")")
+    var outFile = path.join(cfg.outDir(), cfg.slug() + "-" + cfg.version() + "-" + cfg.arch() + "-setup.exe")
+    if (cfg.useNsis() && os.hasCommand("makensis")) {
+        if (bundleNsisInstaller(cfg, binPath, stageDir, outFile)) {
+            return BundleArtifact("exe", "windows", cfg.arch(), outFile, "NSIS Windows installer")
+        }
+    }
+    var compressed = zlib.gzipCompress(os.readFile(binPath))
+    var exeB64 = base64.encode(compressed)
+    var icoRaw = wrapPngAsIco(ensureIconPngBytes(cfg))
+    var icoB64 = ""
+    if (icoRaw != "") {
+        icoB64 = base64.encode(icoRaw)
+    }
+    var setupSrc = path.join(stageDir, cfg.slug() + "_setup.nv")
+    os.writeFile(setupSrc, generateWinSetupSource(cfg, exeB64, icoB64))
+    var instOpts = {"-o": outFile, "--quiet": "true"}
+    var triple = targetTripleFor("windows", cfg.arch(), cfg)
+    if (triple != "") {
+        instOpts["--target"] = triple
+    }
+    if (cfg.iconPath() != "") {
+        instOpts["--icon"] = cfg.iconPath()
+    }
+    buildBinary(setupSrc, instOpts)
+    var pdbPath = outFile.substring(0, outFile.length() - 4) + ".pdb"
+    if (os.isFile(pdbPath)) {
+        os.remove(pdbPath)
+    }
+    return BundleArtifact("exe", "windows", cfg.arch(), outFile, "direct Windows setup installer (/S, --uninstall)")
+}

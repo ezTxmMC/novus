@@ -1,5 +1,6 @@
 package main
 
+import bundle
 import driver
 import progress
 import tester
@@ -64,6 +65,9 @@ method main(array<string> arguments) {
     }
     if (command == "watch") {
         return watchCommand(arguments)
+    }
+    if (command == "bundle" || command == "export") {
+        return bundleCommand(arguments)
     }
     return runBuildCommand(command, arguments)
 }

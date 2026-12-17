@@ -1,0 +1,179 @@
+package bundle
+
+import os
+import path
+
+import driver
+import manifest
+
+// Configuration, CLI flag parsing and project.nv defaults for `novusc bundle` / `export`.
+
+private final DEFAULT_ICON_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAB3ElEQVR42sWXa0sVURSG99eU8kJmpBalRjeyFM2iMjIVlTAkpIgIIyIUEVEkQgoJUSSikJBEJAoRMcQf48nrnDNzxv/xug76YVzMXouD1X7+wPPOmrXfPWMMo+1hiNaOEC2PQjR3hmh6nMaDrjQan6Rx/2mAe88CNDwPcPdFgDvdPm6/9HHrlY+br33Uv0nhRk8Kdb0p1PYlUdOfRPVAEtcHk7g25KFq2IOx0d6+g38tv/rWw5V3Hi6PbMOp/NL7bVz8EAnhQn5hdAtO5ec/bqFyjEK4lFeMUwCX8vKJTRiX8nOTFECTczQ5R5Kf/UQBtCePQ3pyjiQ/85kCaGO3YRs7R5Kf/rIBo71zibh3zpHkZV8pgLZwEnELx5HkpVMUQNt2TmbsUfi2cyR5ybd1GO2o2cYeJXrUOJL81DQF0M65bey2bedI8pPfKYBWMhxt4TiSvHiGAmgNx5HeeWbhOJL8xOwajFavnLh6lZDkRXMUQOt2jq3bbUjy4z8owN/qdhuSvPAnBdButWy6PQ5JXvDrD4x2pWbb7RxJnj9PAbT7PNtu50jyvAUKcJiPCa1kNPmxxQSMS/nRJQrgUp77mwK4lOcsJ/b+DZzKM7iQH1lZPfh/6FQe5b+NfZ9dQSGpO8smdHIAAAAASUVORK5CYII="
+
+define class BundleArtifact {
+    private final string format: get
+    private final string osName: get
+    private final string archName: get
+    private final string path: get
+    private final string note: get
+}
+
+define class BundleConfig {
+    private final string source: get, set
+    private final string appName: get, set
+    private final string slug: get, set
+    private final string version: get, set
+    private final string identifier: get, set
+    private final string author: get, set
+    private final string description: get, set
+    private final string iconPath: get, set
+    private final string outDir: get, set
+    private final string arch: get, set
+    private final string osOverride: get, set
+    private final string targetOverride: get, set
+    private final string ccOverride: get, set
+    private final string cflagsOverride: get, set
+    private final string certPath: get, set
+    private final string certPass: get, set
+    private bool offline: get, set
+    private bool quiet: get, set
+    private bool useNsis: get, set
+    private bool consoleApp: get, set
+    private bool windowApp: get, set
+    private final array<string> formats: get
+    private final map<string, string> buildOptions: get
+
+    construct() {
+        this.source = ""
+        this.appName = ""
+        this.slug = ""
+        this.version = ""
+        this.identifier = ""
+        this.author = ""
+        this.description = ""
+        this.iconPath = ""
+        this.outDir = "dist"
+        this.arch = normalizeArch(os.arch())
+        this.osOverride = ""
+        this.targetOverride = ""
+        this.ccOverride = ""
+        this.cflagsOverride = ""
+        this.certPath = ""
+        this.certPass = ""
+        this.offline = false
+        this.quiet = false
+        this.useNsis = false
+        this.consoleApp = false
+        this.windowApp = false
+        this.formats = []
+        this.buildOptions = {}
+    }
+}
+
+method printBundleUsage() {
+    println "usage: novusc bundle [file.nv|.nvh] [options]  (alias: novusc export)"
+    println "Packages native Novus apps into portable archives, OS installers, and mobile bundles."
+    println "formats (-f/--format): deb, rpm, appimage, exe, msi, msix, pkg, dmg, apk, ipa, zip, linux, windows, macos, mobile, desktop, all"
+    println "options: -o/--out <dir>, --arch <x64|arm64>, --os <os>, --target <triple>, --name, --version, --id, --author, --description, --icon, --cert, --cert-pass, --nsis, --window, --offline, -q/--quiet"
+}
+
+method normalizeArch(string raw): string {
+    var lower = raw.toLower()
+    if (lower == "arm64" || lower == "aarch64") {
+        return "arm64"
+    }
+    return "x64"
+}
+
+method slugifyName(string raw): string {
+    var lower = raw.toLower()
+    var out = ""
+    var i = 0
+    while (i < lower.length()) {
+        var ch = lower.charAt(i)
+        var code = ord(ch)
+        var isAlnum = (code >= 97 && code <= 122) || (code >= 48 && code <= 57)
+        if (isAlnum) {
+            out = out + ch
+        } else if ((ch == "-" || ch == "_" || ch == " " || ch == ".") && out != "" && out.endsWith("-") == false) {
+            out = out + "-"
+        }
+        i = i + 1
+    }
+    while (out.endsWith("-")) {
+        out = out.substring(0, out.length() - 1)
+    }
+    if (out == "") {
+        return "novus-app"
+    }
+    return out
+}
+
+method applyManifestDefaults(BundleConfig cfg, string source) {
+    var manifestPath = findManifest(path.dirname(source))
+    if (manifestPath == "") {
+        return
+    }
+    var projectMeta = parseManifest(manifestPath)
+    if (cfg.appName() == "") {
+        if (projectMeta.title() != "") {
+            cfg.appName(projectMeta.title())
+        } else {
+            cfg.appName(projectMeta.outputName())
+        }
+    }
+    if (cfg.version() == "" && projectMeta.version() != "") {
+        cfg.version(projectMeta.version())
+    }
+    if (cfg.identifier() == "" && projectMeta.identifier() != "") {
+        cfg.identifier(projectMeta.identifier())
+    }
+    if (cfg.author() == "" && projectMeta.author() != "") {
+        cfg.author(projectMeta.author())
+    }
+    if (cfg.description() == "" && projectMeta.description() != "") {
+        cfg.description(projectMeta.description())
+    }
+    if (cfg.iconPath() == "" && projectMeta.icon() != "") {
+        var iconFile = projectMeta.icon()
+        if (path.isAbsolute(iconFile) == false) {
+            iconFile = path.join(projectMeta.dir(), iconFile)
+        }
+        cfg.iconPath(iconFile)
+    }
+    if (projectMeta.mode() == "window") {
+        cfg.windowApp(true)
+    }
+}
+
+method finalizeBundleDefaults(BundleConfig cfg) {
+    if (cfg.appName() == "") {
+        cfg.appName(path.stem(cfg.source()))
+    }
+    cfg.slug(slugifyName(cfg.appName()))
+    if (cfg.version() == "") {
+        cfg.version("0.1.0")
+    }
+    if (cfg.identifier() == "") {
+        cfg.identifier("com.novus." + cfg.slug())
+    }
+    if (cfg.author() == "") {
+        cfg.author("Novus Developer")
+    }
+    if (cfg.description() == "") {
+        cfg.description(cfg.appName() + " built with Novus")
+    }
+    if (cfg.source().endsWith(".nvh") && cfg.buildOptions().has("--serve") == false) {
+        cfg.windowApp(true)
+        cfg.buildOptions()["--window"] = "true"
+    }
+    if (cfg.iconPath() != "") {
+        cfg.buildOptions()["--icon"] = cfg.iconPath()
+    }
+    if (cfg.offline()) {
+        cfg.buildOptions()["--offline"] = "true"
+    }
+    if (cfg.quiet()) {
+        cfg.buildOptions()["--quiet"] = "true"
+    }
+}

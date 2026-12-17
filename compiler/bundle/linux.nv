@@ -1,0 +1,144 @@
+package bundle
+
+import bytes
+import os
+import path
+
+import bundle/archive
+import progress
+
+// Linux installers and portable bundles: .deb (pure-Novus), .rpm (pure-Novus), .AppImage.
+
+private final LINUX_MODE_EXEC = 0x81ED
+private final LINUX_MODE_FILE = 0x81A4
+private final LINUX_MODE_DIR = 0x41ED
+private final LINUX_CHMOD_EXEC = 493
+
+method debArchName(string arch): string {
+    if (arch == "arm64") {
+        return "arm64"
+    }
+    return "amd64"
+}
+
+method rpmArchName(string arch): string {
+    if (arch == "arm64") {
+        return "aarch64"
+    }
+    return "x86_64"
+}
+
+method sanitizeDebVersion(string version): string {
+    var cleaned = version.replace("_", "-")
+    if (cleaned == "") {
+        return "0.1.0"
+    }
+    var first = ord(cleaned.charAt(0))
+    if (first < 48 || first > 57) {
+        return "0-" + cleaned
+    }
+    return cleaned
+}
+
+method bundleDeb(BundleConfig cfg, string binPath): BundleArtifact {
+    progressStep("Packaging", "deb (" + debArchName(cfg.arch()) + ")")
+    var debArch = debArchName(cfg.arch())
+    var debVer = sanitizeDebVersion(cfg.version())
+    var outFile = path.join(cfg.outDir(), cfg.slug() + "_" + debVer + "_" + debArch + ".deb")
+    var now = os.time()
+    var binBytes = os.readFile(binPath)
+    var iconBytes = ensureIconPngBytes(cfg)
+    var desktop = desktopEntryText(cfg, "/usr/bin/" + cfg.slug())
+    var installedKb = (bytes.size(binBytes) + bytes.size(iconBytes) + bytes.size(desktop) + 1023) / 1024
+
+    var dataTar = TarWriter()
+    dataTar.addDir("./usr", 0x1ED, now)
+    dataTar.addDir("./usr/bin", 0x1ED, now)
+    dataTar.addFile("./usr/bin/" + cfg.slug(), binBytes, 0x1ED, now)
+    dataTar.addDir("./usr/share", 0x1ED, now)
+    dataTar.addDir("./usr/share/applications", 0x1ED, now)
+    dataTar.addFile("./usr/share/applications/" + cfg.identifier() + ".desktop", desktop, 0x1A4, now)
+    dataTar.addDir("./usr/share/icons", 0x1ED, now)
+    dataTar.addDir("./usr/share/icons/hicolor", 0x1ED, now)
+    dataTar.addDir("./usr/share/icons/hicolor/256x256", 0x1ED, now)
+    dataTar.addDir("./usr/share/icons/hicolor/256x256/apps", 0x1ED, now)
+    dataTar.addFile("./usr/share/icons/hicolor/256x256/apps/" + cfg.slug() + ".png", iconBytes, 0x1A4, now)
+
+    var controlText = "Package: " + cfg.slug() + "\n" +
+        "Version: " + debVer + "\n" +
+        "Section: utils\n" +
+        "Priority: optional\n" +
+        "Architecture: " + debArch + "\n" +
+        "Installed-Size: " + installedKb + "\n" +
+        "Maintainer: " + cfg.author() + "\n" +
+        "Description: " + cfg.description() + "\n"
+    var controlTar = TarWriter()
+    controlTar.addFile("./control", controlText, 0x1A4, now)
+
+    var debAr = ArWriter()
+    debAr.addMember("debian-binary", "2.0\n", now)
+    debAr.addMember("control.tar.gz", controlTar.finishGzip(), now)
+    debAr.addMember("data.tar.gz", dataTar.finishGzip(), now)
+    os.writeFile(outFile, debAr.finish())
+    return BundleArtifact("deb", "linux", cfg.arch(), outFile, "Debian/Ubuntu installer (dpkg -i)")
+}
+
+method bundleRpm(BundleConfig cfg, string binPath): BundleArtifact {
+    progressStep("Packaging", "rpm (" + rpmArchName(cfg.arch()) + ")")
+    var rpmArch = rpmArchName(cfg.arch())
+    var rpmVer = cfg.version().replace("-", ".")
+    var outFile = path.join(cfg.outDir(), cfg.slug() + "-" + rpmVer + "-1." + rpmArch + ".rpm")
+    var binBytes = os.readFile(binPath)
+    var iconBytes = ensureIconPngBytes(cfg)
+    var desktop = desktopEntryText(cfg, "/usr/bin/" + cfg.slug())
+    var specs = [
+        RpmFileSpec("/usr/bin/", cfg.slug(), binBytes, LINUX_MODE_EXEC),
+        RpmFileSpec("/usr/share/applications/", cfg.identifier() + ".desktop", desktop, LINUX_MODE_FILE),
+        RpmFileSpec("/usr/share/icons/hicolor/256x256/apps/", cfg.slug() + ".png", iconBytes, LINUX_MODE_FILE)
+    ]
+    var rpmBytes = buildRpmBytes(cfg.slug(), rpmVer, rpmArch, cfg.description(), cfg.author(), specs, os.time())
+    os.writeFile(outFile, rpmBytes)
+    return BundleArtifact("rpm", "linux", cfg.arch(), outFile, "RPM v4 installer (dnf/rpm -i)")
+}
+
+method bundleAppImage(BundleConfig cfg, string binPath, string stageDir): BundleArtifact {
+    progressStep("Packaging", "AppImage (" + rpmArchName(cfg.arch()) + ")")
+    var appDir = path.join(stageDir, cfg.slug() + ".AppDir")
+    var usrBin = path.join(appDir, "usr/bin")
+    os.mkdir(usrBin)
+    var binTarget = path.join(usrBin, cfg.slug())
+    os.copy(binPath, binTarget)
+    os.chmod(binTarget, LINUX_CHMOD_EXEC)
+
+    var iconBytes = ensureIconPngBytes(cfg)
+    os.writeFile(path.join(appDir, cfg.slug() + ".png"), iconBytes)
+    os.writeFile(path.join(appDir, ".DirIcon"), iconBytes)
+    os.writeFile(path.join(appDir, cfg.slug() + ".desktop"), desktopEntryText(cfg, cfg.slug()))
+
+    var appRun = "#!/bin/sh\nHERE=\"$(dirname \"$(readlink -f \"$0\")\")\"\nexec \"$HERE/usr/bin/" + cfg.slug() + "\" \"$@\"\n"
+    var appRunPath = path.join(appDir, "AppRun")
+    os.writeFile(appRunPath, appRun)
+    os.chmod(appRunPath, LINUX_CHMOD_EXEC)
+
+    var outFile = path.join(cfg.outDir(), cfg.slug() + "-" + cfg.version() + "-" + rpmArchName(cfg.arch()) + ".AppImage")
+    if (os.hasCommand("appimagetool")) {
+        var cmd = "APPIMAGE_EXTRACT_AND_RUN=1 ARCH=" + rpmArchName(cfg.arch()) +
+            " appimagetool --no-appstream " + os.shellQuote(appDir) + " " + os.shellQuote(outFile) + " 2>&1"
+        var res = os.run(cmd)
+        if (res["code"] == 0 && os.isFile(outFile)) {
+            os.chmod(outFile, LINUX_CHMOD_EXEC)
+            return BundleArtifact("appimage", "linux", cfg.arch(), outFile, "portable Linux AppImage")
+        }
+    }
+    var stagedOut = path.join(cfg.outDir(), cfg.slug() + ".AppDir")
+    os.removeAll(stagedOut)
+    os.mkdir(path.join(stagedOut, "usr/bin"))
+    os.copy(binPath, path.join(stagedOut, "usr/bin/" + cfg.slug()))
+    os.chmod(path.join(stagedOut, "usr/bin/" + cfg.slug()), LINUX_CHMOD_EXEC)
+    os.writeFile(path.join(stagedOut, cfg.slug() + ".png"), iconBytes)
+    os.writeFile(path.join(stagedOut, ".DirIcon"), iconBytes)
+    os.writeFile(path.join(stagedOut, cfg.slug() + ".desktop"), desktopEntryText(cfg, cfg.slug()))
+    os.writeFile(path.join(stagedOut, "AppRun"), appRun)
+    os.chmod(path.join(stagedOut, "AppRun"), LINUX_CHMOD_EXEC)
+    return BundleArtifact("appimage", "linux", cfg.arch(), stagedOut, "AppDir ready (install appimagetool to pack .AppImage)")
+}

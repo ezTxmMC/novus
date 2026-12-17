@@ -1,0 +1,87 @@
+package bundle
+
+import os
+import path
+
+import bundle/archive
+import progress
+
+// Portable .zip archives for Linux, Windows and macOS, plus shared macOS .app staging.
+
+private final MODE_EXEC = 0x81ED
+private final MODE_FILE = 0x81A4
+private final CHMOD_EXEC = 493
+
+method bundleZip(BundleConfig cfg, string targetOs, string binPath): BundleArtifact {
+    progressStep("Packaging", "zip (" + targetOs + "/" + cfg.arch() + ")")
+    var outFile = path.join(cfg.outDir(), cfg.slug() + "-" + cfg.version() + "-" + targetOs + "-" + cfg.arch() + ".zip")
+    var writer = ZipWriter()
+    var binBytes = os.readFile(binPath)
+    var iconBytes = ensureIconPngBytes(cfg)
+    if (targetOs == "macos") {
+        addMacAppToZip(writer, cfg, binBytes, iconBytes)
+    } else if (targetOs == "windows") {
+        writer.addFile(cfg.slug() + ".exe", binBytes, MODE_EXEC)
+        writer.addFile("icon.png", iconBytes, MODE_FILE)
+    } else {
+        writer.addFile(cfg.slug(), binBytes, MODE_EXEC)
+        writer.addFile(cfg.slug() + ".desktop", desktopEntryText(cfg, cfg.slug()), MODE_FILE)
+        writer.addFile(cfg.slug() + ".png", iconBytes, MODE_FILE)
+    }
+    os.writeFile(outFile, writer.finish())
+    return BundleArtifact("zip", targetOs, cfg.arch(), outFile, "portable archive")
+}
+
+method addMacAppToZip(ZipWriter writer, BundleConfig cfg, string binBytes, string iconBytes) {
+    var root = cfg.appName() + ".app"
+    writer.addDir(root)
+    writer.addDir(root + "/Contents")
+    writer.addDir(root + "/Contents/MacOS")
+    writer.addDir(root + "/Contents/Resources")
+    writer.addFile(root + "/Contents/Info.plist", macInfoPlistText(cfg), MODE_FILE)
+    writer.addFile(root + "/Contents/MacOS/" + cfg.slug(), binBytes, MODE_EXEC)
+    writer.addFile(root + "/Contents/Resources/icon.png", iconBytes, MODE_FILE)
+}
+
+method stageMacAppDir(string parentDir, BundleConfig cfg, string binPath): string {
+    var appDir = path.join(parentDir, cfg.appName() + ".app")
+    var macosDir = path.join(appDir, "Contents/MacOS")
+    var resDir = path.join(appDir, "Contents/Resources")
+    os.mkdir(macosDir)
+    os.mkdir(resDir)
+    os.writeFile(path.join(appDir, "Contents/Info.plist"), macInfoPlistText(cfg))
+    var targetBin = path.join(macosDir, cfg.slug())
+    os.copy(binPath, targetBin)
+    os.chmod(targetBin, CHMOD_EXEC)
+    os.writeFile(path.join(resDir, "icon.png"), ensureIconPngBytes(cfg))
+    return appDir
+}
+
+method desktopEntryText(BundleConfig cfg, string execCmd): string {
+    return "[Desktop Entry]\n" +
+        "Type=Application\n" +
+        "Name=" + cfg.appName() + "\n" +
+        "Comment=" + cfg.description() + "\n" +
+        "Exec=" + execCmd + "\n" +
+        "Icon=" + cfg.slug() + "\n" +
+        "Terminal=" + (cfg.windowApp() == false && cfg.consoleApp()) + "\n" +
+        "Categories=Utility;\n"
+}
+
+method macInfoPlistText(BundleConfig cfg): string {
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n" +
+        "<plist version=\"1.0\">\n<dict>\n" +
+        "  <key>CFBundleDevelopmentRegion</key><string>en</string>\n" +
+        "  <key>CFBundleDisplayName</key><string>" + xmlEscape(cfg.appName()) + "</string>\n" +
+        "  <key>CFBundleExecutable</key><string>" + xmlEscape(cfg.slug()) + "</string>\n" +
+        "  <key>CFBundleIdentifier</key><string>" + xmlEscape(cfg.identifier()) + "</string>\n" +
+        "  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>\n" +
+        "  <key>CFBundleName</key><string>" + xmlEscape(cfg.appName()) + "</string>\n" +
+        "  <key>CFBundlePackageType</key><string>APPL</string>\n" +
+        "  <key>CFBundleShortVersionString</key><string>" + xmlEscape(cfg.version()) + "</string>\n" +
+        "  <key>CFBundleVersion</key><string>" + xmlEscape(cfg.version()) + "</string>\n" +
+        "  <key>CFBundleIconFile</key><string>icon.png</string>\n" +
+        "  <key>NSHighResolutionCapable</key><true/>\n" +
+        "</dict>\n</plist>\n"
+}

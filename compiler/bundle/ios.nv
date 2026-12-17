@@ -1,0 +1,151 @@
+package bundle
+
+import os
+import path
+
+import bundle/archive
+import driver
+import progress
+
+// iOS .ipa bundler & SwiftUI/WKWebView Xcode host project generator.
+
+method iosInfoPlistXml(BundleConfig cfg): string {
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n" +
+        "<plist version=\"1.0\">\n<dict>\n" +
+        "  <key>CFBundleDevelopmentRegion</key><string>en</string>\n" +
+        "  <key>CFBundleDisplayName</key><string>" + xmlEscape(cfg.appName()) + "</string>\n" +
+        "  <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>\n" +
+        "  <key>CFBundleIdentifier</key><string>" + xmlEscape(cfg.identifier()) + "</string>\n" +
+        "  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>\n" +
+        "  <key>CFBundleName</key><string>" + xmlEscape(cfg.appName()) + "</string>\n" +
+        "  <key>CFBundlePackageType</key><string>APPL</string>\n" +
+        "  <key>CFBundleShortVersionString</key><string>" + xmlEscape(cfg.version()) + "</string>\n" +
+        "  <key>CFBundleVersion</key><string>1</string>\n" +
+        "  <key>LSRequiresIPhoneOS</key><true/>\n" +
+        "  <key>UILaunchScreen</key><dict/>\n" +
+        "</dict>\n</plist>\n"
+}
+
+method iosAppSwiftSource(): string {
+    return "import SwiftUI\nimport WebKit\n\n" +
+        "@main\nstruct NovusApp: App {\n" +
+        "    var body: some Scene {\n" +
+        "        WindowGroup { NovusWebView().ignoresSafeArea() }\n" +
+        "    }\n}\n\n" +
+        "struct NovusWebView: UIViewRepresentable {\n" +
+        "    final class Coordinator: NSObject, WKScriptMessageHandler {\n" +
+        "        var timer: Timer?\n" +
+        "        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {\n" +
+        "            if let text = message.body as? String {\n" +
+        "                text.withCString { novus_ios_dispatch_message($0) }\n" +
+        "            }\n        }\n" +
+        "        deinit { timer?.invalidate() }\n" +
+        "    }\n" +
+        "    func makeCoordinator() -> Coordinator { Coordinator() }\n" +
+        "    func makeUIView(context: Context) -> WKWebView {\n" +
+        "        let config = WKWebViewConfiguration()\n" +
+        "        config.userContentController.add(context.coordinator, name: \"novus\")\n" +
+        "        let webView = WKWebView(frame: .zero, configuration: config)\n" +
+        "        novus_ios_attach_webview(Unmanaged.passUnretained(webView).toOpaque())\n" +
+        "        novus_ios_start()\n" +
+        "        context.coordinator.timer = Timer.scheduledTimer(withTimeInterval: 0.016, repeats: true) { _ in\n" +
+        "            novus_ios_tick()\n" +
+        "        }\n" +
+        "        return webView\n" +
+        "    }\n" +
+        "    func updateUIView(_ uiView: WKWebView, context: Context) {}\n" +
+        "}\n"
+}
+
+method iosBridgingHeader(): string {
+    return "#ifndef NOVUS_BRIDGING_HEADER_H\n#define NOVUS_BRIDGING_HEADER_H\n" +
+        "void novus_ios_attach_webview(void *wkwebview);\n" +
+        "void novus_ios_dispatch_message(const char *json);\n" +
+        "void novus_ios_tick(void);\n" +
+        "void novus_ios_start(void);\n" +
+        "#endif\n"
+}
+
+method iosXcodeGenYml(BundleConfig cfg): string {
+    return "name: " + cfg.slug() + "\n" +
+        "options:\n  bundleIdPrefix: " + cfg.identifier() + "\n" +
+        "targets:\n  " + cfg.slug() + ":\n    type: application\n    platform: iOS\n    deploymentTarget: \"15.0\"\n" +
+        "    sources:\n      - path: Sources\n      - path: Resources\n" +
+        "    settings:\n      base:\n" +
+        "        PRODUCT_BUNDLE_IDENTIFIER: " + cfg.identifier() + "\n" +
+        "        INFOPLIST_FILE: Resources/Info.plist\n" +
+        "        SWIFT_OBJC_BRIDGING_HEADER: Sources/Bridging-Header.h\n" +
+        "        MARKETING_VERSION: \"" + cfg.version() + "\"\n" +
+        "        CURRENT_PROJECT_VERSION: \"1\"\n" +
+        "    dependencies:\n      - sdk: WebKit.framework\n"
+}
+
+method writeIosProjectFiles(BundleConfig cfg, string projDir, string cCode) {
+    var srcDir = path.join(projDir, "Sources")
+    var iconSetDir = path.join(projDir, "Resources/Assets.xcassets/AppIcon.appiconset")
+    os.mkdir(srcDir)
+    os.mkdir(iconSetDir)
+    os.writeFile(path.join(projDir, "project.yml"), iosXcodeGenYml(cfg))
+    os.writeFile(path.join(srcDir, "Bridging-Header.h"), iosBridgingHeader())
+    os.writeFile(path.join(srcDir, "App.swift"), iosAppSwiftSource())
+    os.writeFile(path.join(srcDir, "novus_app.c"), cCode)
+    os.writeFile(path.join(projDir, "Resources/Info.plist"), iosInfoPlistXml(cfg))
+    os.writeFile(path.join(iconSetDir, "icon.png"), ensureIconPngBytes(cfg))
+    var contentsJson = "{\"images\":[{\"filename\":\"icon.png\",\"idiom\":\"universal\",\"platform\":\"ios\",\"size\":\"1024x1024\"}],\"info\":{\"author\":\"novus\",\"version\":1}}\n"
+    os.writeFile(path.join(iconSetDir, "Contents.json"), contentsJson)
+}
+
+method packIosAppAsIpa(string appBundleDir, string ipaOut): bool {
+    if (os.isDir(appBundleDir) == false) {
+        return false
+    }
+    var appBase = path.basename(appBundleDir)
+    var writer = ZipWriter()
+    writer.addDir("Payload")
+    writer.addDir("Payload/" + appBase)
+    for (entry in os.walk(appBundleDir)) {
+        var rel = entry.substring(appBundleDir.length() + 1, entry.length())
+        var zipPath = "Payload/" + appBase + "/" + rel
+        if (os.isDir(entry)) {
+            writer.addDir(zipPath)
+        } else {
+            writer.addFile(zipPath, os.readFile(entry), 0x81ED)
+        }
+    }
+    os.writeFile(ipaOut, writer.finish())
+    return os.isFile(ipaOut)
+}
+
+method bundleIosIpa(BundleConfig cfg): BundleArtifact {
+    progressStep("Packaging", "ipa (iOS)")
+    var opts = {}
+    for (key in cfg.buildOptions()) {
+        opts[key] = cfg.buildOptions()[key]
+    }
+    opts["--quiet"] = "true"
+    var deps = {}
+    var rawC = generateWithOptions(cfg.source(), "embed", opts, deps)
+    var entryStub = "\nvoid novus_ios_start(void) { char *argv[2] = { \"novus\", 0 }; novus_app_main(1, argv); }\n"
+    var iosC = rawC.replace("int main(int argc, char **argv) {", "int novus_app_main(int argc, char **argv) {") + entryStub
+    var projDir = path.join(cfg.outDir(), cfg.slug() + "-ios")
+    os.removeAll(projDir)
+    writeIosProjectFiles(cfg, projDir, iosC)
+
+    if (os.platform() == "macos" && os.hasCommand("xcodebuild")) {
+        if (os.hasCommand("xcodegen")) {
+            os.run("cd " + os.shellQuote(projDir) + " && xcodegen generate 2>&1")
+        }
+        var archiveDir = path.join(projDir, "build/" + cfg.slug() + ".xcarchive")
+        var buildCmd = "cd " + os.shellQuote(projDir) + " && xcodebuild -scheme " + os.shellQuote(cfg.slug()) +
+            " -configuration Release -sdk iphoneos -archivePath " + os.shellQuote(archiveDir) +
+            " CODE_SIGNING_ALLOWED=NO archive 2>&1"
+        var res = os.run(buildCmd)
+        var builtApp = path.join(archiveDir, "Products/Applications/" + cfg.slug() + ".app")
+        var outIpa = path.join(cfg.outDir(), cfg.slug() + "-" + cfg.version() + "-ios.ipa")
+        if (res["code"] == 0 && packIosAppAsIpa(builtApp, outIpa)) {
+            return BundleArtifact("ipa", "ios", "arm64", outIpa, "iOS .ipa bundle (Xcode/AltStore/devicectl)")
+        }
+    }
+    return BundleArtifact("ipa", "ios", "arm64", projDir, "Xcode iOS project ready (on macOS: xcodegen generate && xcodebuild)")
+}

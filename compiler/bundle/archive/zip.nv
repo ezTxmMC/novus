@@ -1,0 +1,157 @@
+package archive
+
+import bytes
+import hash
+import zlib
+
+// Pure-Novus RFC 1951/ZIP archive writer (supports Deflate and Store, POSIX modes).
+// Powers .zip, .msix, .ipa and .apk containers with zero external tools.
+
+private final ZIP_STORE = 0
+private final ZIP_DEFLATE = 8
+private final ZIP_LOCAL_SIG = "PK" + chr(3) + chr(4)
+private final ZIP_CD_SIG = "PK" + chr(1) + chr(2)
+private final ZIP_EOCD_SIG = "PK" + chr(5) + chr(6)
+
+method zipU16(integer value): string {
+    return chr(value & 255) + chr((value >> 8) & 255)
+}
+
+method zipU32(integer value): string {
+    return chr(value & 255) + chr((value >> 8) & 255) + chr((value >> 16) & 255) + chr((value >> 24) & 255)
+}
+
+method zipDeflateRaw(string data): string {
+    var z = zlib.compress(data)
+    var n = bytes.size(z)
+    if (zlib.failed() || n <= 6) {
+        return ""
+    }
+    // Strip 2-byte RFC 1950 zlib header and 4-byte Adler-32 trailer -> raw RFC 1951 deflate.
+    return bytes.slice(z, 2, n - 4)
+}
+
+define class ZipEntry {
+    private final string name: get
+    private final integer methodId: get
+    private final integer crc: get
+    private final integer compSize: get
+    private final integer rawSize: get
+    private final integer offset: get
+    private final integer unixMode: get
+}
+
+define class ZipWriter {
+    private final array<string> chunks: get
+    private final array<ZipEntry> entries: get
+    private integer offset: get, set
+
+    construct() {
+        this.chunks = []
+        this.entries = []
+        this.offset = 0
+    }
+
+    method addFile(string name, string data, integer unixMode) {
+        var rawSize = bytes.size(data)
+        var crc = hash.crc32(data)
+        var methodId = ZIP_STORE
+        var payload = data
+        if (rawSize > 32) {
+            var deflated = zipDeflateRaw(data)
+            if (deflated != "" && bytes.size(deflated) < rawSize) {
+                methodId = ZIP_DEFLATE
+                payload = deflated
+            }
+        }
+        this.writeEntry(name, payload, methodId, crc, rawSize, unixMode)
+    }
+
+    method addStoredFile(string name, string data, integer unixMode) {
+        this.writeEntry(name, data, ZIP_STORE, hash.crc32(data), bytes.size(data), unixMode)
+    }
+
+    method addDir(string name) {
+        var dirName = name
+        if (dirName.endsWith("/") == false) {
+            dirName = dirName + "/"
+        }
+        this.writeEntry(dirName, "", ZIP_STORE, 0, 0, 0x41ED)
+    }
+
+    method addSymlink(string name, string target) {
+        this.writeEntry(name, target, ZIP_STORE, hash.crc32(target), bytes.size(target), 0xA1FF)
+    }
+
+    method writeEntry(string name, string payload, integer methodId, integer crc, integer rawSize, integer unixMode) {
+        var compSize = bytes.size(payload)
+        var nameSize = bytes.size(name)
+        var flags = 2048 // UTF-8 filename flag (bit 11)
+        var local = bytes.join([
+            ZIP_LOCAL_SIG,
+            zipU16(20),
+            zipU16(flags),
+            zipU16(methodId),
+            zipU16(0),
+            zipU16(0x5421),
+            zipU32(crc),
+            zipU32(compSize),
+            zipU32(rawSize),
+            zipU16(nameSize),
+            zipU16(0),
+            name,
+            payload
+        ])
+        this.entries.append(ZipEntry(name, methodId, crc, compSize, rawSize, this.offset, unixMode))
+        this.chunks.append(local)
+        this.offset = this.offset + bytes.size(local)
+    }
+
+    method finish(): string {
+        var cdStart = this.offset
+        var cdChunks = []
+        var cdSize = 0
+        var flags = 2048
+        for (entry in this.entries) {
+            var extAttr = (entry.unixMode() << 16)
+            var rec = bytes.join([
+                ZIP_CD_SIG,
+                zipU16(0x031E), // Unix creator + ZIP 3.0
+                zipU16(20),
+                zipU16(flags),
+                zipU16(entry.methodId()),
+                zipU16(0),
+                zipU16(0x5421),
+                zipU32(entry.crc()),
+                zipU32(entry.compSize()),
+                zipU32(entry.rawSize()),
+                zipU16(bytes.size(entry.name())),
+                zipU16(0),
+                zipU16(0),
+                zipU16(0),
+                zipU16(0),
+                zipU32(extAttr),
+                zipU32(entry.offset()),
+                entry.name()
+            ])
+            cdChunks.append(rec)
+            cdSize = cdSize + bytes.size(rec)
+        }
+        var count = this.entries.length()
+        var eocd = bytes.join([
+            ZIP_EOCD_SIG,
+            zipU16(0),
+            zipU16(0),
+            zipU16(count),
+            zipU16(count),
+            zipU32(cdSize),
+            zipU32(cdStart),
+            zipU16(0)
+        ])
+        var all = []
+        for (c in this.chunks) { all.append(c) }
+        for (c in cdChunks) { all.append(c) }
+        all.append(eocd)
+        return bytes.join(all)
+    }
+}

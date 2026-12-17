@@ -1,0 +1,190 @@
+package bundle
+
+import os
+import path
+
+import driver
+import progress
+
+// Android .apk bundler & Gradle/JNI WebView host project generator.
+
+method androidPackageName(string identifier): string {
+    var rawParts = identifier.toLower().split(".")
+    var parts = []
+    for (part in rawParts) {
+        var clean = ""
+        var i = 0
+        while (i < part.length()) {
+            var ch = part.charAt(i)
+            var code = ord(ch)
+            if ((code >= 97 && code <= 122) || (code >= 48 && code <= 57)) {
+                clean = clean + ch
+            } else if (ch == "-" || ch == "_") {
+                clean = clean + "_"
+            }
+            i = i + 1
+        }
+        if (clean != "") {
+            var first = ord(clean.charAt(0))
+            if (first >= 48 && first <= 57) {
+                clean = "a" + clean
+            }
+            parts.append(clean)
+        }
+    }
+    if (parts.length() < 2) {
+        return "com.novus." + cfgSlugFallback(identifier)
+    }
+    return parts.join(".")
+}
+
+method cfgSlugFallback(string raw): string {
+    return slugifyName(raw).replace("-", "_")
+}
+
+method jniMangle(string pkg): string {
+    return pkg.replace("_", "_1").replace(".", "_")
+}
+
+method androidJniTrailer(string pkg): string {
+    var prefix = "Java_" + jniMangle(pkg) + "_MainActivity_"
+    return "\n#ifdef __ANDROID__\n" +
+        "#include <jni.h>\n" +
+        "static JavaVM *nv_jvm = 0;\n" +
+        "static jobject nv_act = 0;\n" +
+        "static jmethodID nv_m_eval = 0, nv_m_html = 0, nv_m_url = 0, nv_m_title = 0;\n" +
+        "static void nv_jni_call(jmethodID mid, const char *text) {\n" +
+        "    if (!nv_jvm || !nv_act || !mid) return;\n" +
+        "    JNIEnv *env = 0; int det = 0;\n" +
+        "    if ((*nv_jvm)->GetEnv(nv_jvm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) {\n" +
+        "        if ((*nv_jvm)->AttachCurrentThread(nv_jvm, &env, 0) != JNI_OK) return;\n" +
+        "        det = 1;\n    }\n" +
+        "    jstring js = (*env)->NewStringUTF(env, text ? text : \"\");\n" +
+        "    (*env)->CallVoidMethod(env, nv_act, mid, js);\n" +
+        "    (*env)->DeleteLocalRef(env, js);\n" +
+        "    if (det) (*nv_jvm)->DetachCurrentThread(nv_jvm);\n}\n" +
+        "static void nv_jni_eval(const char *s) { nv_jni_call(nv_m_eval, s); }\n" +
+        "static void nv_jni_html(const char *s) { nv_jni_call(nv_m_html, s); }\n" +
+        "static void nv_jni_url(const char *s) { nv_jni_call(nv_m_url, s); }\n" +
+        "static void nv_jni_title(const char *s) { nv_jni_call(nv_m_title, s); }\n" +
+        "JNIEXPORT void JNICALL " + prefix + "nativeStart(JNIEnv *env, jobject thiz) {\n" +
+        "    (*env)->GetJavaVM(env, &nv_jvm);\n" +
+        "    nv_act = (*env)->NewGlobalRef(env, thiz);\n" +
+        "    jclass cls = (*env)->GetObjectClass(env, thiz);\n" +
+        "    nv_m_eval = (*env)->GetMethodID(env, cls, \"onNativeEval\", \"(Ljava/lang/String;)V\");\n" +
+        "    nv_m_html = (*env)->GetMethodID(env, cls, \"onNativeHtml\", \"(Ljava/lang/String;)V\");\n" +
+        "    nv_m_url = (*env)->GetMethodID(env, cls, \"onNativeUrl\", \"(Ljava/lang/String;)V\");\n" +
+        "    nv_m_title = (*env)->GetMethodID(env, cls, \"onNativeTitle\", \"(Ljava/lang/String;)V\");\n" +
+        "    novus_android_attach(nv_jni_eval, nv_jni_html, nv_jni_url, nv_jni_title);\n" +
+        "    char *argv[2] = { \"novus\", 0 };\n" +
+        "    novus_app_main(1, argv);\n}\n" +
+        "JNIEXPORT void JNICALL " + prefix + "nativePostMessage(JNIEnv *env, jobject thiz, jstring msg) {\n" +
+        "    (void)thiz;\n" +
+        "    const char *raw = (*env)->GetStringUTFChars(env, msg, 0);\n" +
+        "    if (raw) { novus_android_post_message(raw); (*env)->ReleaseStringUTFChars(env, msg, raw); }\n}\n" +
+        "JNIEXPORT void JNICALL " + prefix + "nativeTick(JNIEnv *env, jobject thiz) { (void)env; (void)thiz; novus_android_tick(); }\n" +
+        "JNIEXPORT void JNICALL " + prefix + "nativeStop(JNIEnv *env, jobject thiz) { (void)env; (void)thiz; novus_android_shutdown(); }\n" +
+        "#endif\n"
+}
+
+method androidMainActivityJava(string pkg): string {
+    return "package " + pkg + ";\n\n" +
+        "import android.app.Activity;\n" +
+        "import android.os.Bundle;\n" +
+        "import android.os.Handler;\n" +
+        "import android.os.Looper;\n" +
+        "import android.webkit.JavascriptInterface;\n" +
+        "import android.webkit.WebSettings;\n" +
+        "import android.webkit.WebView;\n\n" +
+        "public class MainActivity extends Activity {\n" +
+        "    static { System.loadLibrary(\"novus_app\"); }\n" +
+        "    private WebView webView;\n" +
+        "    private final Handler handler = new Handler(Looper.getMainLooper());\n" +
+        "    private final Runnable ticker = new Runnable() {\n" +
+        "        @Override public void run() { nativeTick(); handler.postDelayed(this, 16); }\n" +
+        "    };\n" +
+        "    private native void nativeStart();\n" +
+        "    private native void nativePostMessage(String json);\n" +
+        "    private native void nativeTick();\n" +
+        "    private native void nativeStop();\n\n" +
+        "    public class NovusBridge {\n" +
+        "        @JavascriptInterface\n" +
+        "        public void postMessage(String json) {\n" +
+        "            handler.post(() -> nativePostMessage(json));\n" +
+        "        }\n" +
+        "    }\n\n" +
+        "    @Override protected void onCreate(Bundle savedInstanceState) {\n" +
+        "        super.onCreate(savedInstanceState);\n" +
+        "        webView = new WebView(this);\n" +
+        "        WebSettings settings = webView.getSettings();\n" +
+        "        settings.setJavaScriptEnabled(true);\n" +
+        "        settings.setDomStorageEnabled(true);\n" +
+        "        webView.addJavascriptInterface(new NovusBridge(), \"NovusAndroid\");\n" +
+        "        setContentView(webView);\n" +
+        "        nativeStart();\n" +
+        "        handler.postDelayed(ticker, 16);\n" +
+        "    }\n\n" +
+        "    public void onNativeEval(String js) { runOnUiThread(() -> webView.evaluateJavascript(js, null)); }\n" +
+        "    public void onNativeHtml(String html) { runOnUiThread(() -> webView.loadDataWithBaseURL(\"https://novus.local/\", html, \"text/html\", \"UTF-8\", null)); }\n" +
+        "    public void onNativeUrl(String url) { runOnUiThread(() -> webView.loadUrl(url)); }\n" +
+        "    public void onNativeTitle(String title) { runOnUiThread(() -> setTitle(title)); }\n" +
+        "    @Override protected void onDestroy() { handler.removeCallbacks(ticker); nativeStop(); super.onDestroy(); }\n" +
+        "}\n"
+}
+
+method writeAndroidProjectFiles(BundleConfig cfg, string projDir, string pkg, string cCode) {
+    var javaDir = path.join(projDir, "app/src/main/java/" + pkg.replace(".", "/"))
+    var cppDir = path.join(projDir, "app/src/main/cpp")
+    var resDir = path.join(projDir, "app/src/main/res/mipmap-xxxhdpi")
+    os.mkdir(javaDir)
+    os.mkdir(cppDir)
+    os.mkdir(resDir)
+    os.writeFile(path.join(projDir, "settings.gradle"), "rootProject.name = \"" + cfg.slug() + "\"\ninclude ':app'\n")
+    os.writeFile(path.join(projDir, "build.gradle"), "plugins { id 'com.android.application' version '8.5.0' apply false }\n")
+    var appGradle = "plugins { id 'com.android.application' }\n" +
+        "android {\n  namespace '" + pkg + "'\n  compileSdk 34\n" +
+        "  defaultConfig {\n    applicationId '" + pkg + "'\n    minSdk 24\n    targetSdk 34\n    versionCode 1\n    versionName '" + cfg.version() + "'\n" +
+        "    ndk { abiFilters 'arm64-v8a', 'x86_64' }\n  }\n" +
+        "  externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt' } }\n}\n"
+    os.writeFile(path.join(projDir, "app/build.gradle"), appGradle)
+    var manifestXml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+        "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n" +
+        "  <uses-permission android:name=\"android.permission.INTERNET\"/>\n" +
+        "  <application android:label=\"" + xmlEscape(cfg.appName()) + "\" android:icon=\"@mipmap/ic_launcher\">\n" +
+        "    <activity android:name=\".MainActivity\" android:exported=\"true\">\n" +
+        "      <intent-filter><action android:name=\"android.intent.action.MAIN\"/><category android:name=\"android.intent.category.LAUNCHER\"/></intent-filter>\n" +
+        "    </activity>\n  </application>\n</manifest>\n"
+    os.writeFile(path.join(projDir, "app/src/main/AndroidManifest.xml"), manifestXml)
+    os.writeFile(path.join(cppDir, "CMakeLists.txt"), "cmake_minimum_required(VERSION 3.22)\nproject(novus_app C)\nadd_library(novus_app SHARED novus_app.c)\ntarget_link_libraries(novus_app log m dl)\n")
+    os.writeFile(path.join(cppDir, "novus_app.c"), cCode)
+    os.writeFile(path.join(javaDir, "MainActivity.java"), androidMainActivityJava(pkg))
+    os.writeFile(path.join(resDir, "ic_launcher.png"), ensureIconPngBytes(cfg))
+}
+
+method bundleAndroidApk(BundleConfig cfg): BundleArtifact {
+    progressStep("Packaging", "apk (Android)")
+    var pkg = androidPackageName(cfg.identifier())
+    var opts = {}
+    for (key in cfg.buildOptions()) {
+        opts[key] = cfg.buildOptions()[key]
+    }
+    opts["--quiet"] = "true"
+    var deps = {}
+    var rawC = generateWithOptions(cfg.source(), "embed", opts, deps)
+    var androidC = rawC.replace("int main(int argc, char **argv) {", "int novus_app_main(int argc, char **argv) {") + androidJniTrailer(pkg)
+    var projDir = path.join(cfg.outDir(), cfg.slug() + "-android")
+    os.removeAll(projDir)
+    writeAndroidProjectFiles(cfg, projDir, pkg, androidC)
+
+    var hasSdk = env("ANDROID_HOME") != "" || env("ANDROID_SDK_ROOT") != ""
+    if (hasSdk && os.hasCommand("gradle")) {
+        var res = os.run("gradle -p " + os.shellQuote(projDir) + " assembleDebug 2>&1")
+        var builtApk = path.join(projDir, "app/build/outputs/apk/debug/app-debug.apk")
+        if (res["code"] == 0 && os.isFile(builtApk)) {
+            var outApk = path.join(cfg.outDir(), cfg.slug() + "-" + cfg.version() + "-android.apk")
+            os.copy(builtApk, outApk)
+            return BundleArtifact("apk", "android", "arm64", outApk, "Android APK (adb install)")
+        }
+    }
+    return BundleArtifact("apk", "android", "arm64", projDir, "Android Gradle project ready (set ANDROID_HOME & run: gradle -p " + projDir + " assembleDebug)")
+}

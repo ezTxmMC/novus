@@ -1,0 +1,191 @@
+package bundle
+
+import os
+import path
+
+import driver
+import progress
+
+// Main orchestrator for `novusc bundle` and `novusc export`.
+
+method parseBundleArgs(array<string> arguments): BundleConfig {
+    var cfg = BundleConfig()
+    var i = 1
+    if (arguments.length() >= 2 && isSourceFile(arguments[1])) {
+        cfg.source(arguments[1])
+        i = 2
+    }
+    while (i < arguments.length()) {
+        var arg = arguments[i]
+        if (arg == "-f" || arg == "--format") {
+            requireArgValue(arg, i, arguments)
+            for (part in arguments[i + 1].split(",")) {
+                expandFormatGroup(part, cfg.formats())
+            }
+            i = i + 2
+            continue
+        }
+        if (arg == "-o" || arg == "--out") {
+            requireArgValue(arg, i, arguments)
+            cfg.outDir(arguments[i + 1])
+            i = i + 2
+            continue
+        }
+        if (applyBundleValueFlag(cfg, arg, i, arguments)) {
+            i = i + 2
+            continue
+        }
+        if (applyBundleSwitchFlag(cfg, arg)) {
+            i = i + 1
+            continue
+        }
+        eprintln "novusc bundle: unknown option '${arg}'"
+        exit(1)
+    }
+    if (cfg.source() == "") {
+        var proj = currentProject()
+        cfg.source(path.join(proj.dir(), proj.main()))
+    }
+    if (fileExists(cfg.source()) == false) {
+        eprintln "novusc bundle: cannot open '${cfg.source()}'"
+        exit(1)
+    }
+    applyManifestDefaults(cfg, cfg.source())
+    finalizeBundleDefaults(cfg)
+    if (cfg.formats().length() == 0) {
+        for (item in defaultFormatsForOs(os.platform())) {
+            cfg.formats().append(item)
+        }
+    }
+    return cfg
+}
+
+method requireArgValue(string flag, integer index, array<string> arguments) {
+    if (index + 1 >= arguments.length()) {
+        eprintln "novusc bundle: option ${flag} needs a value"
+        exit(1)
+    }
+}
+
+method applyBundleValueFlag(BundleConfig cfg, string arg, integer i, array<string> arguments): bool {
+    var valueFlags = ["--arch", "--os", "--target", "--cc", "--cflags", "--name", "--version", "--id", "--author", "--description", "--icon", "--cert", "--cert-pass", "--title", "--width", "--height"]
+    if (valueFlags.contains(arg) == false) {
+        return false
+    }
+    requireArgValue(arg, i, arguments)
+    var val = arguments[i + 1]
+    if (arg == "--arch") { cfg.arch(normalizeArch(val)) }
+    else if (arg == "--os") { cfg.osOverride(val.toLower()) }
+    else if (arg == "--target") { cfg.targetOverride(val) }
+    else if (arg == "--cc") { cfg.ccOverride(val) }
+    else if (arg == "--cflags") { cfg.cflagsOverride(val) }
+    else if (arg == "--name") { cfg.appName(val) }
+    else if (arg == "--version") { cfg.version(val) }
+    else if (arg == "--id") { cfg.identifier(val) }
+    else if (arg == "--author") { cfg.author(val) }
+    else if (arg == "--description") { cfg.description(val) }
+    else if (arg == "--icon") { cfg.iconPath(val) }
+    else if (arg == "--cert") { cfg.certPath(val) }
+    else if (arg == "--cert-pass") { cfg.certPass(val) }
+    else { cfg.buildOptions()[arg] = val }
+    return true
+}
+
+method applyBundleSwitchFlag(BundleConfig cfg, string arg): bool {
+    if (arg == "--offline") { cfg.offline(true); return true }
+    if (arg == "--quiet" || arg == "-q") { cfg.quiet(true); return true }
+    if (arg == "--nsis") { cfg.useNsis(true); return true }
+    if (arg == "--console") { cfg.consoleApp(true); return true }
+    if (arg == "--window" || arg == "--app") {
+        cfg.windowApp(true)
+        cfg.buildOptions()["--window"] = "true"
+        return true
+    }
+    if (arg == "--serve" || arg == "--devtools" || arg == "--fallback") {
+        cfg.buildOptions()[arg] = "true"
+        return true
+    }
+    return false
+}
+
+method dispatchFormat(BundleConfig cfg, string fmt, string stageDir, map<string, string> binCache): BundleArtifact {
+    if (fmt == "apk") {
+        return bundleAndroidApk(cfg)
+    }
+    if (fmt == "ipa") {
+        return bundleIosIpa(cfg)
+    }
+    var targetOs = formatTargetOs(fmt, cfg)
+    var binPath = compileTargetBinary(cfg, targetOs, stageDir, binCache)
+    if (binPath == "") {
+        return BundleArtifact(fmt, targetOs, cfg.arch(), "", "skipped (install zig to cross-compile for " + targetOs + "/" + cfg.arch() + ")")
+    }
+    if (fmt == "zip" || fmt == "linux-zip" || fmt == "windows-zip" || fmt == "macos-zip") {
+        return bundleZip(cfg, targetOs, binPath)
+    }
+    if (fmt == "deb") { return bundleDeb(cfg, binPath) }
+    if (fmt == "rpm") { return bundleRpm(cfg, binPath) }
+    if (fmt == "appimage") { return bundleAppImage(cfg, binPath, stageDir) }
+    if (fmt == "exe") { return bundleExeInstaller(cfg, binPath, stageDir) }
+    if (fmt == "msi") { return bundleMsi(cfg, binPath, stageDir) }
+    if (fmt == "msix") { return bundleMsix(cfg, binPath) }
+    if (fmt == "pkg") { return bundlePkg(cfg, binPath, stageDir) }
+    return bundleDmg(cfg, binPath, stageDir)
+}
+
+method formatArtifactSize(string itemPath): string {
+    if (itemPath == "" || os.isFile(itemPath) == false) {
+        return "-"
+    }
+    var text = progressSize(os.fileSize(itemPath))
+    if (text == "") {
+        return "0 B"
+    }
+    return text
+}
+
+method bundleCommand(array<string> arguments): integer {
+    if (hasSwitch(arguments, 1, "--help") || hasSwitch(arguments, 1, "-h")) {
+        printBundleUsage()
+        return 0
+    }
+    var cfg = parseBundleArgs(arguments)
+    for (fmt in cfg.formats()) {
+        if (isKnownFormat(fmt) == false) {
+            eprintln "novusc bundle: unknown format '${fmt}' (see 'novusc bundle --help')"
+            return 1
+        }
+    }
+    os.mkdir(cfg.outDir())
+    var stageDir = path.join(os.temp(), "novus-bundle-" + os.pid() + "-" + os.time())
+    os.removeAll(stageDir)
+    os.mkdir(stageDir)
+    var binCache = {}
+    var artifacts = []
+    var startedAt = os.monotonic()
+    progressBegin("Bundling " + cfg.appName() + " " + cfg.version(), cfg.formats().length() + 1, false, cfg.buildOptions())
+    for (fmt in cfg.formats()) {
+        artifacts.append(dispatchFormat(cfg, fmt, stageDir, binCache))
+    }
+    os.removeAll(stageDir)
+    var builtCount = 0
+    for (item in artifacts) {
+        if (item.path() != "") { builtCount = builtCount + 1 }
+    }
+    var summary = "bundled " + builtCount + "/" + artifacts.length() + " targets into " + cfg.outDir() + " in " + progressDuration(os.monotonic() - startedAt)
+    if (progressFinish(summary) == false) {
+        println summary
+    }
+    for (item in artifacts) {
+        var sizeStr = formatArtifactSize(item.path())
+        if (item.path() == "") {
+            println "  skip  " + item.format() + " (" + item.osName() + "/" + item.archName() + ") - " + item.note()
+        } else {
+            println "  ok    " + item.format() + " (" + item.osName() + "/" + item.archName() + ", " + sizeStr + ") -> " + item.path() + " [" + item.note() + "]"
+        }
+    }
+    if (builtCount == 0) {
+        return 1
+    }
+    return 0
+}

@@ -1,0 +1,149 @@
+package main
+
+import bytes
+import os
+import path
+import test
+
+// End-to-end tests for `novusc bundle` / `novusc export` and project.nv bundle metadata.
+
+method bundleNovuscBin(): string {
+    var envBin = os.env("NOVUSC")
+    if (envBin != "" && os.isFile(envBin)) {
+        return envBin
+    }
+    var ext = ""
+    if (os.platform() == "windows") {
+        ext = ".exe"
+    }
+    var local = path.join(os.cwd(), "build", "novusc" + ext)
+    if (os.isFile(local)) {
+        return local
+    }
+    return "novusc" + ext
+}
+
+method setupSampleApp(string dir) {
+    os.writeFile(path.join(dir, "project.nv"),
+        "project \"example.com/bundledemo\"\n" +
+        "version \"2.1.0\"\n" +
+        "main \"main.nv\"\n" +
+        "title \"Bundle Demo\"\n" +
+        "identifier \"com.example.bundledemo\"\n" +
+        "author \"Novus QA\"\n" +
+        "description \"Automated bundle test app\"\n")
+    os.writeFile(path.join(dir, "main.nv"), "method main {\n    println \"hello bundle\"\n}\n")
+}
+
+method testBundleHelpAndExportAlias() {
+    var bin = bundleNovuscBin()
+    var res = os.spawn(bin, ["bundle", "--help"])
+    test.assertEqual(res["code"], 0, "novusc bundle --help exits 0")
+    test.assertContains("" + res["stdout"], "deb, rpm, appimage", "bundle help lists Linux formats")
+    test.assertContains("" + res["stdout"], "exe, msi, msix", "bundle help lists Windows formats")
+    test.assertContains("" + res["stdout"], "pkg, dmg, apk, ipa", "bundle help lists macOS and mobile formats")
+
+    var aliasRes = os.spawn(bin, ["export", "--help"])
+    test.assertEqual(aliasRes["code"], 0, "novusc export --help exits 0")
+    test.assertContains("" + aliasRes["stdout"], "novusc bundle", "export alias displays bundle usage")
+}
+
+method testBundleHostZipAndMobileProjects() {
+    var bin = bundleNovuscBin()
+    var dir = test.tempDir("nv-bundle-core")
+    setupSampleApp(dir)
+    var outDir = path.join(dir, "dist")
+
+    var res = os.spawnWith(bin, ["export", "--format", "zip,apk,ipa", "-o", outDir, "--quiet"], {"cwd": dir})
+    test.assertEqual(res["code"], 0, "export zip,apk,ipa exits 0: " + res["stderr"])
+
+    var hostOs = os.platform()
+    var arch = "x64"
+    if (os.arch() == "arm64" || os.arch() == "aarch64") {
+        arch = "arm64"
+    }
+    var zipFile = path.join(outDir, "bundle-demo-2.1.0-" + hostOs + "-" + arch + ".zip")
+    test.assertTrue(os.isFile(zipFile), "creates portable zip archive")
+    var zipRaw = os.readFile(zipFile)
+    test.assertTrue(bytes.size(zipRaw) > 100, "zip archive is non-empty")
+    test.assertEqual(bytes.slice(zipRaw, 0, 4), "PK" + chr(3) + chr(4), "zip starts with PK local header")
+
+    var androidDir = path.join(outDir, "bundle-demo-android")
+    test.assertTrue(os.isFile(path.join(androidDir, "app/src/main/AndroidManifest.xml")), "generates AndroidManifest.xml")
+    test.assertTrue(os.isFile(path.join(androidDir, "app/src/main/java/com/example/bundledemo/MainActivity.java")), "generates MainActivity.java")
+    var androidC = os.readFile(path.join(androidDir, "app/src/main/cpp/novus_app.c"))
+    test.assertContains(androidC, "novus_app_main(", "Android C renames main to novus_app_main")
+    test.assertContains(androidC, "Java_com_example_bundledemo_MainActivity_nativeStart", "Android C includes JNI bridge")
+
+    var iosDir = path.join(outDir, "bundle-demo-ios")
+    test.assertTrue(os.isFile(path.join(iosDir, "project.yml")), "generates XcodeGen project.yml")
+    test.assertTrue(os.isFile(path.join(iosDir, "Sources/App.swift")), "generates SwiftUI WKWebView App.swift")
+    test.assertTrue(os.isFile(path.join(iosDir, "Resources/Info.plist")), "generates iOS Info.plist")
+    var iosC = os.readFile(path.join(iosDir, "Sources/novus_app.c"))
+    test.assertContains(iosC, "void novus_ios_start(void)", "iOS C exports novus_ios_start")
+
+    os.removeAll(dir)
+}
+
+method testBundleLinuxInstallers() {
+    if (os.platform() != "linux" && os.hasCommand("zig") == false) {
+        test.skip("needs Linux host or zig cross-compiler")
+        return
+    }
+    var bin = bundleNovuscBin()
+    var dir = test.tempDir("nv-bundle-linux")
+    setupSampleApp(dir)
+    var outDir = path.join(dir, "dist")
+
+    var res = os.spawnWith(bin, ["bundle", "--format", "deb,rpm", "--arch", "x64", "-o", outDir, "--quiet"], {"cwd": dir})
+    test.assertEqual(res["code"], 0, "bundle deb,rpm exits 0: " + res["stderr"])
+
+    var debFile = path.join(outDir, "bundle-demo_2.1.0_amd64.deb")
+    test.assertTrue(os.isFile(debFile), "creates .deb installer")
+    var debRaw = os.readFile(debFile)
+    test.assertEqual(bytes.slice(debRaw, 0, 8), "!<arch>\n", ".deb starts with ar magic")
+    test.assertContains(debRaw, "debian-binary", ".deb contains debian-binary")
+    test.assertContains(debRaw, "control.tar.gz", ".deb contains control.tar.gz")
+    test.assertContains(debRaw, "data.tar.gz", ".deb contains data.tar.gz")
+
+    var rpmFile = path.join(outDir, "bundle-demo-2.1.0-1.x86_64.rpm")
+    test.assertTrue(os.isFile(rpmFile), "creates .rpm installer")
+    var rpmRaw = os.readFile(rpmFile)
+    var rpmMagic = chr(0xED) + chr(0xAB) + chr(0xEE) + chr(0xDB)
+    test.assertEqual(bytes.slice(rpmRaw, 0, 4), rpmMagic, ".rpm starts with RPM lead magic")
+    test.assertTrue(bytes.size(rpmRaw) > 1000, ".rpm contains headers and compressed payload")
+
+    os.removeAll(dir)
+}
+
+method testBundleWindowsAndMacosCrossFormats() {
+    if (os.hasCommand("zig") == false) {
+        test.skip("zig not installed for cross-OS bundle verification")
+        return
+    }
+    var bin = bundleNovuscBin()
+    var dir = test.tempDir("nv-bundle-cross")
+    setupSampleApp(dir)
+    var outDir = path.join(dir, "dist")
+
+    var res = os.spawnWith(bin, ["bundle", "--format", "exe,msix,pkg", "--arch", "x64", "-o", outDir, "--quiet"], {"cwd": dir})
+    test.assertEqual(res["code"], 0, "bundle exe,msix,pkg exits 0: " + res["stderr"])
+
+    var setupExe = path.join(outDir, "bundle-demo-2.1.0-x64-setup.exe")
+    test.assertTrue(os.isFile(setupExe), "creates Windows direct setup .exe")
+    test.assertEqual(bytes.slice(os.readFile(setupExe), 0, 2), "MZ", "setup.exe has valid PE MZ header")
+
+    var msixFile = path.join(outDir, "bundle-demo-2.1.0-x64.msix")
+    test.assertTrue(os.isFile(msixFile), "creates Windows .msix package")
+    var msixRaw = os.readFile(msixFile)
+    test.assertEqual(bytes.slice(msixRaw, 0, 4), "PK" + chr(3) + chr(4), ".msix is a valid ZIP container")
+    test.assertContains(msixRaw, "AppxManifest.xml", ".msix includes AppxManifest.xml")
+    test.assertContains(msixRaw, "AppxBlockMap.xml", ".msix includes AppxBlockMap.xml")
+
+    var pkgFile = path.join(outDir, "bundle-demo-2.1.0-x64.pkg")
+    test.assertTrue(os.isFile(pkgFile), "creates macOS flat .pkg installer")
+    var pkgRaw = os.readFile(pkgFile)
+    test.assertEqual(bytes.slice(pkgRaw, 0, 4), "xar!", ".pkg starts with XAR magic")
+
+    os.removeAll(dir)
+}

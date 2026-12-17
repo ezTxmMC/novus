@@ -28,7 +28,7 @@ Options can be passed via `sh -s --` or environment variables:
 curl -fsSL https://raw.githubusercontent.com/ezTxmMC/novus/master/install.sh | sudo sh -s -- --dir /usr/local/bin
 
 # Pin a specific release tag
-curl -fsSL https://raw.githubusercontent.com/ezTxmMC/novus/master/install.sh | sh -s -- --version v0.1.0-pre.alpha.10
+curl -fsSL https://raw.githubusercontent.com/ezTxmMC/novus/master/install.sh | sh -s -- --version v0.1.0-pre.alpha.11
 
 # Build directly from git source (requires git + cc)
 curl -fsSL https://raw.githubusercontent.com/ezTxmMC/novus/master/install.sh | sh -s -- --from-source
@@ -43,7 +43,7 @@ Once installed, `novusc` updates itself (and `novus-lsp`) in place:
 ```bash
 novusc upgrade --check                  # check whether a newer release is available
 novusc upgrade                          # install the latest release atomically
-novusc upgrade --version v0.1.0-pre.alpha.10
+novusc upgrade --version v0.1.0-pre.alpha.11
 novusc upgrade --from-source            # clone & bootstrap from git master
 novusc upgrade --dir ~/.local/bin       # override install directory
 ```
@@ -66,7 +66,7 @@ That runs three stages and leaves `build/novusc`:
 
 ```bash
 build/novusc version
-# novusc 0.1.0-pre.alpha.10
+# novusc 0.1.0-pre.alpha.11
 ```
 
 ### Windows
@@ -85,7 +85,7 @@ powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1
 
 Tagged releases on [GitHub](https://github.com/ezTxmMC/novus/releases) carry a
 binary of the compiler and of the language server for every target. Releases
-whose tag has a suffix (`v0.1.0-pre.alpha.10`) are marked as pre-releases.
+whose tag has a suffix (`v0.1.0-pre.alpha.11`) are marked as pre-releases.
 
 | Target | Files |
 |---|---|
@@ -116,7 +116,7 @@ novusc version
 ```
 
 `releases/latest/download/<file>` always points at the newest release; replace
-`latest/download` by `download/<tag>` (for example `download/v0.1.0-pre.alpha.10`)
+`latest/download` by `download/<tag>` (for example `download/v0.1.0-pre.alpha.11`)
 to pin a version. GitHub does not count pre-releases as "latest": while only
 pre-releases exist, the `latest` URL answers 404 and the tag has to be named
 (both `install.sh` and `novusc upgrade` handle pre-releases automatically).

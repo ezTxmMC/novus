@@ -7,16 +7,17 @@ import codegen/index
 import codegen/order
 import codegen/typed
 import parser
+import runtime
 
-// Whole-program generation: the declarations are generated one by one into
-// the parts of a C translation unit, which are then put together.
+// Whole-program generation: declarations are generated into parts, unreachable
+// free functions are pruned, and only the needed runtime chunks are embedded.
 //
 // NOTE: this file is part of the bootstrap chain: it must stay compilable
 // by the previous compiler snapshot (bootstrap/novusc.c).
 
-// Generates the complete C translation unit. `runtime` is the text of
-// novus_rt.h to embed; when empty an #include "novus_rt.h" is emitted.
-method generateProgram(array<string> decls, string runtime): string {
+// Generates the C translation unit. `mode` is "embed" (inline only needed
+// runtime chunks), "include" (#include "novus_rt.h") or "check" (analyze only).
+method generateProgram(array<string> decls, string mode): string {
     var prog = {}
     indexProgram(decls, prog)
     checkClasses(prog, decls)
@@ -25,15 +26,12 @@ method generateProgram(array<string> decls, string runtime): string {
     for (d in decls) {
         genDeclaration(d, nodeHead(d), prog, parts)
     }
-    return assembleProgram(prog, runtime, parts)
+    return assembleProgram(prog, mode, parts)
 }
 
-// The pieces of the translation unit, filled declaration by declaration:
-// prototypes, function and class bodies, the class registry, the roots and
-// the init units of the globals and enums (with the C text each one reads, see
-// order/initorder.nv) and how many variants of an overloaded method are emitted.
 method newProgramParts(): map<string, object> {
-    return {"protos": [], "bodies": [], "registry": [], "classList": [], "rootsInit": [],
+    return {"protos": [], "bodies": [], "funcKeys": [], "funcProtos": [], "funcBodies": [],
+        "registry": [], "classList": [], "classNames": [], "rootsInit": [],
         "staticColls": [], "staticCollInit": [], "globalUnits": [],
         "enumUnits": [], "sources": {}, "emitted": {}, "cblocks": []}
 }
@@ -57,12 +55,14 @@ method genDeclaration(string d, string head, map<string, string> prog, map<strin
 }
 
 method genTypeUnit(string d, string head, map<string, string> prog, map<string, object> parts) {
+    var name = nodeChild(d, 1)
+    parts["classNames"].append(name)
     genClassCode(d, prog, parts["protos"], parts["bodies"], parts["registry"], parts["classList"], parts["sources"])
     if (head != "enum") {
         return
     }
-    parts["enumUnits"].append("e:" + nodeChild(d, 1))
-    parts["sources"]["e:" + nodeChild(d, 1)] = genEnumInit(d, prog)
+    parts["enumUnits"].append("e:" + name)
+    parts["sources"]["e:" + name] = genEnumInit(d, prog)
 }
 
 method genGlobalUnit(string d, map<string, string> prog, map<string, object> parts) {
@@ -71,8 +71,6 @@ method genGlobalUnit(string d, map<string, string> prog, map<string, object> par
     var locals = {}
     var cname = cName(name)
     parts["protos"].append("static nv g_" + cname + ";" + nl())
-    // the collector cannot see statics on its own: registered in one table
-    // at startup; until its initialiser runs a global reads as null
     parts["rootsInit"].append("&g_" + cname)
     parts["globalUnits"].append("g:" + cname)
     var expr = genExpr(nodeChild(d, 2), prog, ctx, locals)
@@ -93,8 +91,6 @@ method genGlobalUnit(string d, map<string, string> prog, map<string, object> par
     }
 }
 
-// A free method: its prototype, its body and, for the first of several
-// overloads of one arity, the dispatcher that picks among them.
 method genFunctionUnit(string d, map<string, string> prog, map<string, object> parts) {
     var name = methodName(d)
     var arity = arityOf(d)
@@ -102,13 +98,15 @@ method genFunctionUnit(string d, map<string, string> prog, map<string, object> p
     var variant = nextVariant(parts["emitted"], name + "/" + arity)
     var cname = funcCName(name, arity, variant, variants)
     var sources = parts["sources"]
-    parts["protos"].append("static nv " + cname + "(" + cParamList(d) + ");" + nl())
+    var proto = "static nv " + cname + "(" + cParamList(d) + ");" + nl()
     var descriptor = rawDescriptor(prog, name, arity)
     if (descriptor != "") {
-        parts["protos"].append("static " + rawResultType(descriptor) + " " + cname + "_raw(" + rawParamList(d, descriptor) + ");" + nl())
+        proto = proto + "static " + rawResultType(descriptor) + " " + cname + "_raw(" + rawParamList(d, descriptor) + ");" + nl()
     }
     var body = genFreeMethod(d, cname, prog)
-    parts["bodies"].append(body)
+    parts["funcKeys"].append("f:" + cname)
+    parts["funcProtos"].append(proto)
+    parts["funcBodies"].append(body)
     sources["f:" + cname] = body
     if (descriptor != "") {
         sources["f:" + cname + "_raw"] = body
@@ -118,7 +116,6 @@ method genFunctionUnit(string d, map<string, string> prog, map<string, object> p
     }
 }
 
-// How many variants of the overload set `key` were emitted before this one.
 method nextVariant(map<string, string> emitted, string key): integer {
     var variant = 0
     if (emitted.has(key)) {
@@ -131,18 +128,51 @@ method nextVariant(map<string, string> emitted, string key): integer {
 method genDispatcherUnit(string d, string name, integer arity, integer variants, map<string, string> prog, map<string, object> parts) {
     var dispatcherName = funcCName(name, arity, 0, 1)
     var dispatcher = genDispatcher(name, arity, variants, prog)
-    parts["protos"].append("static nv " + dispatcherName + "(" + cParamList(d) + ");" + nl())
-    parts["bodies"].append(dispatcher)
+    parts["funcKeys"].append("f:" + dispatcherName)
+    parts["funcProtos"].append("static nv " + dispatcherName + "(" + cParamList(d) + ");" + nl())
+    parts["funcBodies"].append(dispatcher)
     parts["sources"]["f:" + dispatcherName] = dispatcher
 }
 
-// The translation unit: runtime, declarations, tables, class registry,
-// start-up, bodies and main.
-method assembleProgram(map<string, string> prog, string runtime, map<string, object> parts): string {
+method assembleProgram(map<string, string> prog, string mode, map<string, object> parts): string {
+    var initCode = genInitFunction(parts["rootsInit"], parts["staticCollInit"], parts["globalUnits"], parts["enumUnits"], parts["sources"])
+    var keepAll = parts["cblocks"].length() > 0
+    var reachable = {}
+    if (keepAll == false) {
+        var roots = collectReachRoots(prog, parts["sources"], parts["globalUnits"], parts["enumUnits"], parts["classNames"])
+        reachable = reachableFunctions(roots, parts["sources"])
+    }
+    var keptProtos = []
+    var keptBodies = []
+    filterReachableFunctions(parts, keepAll, reachable, keptProtos, keptBodies)
+    var userCode = joinUserCode(prog, parts, initCode, keptProtos, keptBodies)
+    if (mode == "check") {
+        return userCode
+    }
+    return wrapWithRuntime(userCode, mode, parts["cblocks"])
+}
+
+method filterReachableFunctions(map<string, object> parts, bool keepAll, map<string, string> reachable, array<string> keptProtos, array<string> keptBodies) {
+    var keys = parts["funcKeys"]
+    var protos = parts["funcProtos"]
+    var bodies = parts["funcBodies"]
+    var i = 0
+    while (i < keys.length()) {
+        var key = keys[i]
+        if (keepAll || reachable.has(key) || reachable.has(key + "_raw")) {
+            keptProtos.append(protos[i])
+            keptBodies.append(bodies[i])
+        }
+        i = i + 1
+    }
+}
+
+method joinUserCode(map<string, string> prog, map<string, object> parts, string initCode, array<string> keptProtos, array<string> keptBodies): string {
     var bodyParts = []
     bodyParts.append(joinParts(parts["cblocks"]))
     bodyParts.append(nl() + "/* declarations */" + nl())
     bodyParts.append(joinParts(parts["protos"]))
+    bodyParts.append(joinParts(keptProtos))
     bodyParts.append(literalTable(prog))
     bodyParts.append(icTable(prog))
     bodyParts.append(spawnBodies(prog))
@@ -160,83 +190,109 @@ method assembleProgram(map<string, string> prog, string runtime, map<string, obj
     if (parts["staticColls"].length() > 0) {
         bodyParts.append("static struct {" + nl() + joinParts(parts["staticColls"]) + "} nv_static_colls;" + nl())
     }
-    bodyParts.append(genInitFunction(parts["rootsInit"], parts["staticCollInit"], parts["globalUnits"], parts["enumUnits"], parts["sources"]))
+    bodyParts.append(initCode)
     for (body in parts["bodies"]) {
         bodyParts.append(body + nl())
     }
+    for (body in keptBodies) {
+        bodyParts.append(body + nl())
+    }
     bodyParts.append(genMainEntry(prog))
-    var userCode = joinParts(bodyParts)
-    var out = []
-    out.append("/* do not edit - snapshot of novusc in c */\n" + nl())
-    out.append(runtimeFeatureDefines(userCode, parts["cblocks"]))
-    out.append(runtimeText(runtime))
+    return joinParts(bodyParts)
+}
+
+method wrapWithRuntime(string userCode, string mode, array<string> cblocks): string {
+    var out = ["/* do not edit - snapshot of novusc in c */\n" + nl()]
+    if (mode == "include") {
+        out.append(runtimeFeatureDefines(userCode, cblocks))
+        out.append("#include " + cstr("novus_rt.h") + nl())
+        out.append(userCode)
+        return joinParts(out)
+    }
+    if (cblocks.length() > 0) {
+        out.append(runtimeSource())
+        out.append(userCode)
+        return joinParts(out)
+    }
+    var features = requiredFeatures(userCode)
+    out.append(runtimeFeatureDefines(userCode, cblocks))
+    out.append(runtimeFor(features))
     out.append(userCode)
     return joinParts(out)
 }
 
-// Emits NV_MODULAR_RT + only the NV_USE_* guards needed by `userCode`, so the
-// C compiler skips unused runtime subsystems (RSA, zlib, JSON, threads, ...).
-// Programs with raw C blocks keep the full runtime visible.
+method requiredFeatures(string userCode): map<string, bool> {
+    var want = {}
+    if (userCode.contains("nv_sexp_") || userCode.contains("nv_token_")) {
+        want["sexp"] = true
+    }
+    if (userCode.contains("nv_read_bytes") || userCode.contains("nv_io_eof")) {
+        want["stdin"] = true
+    }
+    if (userCode.contains("nv_http_")) {
+        want["http"] = true
+        want["json"] = true
+        want["utf8"] = true
+    }
+    if (userCode.contains("nv_unicode_")) {
+        want["unicode"] = true
+        want["utf8"] = true
+    }
+    if (userCode.contains("nv_json_")) {
+        want["json"] = true
+        want["utf8"] = true
+    }
+    if (userCode.contains("nv_bits_") || userCode.contains("nv_band(") || userCode.contains("nv_bor(") || userCode.contains("nv_bxor(") || userCode.contains("nv_shl(") || userCode.contains("nv_shr(")) {
+        want["bits"] = true
+    }
+    if (userCode.contains("nv_bytes_")) {
+        want["bytes"] = true
+    }
+    if (userCode.contains("nv_net_")) {
+        want["net"] = true
+    }
+    if (userCode.contains("nv_zlib_")) {
+        want["zlib"] = true
+    }
+    if (userCode.contains("nv_crypto_")) {
+        want["crypto"] = true
+    }
+    if (userCode.contains("nv_crypto_rsa_")) {
+        want["rsa"] = true
+        want["crypto"] = true
+    }
+    if (userCode.contains("nv_hw_")) {
+        want["hardware"] = true
+    }
+    if (userCode.contains("nv_bridge_")) {
+        want["bridge"] = true
+    }
+    if (userCode.contains("nv_webview_")) {
+        want["webview"] = true
+        want["bridge"] = true
+    }
+    if (userCode.contains("nv_thread_") || userCode.contains("nv_task_") || userCode.contains("nv_lock_") || userCode.contains("nv_sync_") || userCode.contains("nv_chan_") || userCode.contains("nv_counter_") || userCode.contains("nv_group_") || userCode.contains("nv_spawn") || userCode.contains("nv_await")) {
+        want["threads"] = true
+    }
+    return want
+}
+
 method runtimeFeatureDefines(string userCode, array<string> cblocks): string {
     if (cblocks.length() > 0) {
         return ""
     }
+    var want = requiredFeatures(userCode)
     var defs = ["#define NV_MODULAR_RT 1" + nl()]
-    if (userCode.contains("nv_sexp_") || userCode.contains("nv_token_")) {
-        defs.append("#define NV_USE_SEXP 1" + nl())
-    }
-    if (userCode.contains("nv_read_bytes") || userCode.contains("nv_io_eof")) {
-        defs.append("#define NV_USE_STDIN 1" + nl())
-    }
-    if (userCode.contains("nv_http_")) {
-        defs.append("#define NV_USE_HTTP 1" + nl())
-    }
-    if (userCode.contains("nv_unicode_")) {
-        defs.append("#define NV_USE_UNICODE 1" + nl())
-    }
-    if (userCode.contains("nv_json_")) {
-        defs.append("#define NV_USE_JSON 1" + nl())
-    }
-    if (userCode.contains("nv_bits_") || userCode.contains("nv_band(") || userCode.contains("nv_bor(") || userCode.contains("nv_bxor(") || userCode.contains("nv_shl(") || userCode.contains("nv_shr(")) {
-        defs.append("#define NV_USE_BITS 1" + nl())
-    }
-    if (userCode.contains("nv_bytes_")) {
-        defs.append("#define NV_USE_BYTES 1" + nl())
-    }
-    if (userCode.contains("nv_net_")) {
-        defs.append("#define NV_USE_NET 1" + nl())
-    }
-    if (userCode.contains("nv_zlib_")) {
-        defs.append("#define NV_USE_ZLIB 1" + nl())
-    }
-    if (userCode.contains("nv_crypto_")) {
-        defs.append("#define NV_USE_CRYPTO 1" + nl())
-    }
-    if (userCode.contains("nv_crypto_rsa_")) {
-        defs.append("#define NV_USE_RSA 1" + nl())
-    }
-    if (userCode.contains("nv_hw_")) {
-        defs.append("#define NV_USE_HARDWARE 1" + nl())
-    }
-    if (userCode.contains("nv_bridge_")) {
-        defs.append("#define NV_USE_BRIDGE 1" + nl())
-    }
-    if (userCode.contains("nv_webview_")) {
-        defs.append("#define NV_USE_WEBVIEW 1" + nl())
-    }
-    if (userCode.contains("nv_thread_") || userCode.contains("nv_task_") || userCode.contains("nv_lock_") || userCode.contains("nv_sync_") || userCode.contains("nv_chan_") || userCode.contains("nv_counter_") || userCode.contains("nv_group_") || userCode.contains("nv_spawn") || userCode.contains("nv_await")) {
-        defs.append("#define NV_USE_THREADS 1" + nl())
+    var names = {"sexp": "NV_USE_SEXP", "stdin": "NV_USE_STDIN", "http": "NV_USE_HTTP",
+        "utf8": "NV_USE_UTF8", "unicode": "NV_USE_UNICODE", "json": "NV_USE_JSON",
+        "bits": "NV_USE_BITS", "bytes": "NV_USE_BYTES", "net": "NV_USE_NET",
+        "zlib": "NV_USE_ZLIB", "crypto": "NV_USE_CRYPTO", "rsa": "NV_USE_RSA",
+        "hardware": "NV_USE_HARDWARE", "bridge": "NV_USE_BRIDGE", "webview": "NV_USE_WEBVIEW",
+        "threads": "NV_USE_THREADS"}
+    for (key in names.keys()) {
+        if (want.has(key)) {
+            defs.append("#define " + names[key] + " 1" + nl())
+        }
     }
     return joinParts(defs)
-}
-
-// The runtime to embed, or the include of it when there is none.
-method runtimeText(string runtime): string {
-    if (runtime == "") {
-        return "#include " + cstr("novus_rt.h") + nl()
-    }
-    if (runtime.charAt(runtime.length() - 1) != nl()) {
-        return runtime + nl()
-    }
-    return runtime
 }

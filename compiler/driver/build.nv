@@ -87,10 +87,10 @@ method generateWithOptions(string source, string mode, map<string, string> optio
     }
     var modules = modulesFor(manifest, options.has("--offline"))
     var decls = loadProgramApp(source, modules, deps, appOptionsFor(manifest, options))
-    if (mode == "include") {
-        return generateProgram(decls, "")
+    if (mode == "include" || mode == "check") {
+        return generateProgram(decls, mode)
     }
-    return generateProgram(decls, runtimeSource())
+    return generateProgram(decls, "embed")
 }
 
 // The manifest of the current directory (or a parent); aborts when none.

@@ -34,6 +34,17 @@ method nativeOf(string node, map<string, string> prog): string {
     return sexpUnescape(nodeChild(nodeChild(m, 5), 1))
 }
 
+// Non-math module natives that have unboxed integer variants.
+// RAW_INT_SPEC describes each argument: "n" passes boxed nv, "i" passes unboxed long long.
+private final RAW_INT_NATIVES = {"nv_bytes_size": "nv_bytes_size_raw",
+    "nv_bytes_u8": "nv_bytes_u8_raw", "nv_bytes_u16": "nv_bytes_u16_raw", "nv_bytes_u32": "nv_bytes_u32_raw",
+    "nv_bytes_i8": "nv_bytes_i8_raw", "nv_bytes_i16": "nv_bytes_i16_raw", "nv_bytes_i32": "nv_bytes_i32_raw",
+    "nv_bytes_i64": "nv_bytes_i64_raw", "nv_hash_crc32": "nv_hash_crc32_raw", "nv_hash_fnv1a": "nv_hash_fnv1a_raw"}
+private final RAW_INT_SPECS = {"nv_bytes_size": "n",
+    "nv_bytes_u8": "ni", "nv_bytes_u16": "ni", "nv_bytes_u32": "ni",
+    "nv_bytes_i8": "ni", "nv_bytes_i16": "ni", "nv_bytes_i32": "ni",
+    "nv_bytes_i64": "ni", "nv_hash_crc32": "n", "nv_hash_fnv1a": "n"}
+
 // The kind of `module.name(args)`.
 method moduleCallKind(string node, map<string, string> prog): string {
     var name = nodeChild(node, 1) + "." + nodeChild(node, 2)
@@ -42,7 +53,7 @@ method moduleCallKind(string node, map<string, string> prog): string {
     if (FLOAT_NATIVES.has(native)) {
         return KIND_FLOAT
     }
-    if (INTEGER_NATIVES.has(native)) {
+    if (INTEGER_NATIVES.has(native) || RAW_INT_NATIVES.has(native)) {
         return KIND_INT
     }
     if (native != "" || prog.has("func:" + name + "/" + nargs) == false) {
@@ -53,6 +64,18 @@ method moduleCallKind(string node, map<string, string> prog): string {
 
 method isMathNative(string cfn): bool {
     return FLOAT_NATIVES.has(cfn) || INTEGER_NATIVES.has(cfn)
+}
+
+method isRawIntNative(string cfn): bool {
+    return RAW_INT_NATIVES.has(cfn)
+}
+
+method rawIntNativeFunction(string cfn): string {
+    return RAW_INT_NATIVES[cfn]
+}
+
+method rawIntNativeSpec(string cfn): string {
+    return RAW_INT_SPECS[cfn]
 }
 
 // The C function that does what the math native `cfn` does on unboxed numbers.

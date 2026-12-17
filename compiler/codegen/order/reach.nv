@@ -1,0 +1,55 @@
+package order
+
+// Dead-function tree-shaking: finds every free function ("f:<cname>") reachable
+// from main, globals, enums, classes and spawn bodies.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+method reachableFunctions(array<string> seeds, map<string, string> sources): map<string, string> {
+    var visited = {}
+    var queue = []
+    for (seed in seeds) {
+        if (sources.has(seed) && visited.has(seed) == false) {
+            visited[seed] = "1"
+            queue.append(seed)
+        }
+    }
+    var head = 0
+    while (head < queue.length()) {
+        var key = queue[head]
+        head = head + 1
+        for (ref in referencedKeys(sources[key], sources)) {
+            if (visited.has(ref) == false) {
+                visited[ref] = "1"
+                queue.append(ref)
+            }
+        }
+    }
+    return visited
+}
+
+// Collects initial root keys from main, globals, enums, classes and spawn bodies.
+method collectReachRoots(map<string, string> prog, map<string, string> sources, array<string> globalUnits, array<string> enumUnits, array<string> classNames): array<string> {
+    var roots = ["f:f_main_0", "f:f_main_1"]
+    for (unit in globalUnits) {
+        roots.append(unit)
+    }
+    for (unit in enumUnits) {
+        roots.append(unit)
+    }
+    for (cls in classNames) {
+        roots.append("c:" + cls)
+    }
+    if (prog.has("spawnn")) {
+        var count = parseInt(prog["spawnn"])
+        var i = 0
+        while (i < count) {
+            var spawnKey = "s:" + i
+            sources[spawnKey] = prog["spawnat:" + i]
+            roots.append(spawnKey)
+            i = i + 1
+        }
+    }
+    return roots
+}

@@ -70,6 +70,35 @@ method genMathNative(string cfn, string node, map<string, string> prog, map<stri
     return mathNativeFunction(cfn) + "(" + args.join(", ") + ")"
 }
 
+// A non-math module native returning an unboxed integer (e.g. bytes.u8, hash.crc32).
+method genRawIntNative(string cfn, string node, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    var spec = rawIntNativeSpec(cfn)
+    var args = []
+    var i = 0
+    while (i < spec.length()) {
+        var argNode = nodeChild(node, 3 + i)
+        if (spec.charAt(i) == KIND_INT) {
+            args.append(genNumberAs(argNode, KIND_INT, prog, ctx, locals))
+        } else {
+            args.append(genExpr(argNode, prog, ctx, locals))
+        }
+        i = i + 1
+    }
+    return rawIntNativeFunction(cfn) + "(" + args.join(", ") + ")"
+}
+
+// An unboxed call to parseInt, parseFloat or ord.
+method genTypedBuiltin(string name, string node, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    var arg = genExpr(nodeChild(node, 2), prog, ctx, locals)
+    if (name == "parseInt") {
+        return "nv_parse_int_raw(" + arg + ")"
+    }
+    if (name == "parseFloat") {
+        return "nv_parse_float_raw(" + arg + ")"
+    }
+    return "nv_ord_raw(" + arg + ")"
+}
+
 // `target.name()` that reads a numeric field: uses direct slot access on `this`
 // or an `exact:` class-guarded receiver, otherwise nv_get_field_float/int.
 method genFieldRead(string node, string kind, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
@@ -106,18 +135,32 @@ method genClassMethodWorkerCall(string node, string kind, map<string, string> pr
 // A call or a method call node of kind `kind`, as unboxed code.
 method genTypedCall(string node, string kind, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
     if (nodeHead(node) == "call") {
-        var target = freeCallTarget(nodeChild(node, 1), nodeCount(node) - 2, prog, ctx)
+        var cname = nodeChild(node, 1)
+        var target = freeCallTarget(cname, nodeCount(node) - 2, prog, ctx)
+        if (target == "") {
+            return genTypedBuiltin(cname, node, prog, ctx, locals)
+        }
         return genWorkerCall(target, node, 2, rawDescriptor(prog, target, nodeCount(node) - 2), prog, ctx, locals)
     }
     if (isModuleTarget(nodeChild(node, 1), prog, ctx, locals) == false) {
         if (fieldReadKind(node, prog, ctx, locals) != KIND_NONE) {
             return genFieldRead(node, kind, prog, ctx, locals)
         }
-        return genClassMethodWorkerCall(node, kind, prog, ctx, locals)
+        if (classMethodRawKind(node, prog, ctx, locals) != KIND_NONE) {
+            return genClassMethodWorkerCall(node, kind, prog, ctx, locals)
+        }
+        var recv = nodeChild(node, 1)
+        if (isList(recv) == false && isBufLocal(locals, recv)) {
+            return "((long long)" + locals[recv] + ".len)"
+        }
+        return "nv_length_int(" + genExpr(recv, prog, ctx, locals) + ", \"length\")"
     }
     var native = nativeOf(node, prog)
     if (isMathNative(native)) {
         return genMathNative(native, node, prog, ctx, locals)
+    }
+    if (isRawIntNative(native)) {
+        return genRawIntNative(native, node, prog, ctx, locals)
     }
     var name = nodeChild(node, 1) + "." + nodeChild(node, 2)
     return genWorkerCall(name, node, 3, rawDescriptor(prog, name, nodeCount(node) - 3), prog, ctx, locals)

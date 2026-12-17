@@ -114,15 +114,75 @@ static nv nv_read_line(void) {
     return nv_str_own(nv_sb_finish(&sb), len);
 }
 
+static NV_NOINLINE long long nv_parse_int_str_slow(const char *s, int len, int start, int neg) {
+    char buf[64];
+    size_t rest = (size_t)(len - start);
+    if (rest < sizeof(buf) - 2) {
+        size_t at = 0;
+        if (neg) {
+            buf[at++] = '-';
+        }
+        memcpy(buf + at, s + start, rest);
+        buf[at + rest] = 0;
+        return strtoll(buf, 0, 10);
+    }
+    return strtoll(nv_strndup(s, (size_t)len), 0, 10);
+}
+
+static inline long long nv_parse_int_str(const char *s, int len) {
+    int i = 0;
+    int neg = 0;
+    int start;
+    int digits = 0;
+    unsigned long long acc = 0;
+    while (i < len && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r' || s[i] == '\f' || s[i] == '\v')) {
+        i++;
+    }
+    if (i < len && (s[i] == '-' || s[i] == '+')) {
+        neg = (s[i] == '-');
+        i++;
+    }
+    if (i >= len || s[i] < '0' || s[i] > '9') {
+        return 0;
+    }
+    while (i < len && s[i] == '0') {
+        i++;
+    }
+    start = i;
+    while (i < len && s[i] >= '0' && s[i] <= '9') {
+        if (NV_UNLIKELY(++digits > 18)) {
+            return nv_parse_int_str_slow(s, len, start, neg);
+        }
+        acc = acc * 10ULL + (unsigned long long)(s[i] - '0');
+        i++;
+    }
+    return neg ? (long long)(0ULL - acc) : (long long)acc;
+}
+
+static inline long long nv_parse_int_raw(nv v) {
+    if (nv_is_tagged(v)) {
+        return nv_ival_tagged(v);
+    }
+    if (NV_LIKELY(nv_is_ptr(v) && v->type == NV_STR)) {
+        return nv_parse_int_str(v->s, v->slen);
+    }
+    if (nv_type_of(v) == NV_INT) {
+        return nv_ival(v);
+    }
+    if (nv_type_of(v) == NV_FLOAT) {
+        return nv_d2i(nv_fval(v));
+    }
+    return atoll(nv_display(v));
+}
+
 static nv nv_parse_int(nv v) {
     if (nv_type_of(v) == NV_INT) {
         return v;
     }
-    if (nv_type_of(v) == NV_FLOAT) {
-        return nv_int(nv_d2i(nv_fval(v)));
-    }
-    return nv_int(atoll(nv_display(v)));
+    return nv_int(nv_parse_int_raw(v));
 }
+
+static inline double nv_parse_float_raw(nv v) { return nv_as_double(v); }
 
 static nv nv_parse_float(nv v) {
     if (nv_type_of(v) == NV_FLOAT) {
@@ -136,10 +196,17 @@ static nv nv_chr(nv code) {
     return nv_strn(&c, 1);
 }
 
-static nv nv_ord(nv s) {
-    const char *p = nv_display(s);
-    return nv_int(p[0] ? (unsigned char)p[0] : 0);
+static inline long long nv_ord_raw(nv s) {
+    if (NV_LIKELY(nv_is_ptr(s) && s->type == NV_STR)) {
+        return s->slen > 0 ? (unsigned char)s->s[0] : 0;
+    }
+    {
+        const char *p = nv_display(s);
+        return p[0] ? (unsigned char)p[0] : 0;
+    }
 }
+
+static nv nv_ord(nv s) { return nv_int(nv_ord_raw(s)); }
 
 static nv nv_typeof_builtin(nv v) { return nv_str(nv_type_name(v)); }
 

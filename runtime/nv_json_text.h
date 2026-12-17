@@ -79,11 +79,32 @@ static int nv_json_write_multibyte(NvSb *sb, const unsigned char *bytes, int len
 static void nv_json_string_n(NvSb *sb, const char *text, int len) {
     const unsigned char *bytes = (const unsigned char *)text;
     int pos = 0;
+    int end = nv_json_plain_run(bytes, 0, len);
+    if (NV_LIKELY(end == len)) {
+        size_t needed = (size_t)sb->len + (size_t)len + 3;
+        if (NV_UNLIKELY(needed > (size_t)sb->cap)) {
+            nv_sb_grow(sb, needed);
+        }
+        sb->buf[sb->len++] = '"';
+        if (len > 0) {
+            memcpy(sb->buf + sb->len, text, (size_t)len);
+            sb->len += len;
+        }
+        sb->buf[sb->len++] = '"';
+        sb->buf[sb->len] = 0;
+        return;
+    }
     nv_sb_addc(sb, '"');
-    while (pos < len) {
-        int end = nv_json_plain_run(bytes, pos, len);
-        nv_sb_addn(sb, text + pos, end - pos);
+    if (end > 0) {
+        nv_sb_addn(sb, text, end);
         pos = end;
+    }
+    while (pos < len) {
+        end = nv_json_plain_run(bytes, pos, len);
+        if (end > pos) {
+            nv_sb_addn(sb, text + pos, end - pos);
+            pos = end;
+        }
         if (pos >= len) {
             break;
         }

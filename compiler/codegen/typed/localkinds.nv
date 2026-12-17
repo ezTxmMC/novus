@@ -11,25 +11,85 @@ import parser
 // How many rounds of dropping candidates a body gets.
 final MAX_KIND_ROUNDS = 16
 
-// The locals (and integer parameters) of a method body that can be unboxed.
-// `parameters` are the names bound by the signature, `intCandidates` those of
-// them declared `integer`.
-method inferIntLocals(array<string> names, array<string> values, map<string, string> flags, map<string, string> parameters, map<string, string> intCandidates, map<string, string> prog, map<string, string> ctx, map<string, string> view): map<string, string> {
+// The locals (and integer parameters) of a method body that can be unboxed,
+// inferred jointly with unboxed integer/byte local array buffers.
+method inferIntLocals(array<string> names, array<string> values, map<string, string> flags, map<string, string> parameters, map<string, string> intCandidates, map<string, string> candidates, array<string> appends, array<string> loops, map<string, string> prog, map<string, string> ctx, map<string, string> view, map<string, string> bufs, map<string, string> loopKinds): map<string, string> {
     var ints = {}
     for (name in intCandidates) {
         ints[name] = "1"
         markInt(view, name)
     }
     seedIntLocals(names, flags, parameters, ints, view)
-    // drop candidates whose assignments are not integer expressions, until
-    // the set is stable
+    var intBufs = {}
+    for (name in candidates.keys()) {
+        if (flags.has(FLAG_TYPE + name) == false || flags[FLAG_TYPE + name] == "array<integer>") {
+            intBufs[name] = candidates[name]
+            view["buf:" + name] = BUF_INT
+        }
+    }
+    var loopInts = seedLoopBufferVars(loops, names, parameters, intBufs)
+    for (lv in loopInts.keys()) {
+        if (isFreeOfOuterBinding(lv, prog, ctx)) {
+            markInt(view, lv)
+        } else {
+            loopInts.remove(lv)
+        }
+    }
     var changed = true
     var rounds = 0
     while (changed && rounds < MAX_KIND_ROUNDS) {
-        changed = dropNonIntegers(names, values, ints, prog, ctx, view)
+        var d1 = dropNonIntegers(names, values, ints, prog, ctx, view)
+        var d2 = dropNonMatchingBuffers(intBufs, appends, KIND_INT, prog, ctx, view)
+        var d3 = dropStaleLoopVars(loopInts, intBufs, "int:", view)
+        changed = d1 || d2 || d3
         rounds = rounds + 1
     }
+    for (name in intBufs.keys()) {
+        var kind = BUF_INT
+        if (allByteLiterals(name, intBufs[name], appends)) {
+            kind = BUF_BYTE
+        }
+        bufs[name] = kind
+        view["buf:" + name] = kind
+    }
+    for (lv in loopInts.keys()) {
+        loopKinds[lv] = KIND_INT
+    }
     return ints
+}
+
+method isFreeOfOuterBinding(string name, map<string, string> prog, map<string, string> ctx): bool {
+    if (prog.has("global:" + name) || prog.has("unqglobal:" + name)) {
+        return false
+    }
+    if (ctx["pkg"] != "" && prog.has("global:" + ctx["pkg"] + "." + name)) {
+        return false
+    }
+    return ctx["class"] == "" || fieldSlot(prog, ctx["class"], name) < 0
+}
+
+method dropNonMatchingBuffers(map<string, string> activeBufs, array<string> appends, string wantKind, map<string, string> prog, map<string, string> ctx, map<string, string> view): bool {
+    var changed = false
+    for (name in activeBufs.keys()) {
+        if (bufferWritesMatch(name, activeBufs[name], appends, wantKind, prog, ctx, view) == false) {
+            activeBufs.remove(name)
+            view.remove("buf:" + name)
+            changed = true
+        }
+    }
+    return changed
+}
+
+method dropStaleLoopVars(map<string, string> loopVars, map<string, string> activeBufs, string prefix, map<string, string> view): bool {
+    var changed = false
+    for (lv in loopVars.keys()) {
+        if (activeBufs.has(loopVars[lv]) == false) {
+            loopVars.remove(lv)
+            view.remove(prefix + lv)
+            changed = true
+        }
+    }
+    return changed
 }
 
 method seedIntLocals(array<string> names, map<string, string> flags, map<string, string> parameters, map<string, string> ints, map<string, string> view) {
@@ -62,20 +122,45 @@ method dropNonIntegers(array<string> names, array<string> values, map<string, st
     return changed
 }
 
-// The locals (and float parameters) that can be unboxed doubles. `ints` are
-// the names already claimed by the integer pass.
-method inferFloatLocals(array<string> names, array<string> values, map<string, string> flags, map<string, string> parameters, map<string, string> floatCandidates, map<string, string> ints, map<string, string> prog, map<string, string> ctx, map<string, string> view): map<string, string> {
+// The locals (and float parameters) that can be unboxed doubles, inferred
+// jointly with unboxed float local array buffers.
+method inferFloatLocals(array<string> names, array<string> values, map<string, string> flags, map<string, string> parameters, map<string, string> floatCandidates, map<string, string> ints, map<string, string> candidates, array<string> appends, array<string> loops, map<string, string> prog, map<string, string> ctx, map<string, string> view, map<string, string> bufs, map<string, string> loopKinds): map<string, string> {
     var floats = {}
     for (name in floatCandidates) {
         floats[name] = "1"
         markFloat(view, name)
     }
     seedFloatLocals(names, flags, parameters, ints, floats, view)
+    var floatBufs = {}
+    for (name in candidates.keys()) {
+        if (bufs.has(name) == false && (flags.has(FLAG_TYPE + name) == false || flags[FLAG_TYPE + name] == "array<float>")) {
+            floatBufs[name] = candidates[name]
+            view["buf:" + name] = BUF_FLOAT
+        }
+    }
+    var loopFloats = seedLoopBufferVars(loops, names, parameters, floatBufs)
+    for (lv in loopFloats.keys()) {
+        if (loopKinds.has(lv) == false && isFreeOfOuterBinding(lv, prog, ctx)) {
+            markFloat(view, lv)
+        } else {
+            loopFloats.remove(lv)
+        }
+    }
     var changed = true
     var rounds = 0
     while (changed && rounds < MAX_KIND_ROUNDS) {
-        changed = dropNonFloats(names, values, flags, floats, prog, ctx, view)
+        var d1 = dropNonFloats(names, values, flags, floats, prog, ctx, view)
+        var d2 = dropNonMatchingBuffers(floatBufs, appends, KIND_FLOAT, prog, ctx, view)
+        var d3 = dropStaleLoopVars(loopFloats, floatBufs, "float:", view)
+        changed = d1 || d2 || d3
         rounds = rounds + 1
+    }
+    for (name in floatBufs.keys()) {
+        bufs[name] = BUF_FLOAT
+        view["buf:" + name] = BUF_FLOAT
+    }
+    for (lv in loopFloats.keys()) {
+        loopKinds[lv] = KIND_FLOAT
     }
     return floats
 }
@@ -141,13 +226,22 @@ method markLocalKinds(string body, string params, bool unboxParams, map<string, 
     bindParameters(params, unboxParams, prog, locals, parameters, intCandidates, floatCandidates)
     var view = analysisView(locals, flags)
     inferClasses(names, values, loops, appends, escaped, flags, parameters, prog, ctx, view, locals)
-    var ints = inferIntLocals(names, values, flags, parameters, intCandidates, prog, ctx, view)
-    var floats = inferFloatLocals(names, values, flags, parameters, floatCandidates, ints, prog, ctx, view)
+    var candidates = eligibleBuffers(names, values, escaped, flags, parameters, appends)
+    var bufs = {}
+    var loopKinds = {}
+    var ints = inferIntLocals(names, values, flags, parameters, intCandidates, candidates, appends, loops, prog, ctx, view, bufs, loopKinds)
+    var floats = inferFloatLocals(names, values, flags, parameters, floatCandidates, ints, candidates, appends, loops, prog, ctx, view, bufs, loopKinds)
     for (name in ints) {
         markInt(locals, name)
     }
     for (name in floats) {
         markFloat(locals, name)
+    }
+    for (name in bufs.keys()) {
+        locals["buf:" + name] = bufs[name]
+    }
+    for (name in loopKinds.keys()) {
+        locals["loopkind:" + name] = loopKinds[name]
     }
     for (returned in returns) {
         returnKinds.append(returnedKind(returned, prog, ctx, view))

@@ -33,22 +33,40 @@ static unsigned long long nv_bytes_raw(nv b, long long off, int n) {
     return v;
 }
 
-static nv nv_bytes_u8(nv b, nv off) { return nv_int((long long)nv_bytes_raw(b, nv_as_int(off), 1)); }
-static nv nv_bytes_u16(nv b, nv off) { return nv_int((long long)nv_bytes_raw(b, nv_as_int(off), 2)); }
-static nv nv_bytes_u32(nv b, nv off) { return nv_int((long long)nv_bytes_raw(b, nv_as_int(off), 4)); }
+static inline long long nv_bytes_u8_raw(nv b, long long off) {
+    if (NV_LIKELY(nv_is_ptr(b) && b->type == NV_STR)) {
+        if (NV_LIKELY((unsigned long long)off < (unsigned long long)b->slen)) {
+            return (unsigned char)b->s[off];
+        }
+        nv_bytes_err = 1;
+        return 0;
+    }
+    return (long long)nv_bytes_raw(b, off, 1);
+}
 
-static nv nv_bytes_i8(nv b, nv off) {
-    return nv_int((signed char)(unsigned char)nv_bytes_raw(b, nv_as_int(off), 1));
+static inline long long nv_bytes_u16_raw(nv b, long long off) { return (long long)nv_bytes_raw(b, off, 2); }
+static inline long long nv_bytes_u32_raw(nv b, long long off) { return (long long)nv_bytes_raw(b, off, 4); }
+static inline long long nv_bytes_i8_raw(nv b, long long off) {
+    return (signed char)(unsigned char)nv_bytes_u8_raw(b, off);
 }
-static nv nv_bytes_i16(nv b, nv off) {
-    return nv_int((short)(unsigned short)nv_bytes_raw(b, nv_as_int(off), 2));
+static inline long long nv_bytes_i16_raw(nv b, long long off) {
+    return (short)(unsigned short)nv_bytes_raw(b, off, 2);
 }
-static nv nv_bytes_i32(nv b, nv off) {
-    return nv_int((int)(unsigned int)nv_bytes_raw(b, nv_as_int(off), 4));
+static inline long long nv_bytes_i32_raw(nv b, long long off) {
+    return (int)(unsigned int)nv_bytes_raw(b, off, 4);
 }
-static nv nv_bytes_i64(nv b, nv off) {
-    return nv_int((long long)nv_bytes_raw(b, nv_as_int(off), 8));
+static inline long long nv_bytes_i64_raw(nv b, long long off) {
+    return (long long)nv_bytes_raw(b, off, 8);
 }
+
+static nv nv_bytes_u8(nv b, nv off) { return nv_int(nv_bytes_u8_raw(b, nv_as_int(off))); }
+static nv nv_bytes_u16(nv b, nv off) { return nv_int(nv_bytes_u16_raw(b, nv_as_int(off))); }
+static nv nv_bytes_u32(nv b, nv off) { return nv_int(nv_bytes_u32_raw(b, nv_as_int(off))); }
+
+static nv nv_bytes_i8(nv b, nv off) { return nv_int(nv_bytes_i8_raw(b, nv_as_int(off))); }
+static nv nv_bytes_i16(nv b, nv off) { return nv_int(nv_bytes_i16_raw(b, nv_as_int(off))); }
+static nv nv_bytes_i32(nv b, nv off) { return nv_int(nv_bytes_i32_raw(b, nv_as_int(off))); }
+static nv nv_bytes_i64(nv b, nv off) { return nv_int(nv_bytes_i64_raw(b, nv_as_int(off))); }
 
 static nv nv_bytes_f32(nv b, nv off) {
     unsigned int bits = (unsigned int)nv_bytes_raw(b, nv_as_int(off), 4);
@@ -210,11 +228,18 @@ static nv nv_bytes_slice(nv b, nv from, nv to) {
     return nv_strn(s + a, (int)(z - a));
 }
 
-static nv nv_bytes_size(nv b) {
-    int len;
-    nv_bin(b, &len);
-    return nv_int(len);
+static inline long long nv_bytes_size_raw(nv b) {
+    if (NV_LIKELY(nv_is_ptr(b) && b->type == NV_STR)) {
+        return b->slen;
+    }
+    {
+        int len;
+        nv_bin(b, &len);
+        return len;
+    }
 }
+
+static nv nv_bytes_size(nv b) { return nv_int(nv_bytes_size_raw(b)); }
 
 /* Joins an array of byte strings in one pass - the packet writer builds its
  * payload as a list of pieces and flattens it once. */

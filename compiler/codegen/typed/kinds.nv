@@ -151,5 +151,8 @@ method kindOf(string node, map<string, string> prog, map<string, string> ctx, ma
     if (head == "mcall") {
         return methodCallKind(node, prog, ctx, locals)
     }
+    if (head == "idx" && isTypedContext(ctx) && isList(nodeChild(node, 1)) == false && isBufLocal(locals, nodeChild(node, 1))) {
+        return bufValueKind(bufKindOf(locals, nodeChild(node, 1)))
+    }
     return KIND_NONE
 }

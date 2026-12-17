@@ -26,13 +26,13 @@ static void nv_sexp_release(void) {}
 #if !defined(NV_MODULAR_RT) || defined(NV_USE_HTTP)
 #include "nv_http.h"       /* http module */
 #endif
-#if !defined(NV_MODULAR_RT) || defined(NV_USE_UTF8) || defined(NV_USE_UNICODE) || defined(NV_USE_JSON)
+#if !defined(NV_MODULAR_RT) || defined(NV_USE_UTF8) || defined(NV_USE_UNICODE) || defined(NV_USE_JSON) || defined(NV_USE_HTTP)
 #include "nv_utf8.h"       /* UTF-8 decoding and encoding */
 #endif
 #if !defined(NV_MODULAR_RT) || defined(NV_USE_UNICODE)
 #include "nv_unicode.h"    /* UTF-8 code points and UTF-16 positions */
 #endif
-#if !defined(NV_MODULAR_RT) || defined(NV_USE_JSON)
+#if !defined(NV_MODULAR_RT) || defined(NV_USE_JSON) || defined(NV_USE_HTTP)
 #include "nv_json.h"       /* json module (nv_json_*.h) */
 #endif
 #if !defined(NV_MODULAR_RT) || defined(NV_USE_BITS)

@@ -163,4 +163,113 @@ static inline long long nv_floor_int(double x) { return nv_d2i(floor(x)); }
 static inline long long nv_ceil_int(double x) { return nv_d2i(ceil(x)); }
 static inline long long nv_round_int(double x) { return nv_d2i(floor(x + 0.5)); }
 
+/* ------------------------------------------------------------------ */
+/* Unboxed primitive local array buffers (NV_GC_ATOMIC, zero boxing)   */
+/* ------------------------------------------------------------------ */
+
+static NV_NOINLINE NV_COLD NV_NORETURN void nv_buf_oob(long long i, int len) {
+    nv_error("array index %lld out of bounds (size %d)", i, len);
+}
+
+typedef struct NvIntBuf {
+    long long *items;
+    int len;
+    int cap;
+} NvIntBuf;
+
+typedef struct NvFloatBuf {
+    double *items;
+    int len;
+    int cap;
+} NvFloatBuf;
+
+typedef struct NvByteBuf {
+    unsigned char *items;
+    int len;
+    int cap;
+} NvByteBuf;
+
+static NV_NOINLINE void nv_ibuf_grow(NvIntBuf *b) {
+    int cap = b->cap < 8 ? 8 : b->cap * 2;
+    nv_gc_realloc_buf((void **)&b->items, sizeof(long long) * (size_t)b->len,
+                      sizeof(long long) * (size_t)cap, NV_GC_ATOMIC);
+    b->cap = cap;
+}
+
+static inline void nv_ibuf_push(NvIntBuf *b, long long v) {
+    if (NV_UNLIKELY(b->len == b->cap)) {
+        nv_ibuf_grow(b);
+    }
+    b->items[b->len++] = v;
+}
+
+static inline long long nv_ibuf_get(const NvIntBuf *b, long long i) {
+    if (NV_UNLIKELY((unsigned long long)i >= (unsigned long long)b->len)) {
+        nv_buf_oob(i, b->len);
+    }
+    return b->items[i];
+}
+
+static inline void nv_ibuf_set(NvIntBuf *b, long long i, long long v) {
+    if (NV_UNLIKELY((unsigned long long)i >= (unsigned long long)b->len)) {
+        nv_buf_oob(i, b->len);
+    }
+    b->items[i] = v;
+}
+
+static NV_NOINLINE void nv_fbuf_grow(NvFloatBuf *b) {
+    int cap = b->cap < 8 ? 8 : b->cap * 2;
+    nv_gc_realloc_buf((void **)&b->items, sizeof(double) * (size_t)b->len,
+                      sizeof(double) * (size_t)cap, NV_GC_ATOMIC);
+    b->cap = cap;
+}
+
+static inline void nv_fbuf_push(NvFloatBuf *b, double v) {
+    if (NV_UNLIKELY(b->len == b->cap)) {
+        nv_fbuf_grow(b);
+    }
+    b->items[b->len++] = v;
+}
+
+static inline double nv_fbuf_get(const NvFloatBuf *b, long long i) {
+    if (NV_UNLIKELY((unsigned long long)i >= (unsigned long long)b->len)) {
+        nv_buf_oob(i, b->len);
+    }
+    return b->items[i];
+}
+
+static inline void nv_fbuf_set(NvFloatBuf *b, long long i, double v) {
+    if (NV_UNLIKELY((unsigned long long)i >= (unsigned long long)b->len)) {
+        nv_buf_oob(i, b->len);
+    }
+    b->items[i] = v;
+}
+
+static NV_NOINLINE void nv_bbuf_grow(NvByteBuf *b) {
+    int cap = b->cap < 16 ? 16 : b->cap * 2;
+    nv_gc_realloc_buf((void **)&b->items, (size_t)b->len, (size_t)cap, NV_GC_ATOMIC);
+    b->cap = cap;
+}
+
+static inline void nv_bbuf_push(NvByteBuf *b, long long v) {
+    if (NV_UNLIKELY(b->len == b->cap)) {
+        nv_bbuf_grow(b);
+    }
+    b->items[b->len++] = (unsigned char)v;
+}
+
+static inline long long nv_bbuf_get(const NvByteBuf *b, long long i) {
+    if (NV_UNLIKELY((unsigned long long)i >= (unsigned long long)b->len)) {
+        nv_buf_oob(i, b->len);
+    }
+    return (long long)b->items[i];
+}
+
+static inline void nv_bbuf_set(NvByteBuf *b, long long i, long long v) {
+    if (NV_UNLIKELY((unsigned long long)i >= (unsigned long long)b->len)) {
+        nv_buf_oob(i, b->len);
+    }
+    b->items[i] = (unsigned char)v;
+}
+
 #endif /* NV_TYPED_H */

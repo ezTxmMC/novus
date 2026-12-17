@@ -28,9 +28,11 @@ private final FRESH_MODULE_ARRAYS = {"strings.words": true, "strings.lines": tru
     "arrays.sort": true, "arrays.sortDesc": true, "arrays.reverse": true, "arrays.unique": true,
     "arrays.range": true, "arrays.slice": true, "arrays.concat": true, "arrays.copy": true}
 
+private final FRESH_VALUE_METHODS = {"split": true, "keys": true, "values": true}
+
 // Does `iterNode` always produce a brand-new temporary array that no code
 // inside the loop body can possibly hold a reference to and mutate?
-method isFreshIterable(string iterNode, map<string, string> locals): bool {
+method isFreshIterable(string iterNode, map<string, string> prog, map<string, string> locals): bool {
     if (isList(iterNode) == false) {
         return false
     }
@@ -42,6 +44,9 @@ method isFreshIterable(string iterNode, map<string, string> locals): bool {
         var target = nodeChild(iterNode, 1)
         var name = nodeChild(iterNode, 2)
         if (locals.has(target) == false && FRESH_MODULE_ARRAYS.has(target + "." + name)) {
+            return true
+        }
+        if (FRESH_VALUE_METHODS.has(name) && prog.has("clsmem:" + name) == false) {
             return true
         }
     }
@@ -58,8 +63,8 @@ method iterCall(string body, string iter): string {
 
 // Smarter iteration helper that skips snapshot cloning for fresh temporary
 // arrays and for non-escaping local arrays that are untouched by the loop body.
-method iterCallFor(string iterNode, string body, string iter, map<string, string> locals): string {
-    if (isFreshIterable(iterNode, locals)) {
+method iterCallFor(string iterNode, string body, string iter, map<string, string> prog, map<string, string> locals): string {
+    if (isFreshIterable(iterNode, prog, locals)) {
         return "nv_iter_live(" + iter + ")"
     }
     if (isList(iterNode) == false && locals.has("noescape:" + iterNode)) {

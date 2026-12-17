@@ -126,11 +126,36 @@ static nv nv_str_split(nv s, nv sep) {
         out->a->len = s->slen;
         return out;
     }
+    /* Short strings (e.g. CSV rows, paths, headers): skip the 2 KB token cache
+     * memset and start with a 4-slot array to cut stack work and heap pressure. */
+    if (slen <= 128) {
+        size_t start = 0;
+        out = nv_arr_val_cap(4);
+        if (sepLen == 1) {
+            unsigned char sc = (unsigned char)sepText[0];
+            for (;;) {
+                const char *at = (const char *)memchr(text + start, sc, slen - start);
+                if (!at) {
+                    break;
+                }
+                nv_arr_push(out->a, nv_strn(text + start, (int)((size_t)(at - text) - start)));
+                start = (size_t)(at - text) + 1;
+            }
+        } else {
+            long long at;
+            while ((at = nv_mem_find(text, slen, sepText, sepLen, start)) >= 0) {
+                nv_arr_push(out->a, nv_strn(text + start, (int)((size_t)at - start)));
+                start = (size_t)at + sepLen;
+            }
+        }
+        nv_arr_push(out->a, nv_strn(text + start, (int)(slen - start)));
+        return out;
+    }
     {
         nv seen[NV_TOK_CACHE_SIZE];
         size_t start = 0;
         memset(seen, 0, sizeof(seen));
-        out = nv_arr_val_cap(slen > 64 ? 32 : 8);
+        out = nv_arr_val_cap(32);
         if (sepLen == 1) {
             unsigned char sc = (unsigned char)sepText[0];
             for (;;) {

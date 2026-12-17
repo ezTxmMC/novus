@@ -12,6 +12,14 @@ import parser
 method genIndex(string node, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
     var target = nodeChild(node, 1)
     var index = nodeChild(node, 2)
+    if (isTypedContext(ctx) && isList(target) == false && isBufLocal(locals, target)) {
+        var bk = bufKindOf(locals, target)
+        var getExpr = bufPrefix(bk) + "_get(&" + locals[target] + ", " + genNumberAs(index, KIND_INT, prog, ctx, locals) + ")"
+        if (bk == BUF_FLOAT) {
+            return "nv_float(" + getExpr + ")"
+        }
+        return "nv_int(" + getExpr + ")"
+    }
     if (isTypedContext(ctx) && kindOf(index, prog, ctx, locals) == KIND_INT) {
         return "nv_index_int(" + genExpr(target, prog, ctx, locals) + ", " + genInt(index, prog, ctx, locals) + ")"
     }
@@ -77,6 +85,10 @@ method genMethodCall(string node, map<string, string> prog, map<string, string> 
     if (nargs == 0) {
         return genNoArgumentCall(node, target, name, prog, ctx, locals)
     }
+    if (nargs == 1 && (name == "append" || name == "push") && isTypedContext(ctx) && isList(target) == false && isBufLocal(locals, target)) {
+        var bk = bufKindOf(locals, target)
+        return "(" + bufPrefix(bk) + "_push(&" + locals[target] + ", " + genNumberAs(nodeChild(node, 3), bufValueKind(bk), prog, ctx, locals) + "), nv_nil)"
+    }
     if (nargs == 1 && isTypedContext(ctx)) {
         var setter = genTypedFieldSetter(node, target, name, prog, ctx, locals)
         if (setter != "") {
@@ -126,6 +138,9 @@ method genTypedFieldSetter(string node, string target, string name, map<string, 
 }
 
 method genNoArgumentCall(string node, string target, string name, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    if (name == "length" && isList(target) == false && isBufLocal(locals, target)) {
+        return "nv_int(" + locals[target] + ".len)"
+    }
     if (target == "this" && ctx["class"] != "" && fieldSlot(prog, ctx["class"], name) >= 0) {
         return nv_fieldSlotCode(prog, ctx, name)
     }

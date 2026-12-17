@@ -50,6 +50,9 @@ method genExpressionStatement(string node, string indent, map<string, string> pr
 // `var name [= value]`
 method genVarStatement(string node, string indent, map<string, string> prog, map<string, string> ctx, map<string, string> locals, map<string, string> blockVars): string {
     var name = nodeChild(node, 1)
+    if (isBufLocal(locals, name) && nodeCount(node) > 2) {
+        return genBufDeclaration(name, nodeChild(node, 2), indent, prog, ctx, locals, blockVars)
+    }
     if (nodeCount(node) > 2) {
         return declareLocal(name, genValueFor(name, nodeChild(node, 2), prog, ctx, locals), indent, locals, blockVars)
     }
@@ -66,6 +69,9 @@ method genVarStatement(string node, string indent, map<string, string> prog, map
 method genTypedVarStatement(string node, string indent, map<string, string> prog, map<string, string> ctx, map<string, string> locals, map<string, string> blockVars): string {
     var name = nodeChild(node, 2)
     var declaredType = nodeChild(node, 1)
+    if (isBufLocal(locals, name) && nodeCount(node) > 3) {
+        return genBufDeclaration(name, nodeChild(node, 3), indent, prog, ctx, locals, blockVars)
+    }
     if (nodeCount(node) <= 3) {
         return declareLocal(name, defaultCode(declaredType), indent, locals, blockVars)
     }
@@ -77,6 +83,21 @@ method genTypedVarStatement(string node, string indent, map<string, string> prog
         return declareLocal(name, genNumberAs(value, KIND_FLOAT, prog, ctx, locals), indent, locals, blockVars)
     }
     return declareLocal(name, coerceCode(genExpr(value, prog, ctx, locals), declaredType), indent, locals, blockVars)
+}
+
+// Declares a stack-local NvIntBuf/NvFloatBuf/NvByteBuf and pushes any initial literal items.
+method genBufDeclaration(string name, string arrNode, string indent, map<string, string> prog, map<string, string> ctx, map<string, string> locals, map<string, string> blockVars): string {
+    var bk = bufKindOf(locals, name)
+    var out = declareLocal(name, "{0, 0, 0}", indent, locals, blockVars)
+    var prefix = bufPrefix(bk)
+    var vkind = bufValueKind(bk)
+    var i = 1
+    var count = nodeCount(arrNode)
+    while (i < count) {
+        out = out + indent + prefix + "_push(&" + locals[name] + ", " + genNumberAs(nodeChild(arrNode, i), vkind, prog, ctx, locals) + ");" + nl()
+        i = i + 1
+    }
+    return out
 }
 
 // `name = value` for a local, a global or a field of `this`.
@@ -118,15 +139,20 @@ method genReturnStatement(string node, string indent, map<string, string> prog, 
 // The C expression that stores `valueNode` into a member (`o.f`) or an
 // element (`a[i]`).
 method genSetCode(string lhs, string valueNode, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
-    var value = genExpr(valueNode, prog, ctx, locals)
     if (nodeHead(lhs) == "idx") {
         var arr = nodeChild(lhs, 1)
         var idx = nodeChild(lhs, 2)
+        if (isTypedContext(ctx) && isList(arr) == false && isBufLocal(locals, arr)) {
+            var bk = bufKindOf(locals, arr)
+            return bufPrefix(bk) + "_set(&" + locals[arr] + ", " + genNumberAs(idx, KIND_INT, prog, ctx, locals) + ", " + genNumberAs(valueNode, bufValueKind(bk), prog, ctx, locals) + ")"
+        }
+        var value = genExpr(valueNode, prog, ctx, locals)
         if (isTypedContext(ctx) && kindOf(idx, prog, ctx, locals) == KIND_INT) {
             return "nv_index_set_int(" + genExpr(arr, prog, ctx, locals) + ", " + genInt(idx, prog, ctx, locals) + ", " + value + ")"
         }
         return "nv_index_set(" + genExpr(arr, prog, ctx, locals) + ", " + genExpr(idx, prog, ctx, locals) + ", " + value + ")"
     }
+    var value = genExpr(valueNode, prog, ctx, locals)
     if (nodeHead(lhs) != "mget") {
         fail("invalid assignment target", ctx["pos"])
     }

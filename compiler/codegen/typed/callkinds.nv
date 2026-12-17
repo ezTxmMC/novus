@@ -62,14 +62,39 @@ method rawParamKind(string descriptor, integer index): string {
     return descriptor.charAt(index + 2)
 }
 
+// Does a free `name(args)` call resolve to an unboxed core/free builtin?
+method typedBuiltinKind(string name, integer nargs, map<string, string> prog, map<string, string> ctx): string {
+    if (nargs != 1) {
+        return KIND_NONE
+    }
+    var pkg = ctx["pkg"]
+    if (pkg != "" && (prog.has("func:" + pkg + "." + name + "/1") || prog.has("func:" + pkg + "." + name + "/*"))) {
+        return KIND_NONE
+    }
+    if (ctx["class"] != "" && findMethod(prog, ctx["class"], name) != "") {
+        return KIND_NONE
+    }
+    if (prog.has("func:" + name + "/1") == false && prog.has("unq:" + name + "/1")) {
+        return KIND_NONE
+    }
+    if (name == "parseInt" || name == "ord") {
+        return KIND_INT
+    }
+    if (name == "parseFloat" && prog.has("hasfunc:parseFloat") == false && isClassLike(prog, "parseFloat") == false) {
+        return KIND_FLOAT
+    }
+    return KIND_NONE
+}
+
 method callKind(string node, map<string, string> prog, map<string, string> ctx): string {
     if (isTypedContext(ctx) == false) {
         return KIND_NONE
     }
+    var name = nodeChild(node, 1)
     var nargs = nodeCount(node) - 2
-    var target = freeCallTarget(nodeChild(node, 1), nargs, prog, ctx)
+    var target = freeCallTarget(name, nargs, prog, ctx)
     if (target == "") {
-        return KIND_NONE
+        return typedBuiltinKind(name, nargs, prog, ctx)
     }
     return rawReturnKind(rawDescriptor(prog, target, nargs))
 }
@@ -114,7 +139,13 @@ method methodCallKind(string node, map<string, string> prog, map<string, string>
         if (fkind != KIND_NONE) {
             return fkind
         }
-        return classMethodRawKind(node, prog, ctx, locals)
+        var mkind = classMethodRawKind(node, prog, ctx, locals)
+        if (mkind != KIND_NONE) {
+            return mkind
+        }
+        if (nodeChild(node, 2) == "length" && (prog.has("clsmem:length") == false || (isList(target) == false && isBufLocal(locals, target)))) {
+            return KIND_INT
+        }
     }
     return KIND_NONE
 }

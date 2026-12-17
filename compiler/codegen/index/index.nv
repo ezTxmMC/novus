@@ -62,6 +62,27 @@ method indexType(string d, string head, string name, map<string, string> prog) {
         fail("duplicate definition of '" + name + "'", head + " " + name)
     }
     prog[head + ":" + name] = d
+    indexClassMemberNames(d, prog)
+}
+
+// Records every field and method name declared on any class or enum so the
+// code generator knows when a builtin member name (e.g. length, split, keys)
+// cannot be intercepted by a user class.
+method indexClassMemberNames(string d, map<string, string> prog) {
+    var fields = classFields(d)
+    var i = 1
+    var count = nodeCount(fields)
+    while (i < count) {
+        prog["clsmem:" + nodeChild(nodeChild(fields, i), 2)] = "1"
+        i = i + 1
+    }
+    var methods = classMethods(d)
+    i = 1
+    count = nodeCount(methods)
+    while (i < count) {
+        prog["clsmem:" + methodName(nodeChild(methods, i))] = "1"
+        i = i + 1
+    }
 }
 
 method indexGlobalPackage(string head, string name, map<string, string> prog) {

@@ -319,8 +319,13 @@ static inline nv nv_invoke0(nv t, const char *name) {
 
 static inline nv nv_invoke1(nv t, const char *name, nv a) {
     nv args[1];
-    if (nv_is_ptr(t) && t->type == NV_STR && name[0] == 'c' && strcmp(name, "charAt") == 0) {
-        return nv_str_char_at(t, nv_as_int(a));
+    if (nv_is_ptr(t) && t->type == NV_STR) {
+        if (name[0] == 'c' && strcmp(name, "charAt") == 0) {
+            return nv_str_char_at(t, nv_as_int(a));
+        }
+        if (name[0] == 's' && strcmp(name, "split") == 0) {
+            return nv_str_split(t, a);
+        }
     }
     args[0] = a;
     return nv_invoke_args(t, name, args, 1);
@@ -418,6 +423,21 @@ static inline nv nv_ic3(NvIc *ic, nv t, const char *name, nv a, nv b, nv c) {
         return ic->fn(t, args, 3);
     }
     return nv_invoke3(t, name, a, b, c);
+}
+
+static inline long long nv_length_int(nv t, const char *name) {
+    if (NV_LIKELY(nv_is_ptr(t))) {
+        if (t->type == NV_ARR) {
+            return t->a->len;
+        }
+        if (t->type == NV_STR) {
+            return t->slen;
+        }
+        if (t->type == NV_MAP) {
+            return t->m->len;
+        }
+    }
+    return nv_as_int(nv_invoke0(t, name));
 }
 
 static inline nv nv_length_of(nv t, const char *name) {

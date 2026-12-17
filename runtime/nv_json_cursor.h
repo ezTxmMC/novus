@@ -12,6 +12,9 @@
 #define NV_JSON_DECIMAL_DIGITS 10       /* value of the letter a in hex */
 #define NV_JSON_UNICODE_ESCAPE_LENGTH 6 /* backslash, u and the four digits */
 
+#define NV_JSON_KEY_CACHE_SIZE 256
+#define NV_JSON_KEY_CACHE_MAXLEN 32
+
 /* The text is always NUL terminated at `len`, so reading at `pos == len` is
  * safe; a NUL before `len` is part of the text and no grammar accepts it. */
 typedef struct NvJsonCursor {
@@ -19,6 +22,7 @@ typedef struct NvJsonCursor {
     int len;
     int pos;
     int depth;
+    nv *keyCache;
 } NvJsonCursor;
 
 static void nv_json_open(NvJsonCursor *cursor, nv text) {
@@ -26,6 +30,7 @@ static void nv_json_open(NvJsonCursor *cursor, nv text) {
     cursor->len = nv_type_of(text) == NV_STR ? text->slen : (int)strlen(cursor->text);
     cursor->pos = 0;
     cursor->depth = 0;
+    cursor->keyCache = 0;
 }
 
 static char nv_json_peek(const NvJsonCursor *cursor) { return cursor->text[cursor->pos]; }

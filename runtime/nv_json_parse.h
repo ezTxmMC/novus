@@ -25,23 +25,52 @@ static nv nv_json_parse_value(NvJsonCursor *cursor);
 
 /* Key and colon. A key is a C string inside the map, so one with a NUL byte
  * (raw or \u0000) would be cut short and could collide with another key: it
- * is an error instead. */
-static nv nv_json_parse_key(NvJsonCursor *cursor) {
-    nv key;
+ * is an error instead. Unescaped short keys reuse a per-parse intern table
+ * so repeated keys across large JSON arrays allocate only once. */
+static const char *nv_json_parse_key_cstr(NvJsonCursor *cursor) {
+    const char *text = cursor->text;
+    const char *keyStr;
+    int start, p, len;
     nv_json_skip_space(cursor);
     if (nv_json_peek(cursor) != '"') {
         nv_json_fail(cursor, "expected object key");
     }
-    key = nv_json_parse_string(cursor);
-    if (memchr(key->s, 0, (size_t)key->slen)) {
-        nv_json_fail(cursor, "object key contains a NUL byte");
+    start = cursor->pos + 1;
+    p = start;
+    while (text[p] && text[p] != '"' && text[p] != '\\') {
+        p++;
+    }
+    if (NV_LIKELY(text[p] == '"')) {
+        cursor->pos = p + 1;
+        len = p - start;
+        if (len == 0) {
+            keyStr = nv_empty_str_val.s;
+        } else if (cursor->keyCache && len <= NV_JSON_KEY_CACHE_MAXLEN) {
+            unsigned h = nv_key_hash_n(text + start, (size_t)len) & (NV_JSON_KEY_CACHE_SIZE - 1);
+            nv hit = cursor->keyCache[h];
+            if (hit && hit->slen == len && hit->s[0] == text[start] && memcmp(hit->s, text + start, (size_t)len) == 0) {
+                keyStr = hit->s;
+            } else {
+                hit = nv_strn(text + start, len);
+                cursor->keyCache[h] = hit;
+                keyStr = hit->s;
+            }
+        } else {
+            keyStr = nv_strn(text + start, len)->s;
+        }
+    } else {
+        nv key = nv_json_parse_string(cursor);
+        if (memchr(key->s, 0, (size_t)key->slen)) {
+            nv_json_fail(cursor, "object key contains a NUL byte");
+        }
+        keyStr = nv_cstr(key);
     }
     nv_json_skip_space(cursor);
     if (nv_json_peek(cursor) != ':') {
         nv_json_fail(cursor, "expected ':'");
     }
     cursor->pos++;
-    return key;
+    return keyStr;
 }
 
 /* After a member: 1 after a comma, 0 after the closing character. */
@@ -59,19 +88,20 @@ static int nv_json_more_members(NvJsonCursor *cursor, char closing, const char *
 }
 
 static nv nv_json_parse_object(NvJsonCursor *cursor) {
-    nv map = nv_map();
+    nv map;
     nv_json_enter(cursor);
     cursor->pos++;
     nv_json_skip_space(cursor);
     if (nv_json_peek(cursor) == '}') {
         cursor->pos++;
         cursor->depth--;
-        return map;
+        return nv_map();
     }
+    map = nv_map_val_cap(4);
     do {
-        nv key = nv_json_parse_key(cursor);
+        const char *key = nv_json_parse_key_cstr(cursor);
         nv value = nv_json_parse_value(cursor);
-        nv_map_set_static(map->m, nv_cstr(key), value); /* a private copy, never extended */
+        nv_map_set_static(map->m, key, value); /* a private/interned copy, never extended */
     } while (nv_json_more_members(cursor, '}', "expected ',' or '}'"));
     cursor->depth--;
     return map;
@@ -200,12 +230,15 @@ static nv nv_json_parse_value(NvJsonCursor *cursor) {
  * byte as well - are an error. */
 static nv nv_json_parse(nv text) {
     NvJsonCursor cursor;
+    nv keyCache[NV_JSON_KEY_CACHE_SIZE];
     nv value;
     if (nv_type_of(text) != NV_STR) {
         /* already structured data: convert (objects become maps) */
         text = nv_json_stringify(text);
     }
     nv_json_open(&cursor, text);
+    memset(keyCache, 0, sizeof(keyCache));
+    cursor.keyCache = keyCache;
     nv_json_skip_space(&cursor);
     if (nv_json_at_end(&cursor)) {
         nv_json_fail(&cursor, "attempting to parse an empty input");

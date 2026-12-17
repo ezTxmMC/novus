@@ -156,12 +156,16 @@ method collectArrayUsage(string node, array<string> appends, map<string, string>
         return
     }
     if (head == "forin") {
-        // Iterating over `xs` does not escape `xs` itself; only nested exprs escape.
+        // Iterating over `xs` does not escape `xs` itself unless the loop body
+        // mutates `xs` (which needs snapshot iteration).
         var iter = nodeChild(node, 2)
+        var loopBody = nodeChild(node, 3)
         if (isList(iter)) {
             markEscapedExpr(iter, escaped)
+        } else if (loopBody.contains("(mcall " + iter + " ") || loopBody.contains("(setexpr (idx " + iter + " ") || loopBody.contains("(assign " + iter + " ")) {
+            escaped[iter] = "1"
         }
-        collectArrayUsage(nodeChild(node, 3), appends, escaped)
+        collectArrayUsage(loopBody, appends, escaped)
         return
     }
     if (head == "var" || head == "assign") {
@@ -178,12 +182,15 @@ method collectArrayUsage(string node, array<string> appends, map<string, string>
     }
     if (head == "setexpr") {
         var target = nodeChild(node, 1)
+        var value = nodeChild(node, 2)
         if (nodeHead(target) == "idx" && isList(nodeChild(target, 1)) == false) {
+            appends.append(nodeChild(target, 1))
+            appends.append(value)
             markEscapedExpr(nodeChild(target, 2), escaped)
         } else {
             markEscapedExpr(target, escaped)
         }
-        markEscapedExpr(nodeChild(node, 2), escaped)
+        markEscapedExpr(value, escaped)
         return
     }
     if (head == "mcall" && nodeCount(node) == 4) {

@@ -74,10 +74,14 @@ method genWhileStatement(string node, string indent, map<string, string> prog, m
 
 method genForInStatement(string node, string indent, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
     var v = nodeChild(node, 1)
-    var iter = genExpr(nodeChild(node, 2), prog, ctx, locals)
+    var iterNode = nodeChild(node, 2)
+    if (isList(iterNode) == false && isBufLocal(locals, iterNode)) {
+        return genForInBuffer(v, iterNode, nodeChild(node, 3), indent, prog, ctx, locals)
+    }
+    var iter = genExpr(iterNode, prog, ctx, locals)
     var inner = indent + INDENT_STEP
     var out = indent + "{" + nl()
-    out = out + inner + "NvArr *it_" + v + " = " + iterCallFor(nodeChild(node, 2), nodeChild(node, 3), iter, locals) + ";" + nl()
+    out = out + inner + "NvArr *it_" + v + " = " + iterCallFor(iterNode, nodeChild(node, 3), iter, prog, locals) + ";" + nl()
     out = out + inner + "int n_" + v + " = it_" + v + "->len;" + nl()
     out = out + inner + "for (int i_" + v + " = 0; i_" + v + " < n_" + v + "; i_" + v + "++) {" + nl()
     out = out + inner + INDENT_STEP + "nv l_" + v + " = it_" + v + "->items[i_" + v + "];" + nl()
@@ -88,6 +92,54 @@ method genForInStatement(string node, string indent, map<string, string> prog, m
     out = out + genLoopBlock(nodeChild(node, 3), inner + INDENT_STEP, prog, ctx, locals)
     if (loopVarIsNew) {
         locals.remove(v)
+    }
+    ctx["syncloop"] = outer
+    out = out + inner + "}" + nl()
+    return out + indent + "}" + nl()
+}
+
+method genForInBuffer(string v, string iterNode, string body, string indent, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    var bk = bufKindOf(locals, iterNode)
+    var cname = locals[iterNode]
+    var inner = indent + INDENT_STEP
+    var itemExpr = cname + ".items[i_" + v + "]"
+    var lkind = ""
+    if (locals.has("loopkind:" + v)) {
+        lkind = locals["loopkind:" + v]
+    }
+    var decl = "nv l_" + v + " = nv_int(" + itemExpr + ");"
+    if (bk == BUF_FLOAT) {
+        decl = "nv l_" + v + " = nv_float(" + itemExpr + ");"
+    }
+    if (lkind == KIND_INT) {
+        decl = "long long l_" + v + " = (long long)" + itemExpr + ";"
+    }
+    if (lkind == KIND_FLOAT) {
+        decl = "double l_" + v + " = " + itemExpr + ";"
+    }
+    var out = indent + "{" + nl()
+    out = out + inner + "int n_" + v + " = " + cname + ".len;" + nl()
+    out = out + inner + "for (int i_" + v + " = 0; i_" + v + " < n_" + v + "; i_" + v + "++) {" + nl()
+    out = out + inner + INDENT_STEP + decl + nl()
+    var loopVarIsNew = locals.has(v) == false
+    locals[v] = "l_" + v
+    if (lkind == KIND_INT) {
+        markInt(locals, v)
+    }
+    if (lkind == KIND_FLOAT) {
+        markFloat(locals, v)
+    }
+    var outer = syncLoopHeld(ctx)
+    ctx["syncloop"] = syncHeld(ctx)
+    out = out + genLoopBlock(body, inner + INDENT_STEP, prog, ctx, locals)
+    if (loopVarIsNew) {
+        locals.remove(v)
+    }
+    if (lkind == KIND_INT) {
+        locals.remove("int:" + v)
+    }
+    if (lkind == KIND_FLOAT) {
+        locals.remove("float:" + v)
     }
     ctx["syncloop"] = outer
     out = out + inner + "}" + nl()

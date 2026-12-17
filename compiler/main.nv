@@ -54,7 +54,7 @@ method runBuildCommand(string command, array<string> arguments): integer {
     }
     if (command == "check") {
         var source = sourceFor(arguments)
-        generate(source, "", hasSwitch(arguments, optionStart(arguments), "--offline"))
+        generate(source, "check", hasSwitch(arguments, optionStart(arguments), "--offline"))
         println "ok: ${source}"
         return 0
     }

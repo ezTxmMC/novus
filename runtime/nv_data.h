@@ -810,7 +810,18 @@ static void nv_map_ord_place_pending(NvMap *m) {
 static inline int nv_map_in_order(NvMap *m) { return m->ord ? nv_map_nord(m) == m->len : m->sorted; }
 
 static void nv_map_sort_items(NvMap *m) {
-    qsort(m->items, (size_t)m->len, sizeof(NvEntry), nv_entry_cmp);
+    if (m->len <= 16) {
+        int i, j;
+        for (i = 1; i < m->len; i++) {
+            NvEntry cur = m->items[i];
+            for (j = i; j > 0 && strcmp(m->items[j - 1].key, cur.key) > 0; j--) {
+                m->items[j] = m->items[j - 1];
+            }
+            m->items[j] = cur;
+        }
+    } else {
+        qsort(m->items, (size_t)m->len, sizeof(NvEntry), nv_entry_cmp);
+    }
     m->sorted = 1;
     if (m->ord) {
         nv_gc_free_large(m->ord);

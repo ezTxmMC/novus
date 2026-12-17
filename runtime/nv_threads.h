@@ -48,6 +48,11 @@ typedef struct NvCarrier NvCarrier;
 #if NV_HAVE_FIBERS
 #ifdef _WIN32
 typedef LPVOID NvCtx;
+#elif defined(__linux__) && defined(__x86_64__) && defined(__GNUC__) && !defined(__SANITIZE_ADDRESS__) && !defined(__CET__)
+#define NV_ASM_CTX_X86_64 1
+typedef struct NvCtx {
+    void *regs[8]; /* rbx, rbp, r12, r13, r14, r15, rsp, rip */
+} NvCtx;
 #else
 typedef ucontext_t NvCtx;
 #endif
@@ -298,6 +303,66 @@ static int nv_ctx_start(NvVThread *vt) {
     return vt->ctx != 0;
 }
 static void nv_carrier_enter(NvCarrier *c) { c->sched = ConvertThreadToFiber(0); }
+#elif defined(NV_ASM_CTX_X86_64)
+static void nv_ucontext_entry(void) {
+    for (;;) {
+        nv_vt_body(nv_cur_vt);
+    }
+}
+extern void nv_ctx_swap_x64(NvCtx *from, NvCtx *to);
+__asm__(
+    ".pushsection .text,\"ax\",@progbits\n"
+    ".p2align 4\n"
+    ".type nv_ctx_swap_x64, @function\n"
+    "nv_ctx_swap_x64:\n"
+    "    movq %rbx, 0(%rdi)\n"
+    "    movq %rbp, 8(%rdi)\n"
+    "    movq %r12, 16(%rdi)\n"
+    "    movq %r13, 24(%rdi)\n"
+    "    movq %r14, 32(%rdi)\n"
+    "    movq %r15, 40(%rdi)\n"
+    "    movq (%rsp), %rax\n"
+    "    movq %rax, 56(%rdi)\n"
+    "    leaq 8(%rsp), %rax\n"
+    "    movq %rax, 48(%rdi)\n"
+    "    movq 0(%rsi), %rbx\n"
+    "    movq 8(%rsi), %rbp\n"
+    "    movq 16(%rsi), %r12\n"
+    "    movq 24(%rsi), %r13\n"
+    "    movq 32(%rsi), %r14\n"
+    "    movq 40(%rsi), %r15\n"
+    "    movq 48(%rsi), %rsp\n"
+    "    jmp *56(%rsi)\n"
+    ".size nv_ctx_swap_x64, .-nv_ctx_swap_x64\n"
+    ".popsection\n"
+);
+static void nv_ctx_switch(NvCtx *from, NvCtx *to) { nv_ctx_swap_x64(from, to); }
+static int nv_ctx_start(NvVThread *vt) {
+    size_t page = nv_page_size();
+    char *base = (char *)mmap(0, vt->stackSize + page, PROT_READ | PROT_WRITE,
+                              MAP_PRIVATE | MAP_ANONYMOUS
+#ifdef MAP_NORESERVE
+                                  | MAP_NORESERVE
+#endif
+                              ,
+                              -1, 0);
+    uintptr_t sp;
+    if (base == MAP_FAILED) {
+        return 0;
+    }
+    mprotect(base, page, PROT_NONE);
+    vt->stackBase = base;
+    vt->stackLo = base + page;
+    vt->stackTop = base + page + vt->stackSize;
+    memset(&vt->ctx, 0, sizeof(vt->ctx));
+    /* SysV x86_64 entry expects rsp % 16 == 8 (return slot pushed). */
+    sp = ((uintptr_t)vt->stackTop & ~(uintptr_t)15) - 8;
+    *(uintptr_t *)sp = 0;
+    vt->ctx.regs[6] = (void *)sp;
+    vt->ctx.regs[7] = (void *)(uintptr_t)nv_ucontext_entry;
+    return 1;
+}
+static void nv_carrier_enter(NvCarrier *c) { (void)c; }
 #else
 #ifdef __APPLE__
 /* ucontext is marked deprecated there and has no replacement; every use of

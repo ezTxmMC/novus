@@ -2,36 +2,127 @@ package main
 
 import path
 
-// Embeds a C header into a Novus source file as a string constant:
+// Embeds the C runtime headers into compiler/runtime/runtime.nv as modular chunks:
 //   novusc run tools/embed.nv runtime/novus_rt.h > compiler/runtime/runtime.nv
-// The generated module exposes `runtimeSource()`, which novusc pastes at
-// the top of every generated C file.
 //
-// The runtime is split into parts that novus_rt.h pulls in with quoted
-// includes (`#include "nv_values.h"`); those are inlined here, each part
-// once, in the order they are included, so the embedded runtime is the
-// same single translation unit a C compiler would see.
+// Exposes:
+//   runtimeCore()           - core runtime headers always required
+//   runtimeModule(name)     - one optional subsystem header (already inlined)
+//   runtimeFor(features)    - core + only the requested optional subsystems
+//   runtimeSource()         - the complete runtime (for programs with c { } blocks)
+
+private final CORE_HEADERS = [
+    "nv_platform.h", "nv_values.h", "nv_memory.h", "nv_data.h", "nv_display.h",
+    "nv_ops.h", "nv_classes.h", "nv_strings.h", "nv_invoke.h", "nv_typed.h",
+    "nv_io.h", "nv_path.h", "nv_os.h", "nv_std.h"
+]
+
+private final MODULE_ORDER = [
+    "sexp", "stdin", "http", "utf8", "unicode", "json", "bits", "bytes",
+    "net", "zlib", "crypto", "rsa", "hardware", "bridge", "webview", "threads"
+]
+
+private final MODULE_HEADERS = {
+    "sexp": "nv_sexp.h",
+    "stdin": "nv_stdin.h",
+    "http": "nv_http.h",
+    "utf8": "nv_utf8.h",
+    "unicode": "nv_unicode.h",
+    "json": "nv_json.h",
+    "bits": "nv_bits.h",
+    "bytes": "nv_bytes.h",
+    "net": "nv_net.h",
+    "zlib": "nv_zlib.h",
+    "crypto": "nv_crypto.h",
+    "rsa": "nv_rsa.h",
+    "hardware": "nv_hardware.h",
+    "bridge": "nv_bridge.h",
+    "webview": "nv_webview.h",
+    "threads": "nv_threads.h"
+}
 
 method main(array<string> arguments) {
     if (arguments.length() < 1) {
         eprintln "usage: embed <file>"
         return 1
     }
+    var dir = path.dirname(arguments[0])
     var seen = {}
-    var text = inlineIncludes(arguments[0], seen)
-    if (text == "") {
-        eprintln "cannot read " + arguments[0]
-        return 1
+    var coreParts = []
+    for (header in CORE_HEADERS) {
+        coreParts.append(includedPart(path.join(dir, header), arguments[0], seen))
     }
+    var coreText = "#ifndef NOVUS_RT_H\n#define NOVUS_RT_H\n\n" + coreParts.join("")
+    var moduleTexts = {}
+    for (name in MODULE_ORDER) {
+        var header = MODULE_HEADERS[name]
+        moduleTexts[name] = includedPart(path.join(dir, header), arguments[0], seen)
+    }
+    emitRuntimeFile(arguments[0], coreText, moduleTexts)
+    return 0
+}
+
+method emitRuntimeFile(string origin, string coreText, map<string, string> moduleTexts) {
     println "package runtime"
     println ""
-    println "// GENERATED from " + arguments[0] + " by tools/embed.nv - do not edit."
-    println "// The C runtime that every program compiled by novusc embeds."
+    println "// GENERATED from " + origin + " by tools/embed.nv - do not edit."
+    println "// Modular C runtime chunks embedded into novusc."
+    println ""
+    println "method runtimeCore(): string {"
+    println "    return \"" + escapeNovus(coreText) + "\""
+    println "}"
+    println ""
+    for (name in MODULE_ORDER) {
+        println "method rtMod_" + name + "(): string {"
+        println "    return \"" + escapeNovus(moduleTexts[name]) + "\""
+        println "}"
+        println ""
+    }
+    emitRuntimeModuleDispatch()
+    emitRuntimeAssembler()
+}
+
+method emitRuntimeModuleDispatch() {
+    println "method runtimeModule(string name): string {"
+    for (name in MODULE_ORDER) {
+        println "    if (name == \"" + name + "\") {"
+        println "        return rtMod_" + name + "()"
+        println "    }"
+    }
+    println "    return \"\""
+    println "}"
+    println ""
+}
+
+method emitRuntimeAssembler() {
+    println "method runtimeFor(map<string, bool> want): string {"
+    println "    var parts = [runtimeCore()]"
+    println "    if (want.has(\"sexp\")) {"
+    println "        parts.append(rtMod_sexp())"
+    println "    } else {"
+    println "        parts.append(\"static void nv_sexp_release(void) {}\\n\")"
+    println "    }"
+    println "    for (name in [\"stdin\", \"http\", \"utf8\", \"unicode\", \"json\", \"bits\", \"bytes\", \"net\", \"zlib\", \"crypto\", \"rsa\", \"hardware\", \"bridge\", \"webview\"]) {"
+    println "        if (want.has(name)) {"
+    println "            parts.append(runtimeModule(name))"
+    println "        }"
+    println "    }"
+    println "    if (want.has(\"threads\")) {"
+    println "        parts.append(rtMod_threads())"
+    println "    } else {"
+    println "        parts.append(\"static int nv_gc_vt_bounds(void *vtp, char **lo, char **hi) { (void)vtp; (void)lo; (void)hi; return 0; }\\nstatic void nv_gc_scan_fibers(void) {}\\n\")"
+    println "    }"
+    println "    parts.append(\"#endif /* NOVUS_RT_H */\\n\")"
+    println "    return parts.join(\"\")"
+    println "}"
     println ""
     println "method runtimeSource(): string {"
-    println "    return \"" + escapeNovus(text) + "\""
+    println "    var all = {}"
+    println "    for (name in [\"sexp\", \"stdin\", \"http\", \"utf8\", \"unicode\", \"json\", \"bits\", \"bytes\", \"net\", \"zlib\", \"crypto\", \"rsa\", \"hardware\", \"bridge\", \"webview\", \"threads\"]) {"
+    println "        all[name] = true"
+    println "    }"
+    println "    return runtimeFor(all)"
     println "}"
-    return 0
 }
 
 method escapeChar(string c): string {
@@ -51,7 +142,6 @@ method escapeChar(string c): string {
         return "\\r"
     }
     if (c == "$") {
-        // keep "${" out of the literal (interpolation)
         return "\\$"
     }
     return c
@@ -68,9 +158,6 @@ method escapeNovus(string text): string {
     return out
 }
 
-// The text of `file` with every `#include "name"` line replaced by the text
-// of that file (relative to the including file), recursively. A part that
-// was already inlined is dropped, as its include guard would drop it.
 method inlineIncludes(string file, map<string, string> seen): string {
     var text = readFile(file)
     if (text == "") {
@@ -96,7 +183,6 @@ method inlineIncludes(string file, map<string, string> seen): string {
     return out
 }
 
-// The text of an included file, "" when it was inlined before.
 method includedPart(string target, string includer, map<string, string> seen): string {
     if (seen.has(target)) {
         return ""
@@ -113,7 +199,6 @@ method includedPart(string target, string includer, map<string, string> seen): s
     return part
 }
 
-// The file name of an `#include "name"` line, "" for any other line.
 method quotedInclude(string line): string {
     var s = line.trim()
     if (s.startsWith("#include \"") == false) {

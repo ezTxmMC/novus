@@ -38,6 +38,10 @@ method genFloat(string node, map<string, string> prog, map<string, string> ctx, 
     if (head == "call" || head == "mcall") {
         return genTypedCall(node, KIND_FLOAT, prog, ctx, locals)
     }
+    if (head == "idx") {
+        var arr = nodeChild(node, 1)
+        return bufPrefix(bufKindOf(locals, arr)) + "_get(&" + locals[arr] + ", " + genNumberAs(nodeChild(node, 2), KIND_INT, prog, ctx, locals) + ")"
+    }
     return genFloatOperation(node, head, prog, ctx, locals)
 }
 
@@ -87,6 +91,10 @@ method genInt(string node, map<string, string> prog, map<string, string> ctx, ma
     }
     if (head == "call" || head == "mcall") {
         return genTypedCall(node, KIND_INT, prog, ctx, locals)
+    }
+    if (head == "idx") {
+        var arr = nodeChild(node, 1)
+        return bufPrefix(bufKindOf(locals, arr)) + "_get(&" + locals[arr] + ", " + genNumberAs(nodeChild(node, 2), KIND_INT, prog, ctx, locals) + ")"
     }
     var left = genInt(nodeChild(node, 1), prog, ctx, locals)
     var right = genInt(nodeChild(node, 2), prog, ctx, locals)

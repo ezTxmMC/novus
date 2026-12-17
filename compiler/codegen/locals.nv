@@ -276,6 +276,9 @@ method declareLocal(string name, string init, string indent, map<string, string>
     if (isFloatLocal(locals, name)) {
         type = "double "
     }
+    if (isBufLocal(locals, name)) {
+        type = bufCType(bufKindOf(locals, name)) + " "
+    }
     if (blockVars.has(name)) {
         return indent + "l_" + name + " = " + init + ";" + nl()
     }

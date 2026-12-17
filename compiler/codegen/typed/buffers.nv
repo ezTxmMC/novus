@@ -1,0 +1,183 @@
+package typed
+
+import ast
+import parser
+
+// Unboxed primitive local array buffers (NvIntBuf, NvFloatBuf, NvByteBuf).
+//
+// A non-escaping local array initialized once from an array literal whose
+// elements and writes all share one numeric kind is stored in a flat C buffer
+// backed by NV_GC_ATOMIC memory (zero boxing, zero GC pointer scanning).
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+final BUF_INT = "i"
+final BUF_FLOAT = "d"
+final BUF_BYTE = "b"
+
+method bufKindOf(map<string, string> locals, string name): string {
+    if (locals.has("buf:" + name)) {
+        return locals["buf:" + name]
+    }
+    return ""
+}
+
+method isBufLocal(map<string, string> locals, string name): bool {
+    return locals.has("buf:" + name)
+}
+
+method bufCType(string kind): string {
+    if (kind == BUF_FLOAT) {
+        return "NvFloatBuf"
+    }
+    if (kind == BUF_BYTE) {
+        return "NvByteBuf"
+    }
+    return "NvIntBuf"
+}
+
+method bufPrefix(string kind): string {
+    if (kind == BUF_FLOAT) {
+        return "nv_fbuf"
+    }
+    if (kind == BUF_BYTE) {
+        return "nv_bbuf"
+    }
+    return "nv_ibuf"
+}
+
+method bufValueKind(string kind): string {
+    if (kind == BUF_FLOAT) {
+        return KIND_FLOAT
+    }
+    return KIND_INT
+}
+
+// Finds single-declaration non-escaping local arrays initialized to `(arr ...)`
+// that receive at least one element (literal item, append or index write).
+// Returns map: name -> init `(arr ...)` node.
+method eligibleBuffers(array<string> names, array<string> values, map<string, string> escaped, map<string, string> flags, map<string, string> parameters, array<string> appends): map<string, string> {
+    var counts = {}
+    var inits = {}
+    var i = 0
+    while (i < names.length()) {
+        var name = names[i]
+        var count = 0
+        if (counts.has(name)) {
+            count = parseInt(counts[name])
+        }
+        counts[name] = intToStr(count + 1)
+        inits[name] = values[i]
+        i = i + 1
+    }
+    var hasWrite = {}
+    var a = 0
+    while (a < appends.length()) {
+        hasWrite[appends[a]] = "1"
+        a = a + 2
+    }
+    var out = {}
+    for (name in counts.keys()) {
+        if (isEligibleBufferName(name, counts[name], inits[name], escaped, flags, parameters, hasWrite)) {
+            out[name] = inits[name]
+        }
+    }
+    return out
+}
+
+method isEligibleBufferName(string name, string countText, string initNode, map<string, string> escaped, map<string, string> flags, map<string, string> parameters, map<string, string> hasWrite): bool {
+    if (countText != "1" || parameters.has(name) || flags.has(FLAG_LOOP + name) || escaped.has(name)) {
+        return false
+    }
+    if (isList(initNode) == false || nodeHead(initNode) != "arr") {
+        return false
+    }
+    if (nodeCount(initNode) <= 1 && hasWrite.has(name) == false) {
+        return false
+    }
+    if (flags.has(FLAG_TYPE + name) == false) {
+        return true
+    }
+    var declType = flags[FLAG_TYPE + name]
+    return declType == "array<integer>" || declType == "array<float>"
+}
+
+// Does every literal element and write on `name` produce `wantKind`?
+method bufferWritesMatch(string name, string initNode, array<string> appends, string wantKind, map<string, string> prog, map<string, string> ctx, map<string, string> view): bool {
+    var i = 1
+    var count = nodeCount(initNode)
+    while (i < count) {
+        if (valueKind(nodeChild(initNode, i), prog, ctx, view) != wantKind) {
+            return false
+        }
+        i = i + 1
+    }
+    var a = 0
+    while (a < appends.length()) {
+        if (appends[a] == name && valueKind(appends[a + 1], prog, ctx, view) != wantKind) {
+            return false
+        }
+        a = a + 2
+    }
+    return true
+}
+
+// Is every literal element and write on `name` a compile-time integer literal in [0, 255]?
+method allByteLiterals(string name, string initNode, array<string> appends): bool {
+    var i = 1
+    var count = nodeCount(initNode)
+    while (i < count) {
+        if (isByteLiteral(nodeChild(initNode, i)) == false) {
+            return false
+        }
+        i = i + 1
+    }
+    var a = 0
+    while (a < appends.length()) {
+        if (appends[a] == name && isByteLiteral(appends[a + 1]) == false) {
+            return false
+        }
+        a = a + 2
+    }
+    return true
+}
+
+method isByteLiteral(string node): bool {
+    if (isNumberAtom(node) == false || hasDot(node) || node.startsWith("-") || node.length() > 3) {
+        return false
+    }
+    var value = parseInt(node)
+    return value >= 0 && value <= 255
+}
+
+// Maps single-use `for (v in arr)` loop variables (never declared or reassigned)
+// to their iterable buffer name when `arr` is in `activeBufs`.
+method seedLoopBufferVars(array<string> loops, array<string> names, map<string, string> parameters, map<string, string> activeBufs): map<string, string> {
+    var assigned = {}
+    for (name in names) {
+        assigned[name] = "1"
+    }
+    var loopCounts = {}
+    var i = 0
+    while (i < loops.length()) {
+        var loopVar = loops[i]
+        var count = 0
+        if (loopCounts.has(loopVar)) {
+            count = parseInt(loopCounts[loopVar])
+        }
+        loopCounts[loopVar] = intToStr(count + 1)
+        i = i + 2
+    }
+    var out = {}
+    i = 0
+    while (i < loops.length()) {
+        var loopVar = loops[i]
+        var iter = loops[i + 1]
+        if (loopCounts[loopVar] == "1" && assigned.has(loopVar) == false && parameters.has(loopVar) == false && activeBufs.has(iter)) {
+            out[loopVar] = iter
+        }
+        i = i + 2
+    }
+    return out
+}

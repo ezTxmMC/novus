@@ -4,6 +4,7 @@ import crypto
 import manifest
 import os
 import path
+import progress
 import strings
 
 // The cache of compiled programs: `novusc run` (and `build --cache`) keeps the
@@ -159,6 +160,7 @@ method cachedExecutable(string code, map<string, string> options): string {
     var key = cacheKey(code, options)
     var executable = path.join(directory, key + executableSuffix(options))
     if (os.isFile(executable)) {
+        progressStep("Cached", "reused from run cache")
         markUsed(executable)
         return executable
     }
@@ -181,6 +183,7 @@ method cachedExecutableSplit(map<string, string> gen, map<string, string> option
     var key = cacheKey(code, options)
     var executable = path.join(directory, key + executableSuffix(options))
     if (os.isFile(executable)) {
+        progressStep("Cached", "reused from run cache")
         markUsed(executable)
         return executable
     }

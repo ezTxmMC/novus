@@ -7,6 +7,7 @@ import codegen
 import loader
 import nvh
 import manifest
+import progress
 import runtime
 import updater
 
@@ -83,15 +84,22 @@ method nvhCommand(array<string> arguments): integer {
 }
 
 method emitCommand(string source, map<string, string> options): integer {
+    var toFile = options.has("-o")
+    if (toFile) {
+        progressBegin("Emitting " + source, 4, false, options)
+    }
     var deps = {}
     var code = generateWithOptions(source, runtimeMode(options), options, deps)
-    if (options.has("-o") == false) {
+    if (toFile == false) {
         print code
         return 0
     }
     var target = options["-o"]
     writeFile(target, code)
-    println "wrote ${target}"
+    var summary = "wrote " + target + " in " + progressDuration(progressElapsed()) + " (" + progressSize(code.length()) + ")"
+    if (progressFinish(summary) == false) {
+        println "wrote ${target}"
+    }
     return 0
 }
 

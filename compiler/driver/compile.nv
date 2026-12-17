@@ -1,6 +1,7 @@
 package driver
 
 import crypto
+import io
 import os
 import path
 
@@ -8,6 +9,7 @@ import codegen
 import loader
 import nvh
 import manifest
+import progress
 import runtime
 
 // Invoking the C compiler: flags, building, running.
@@ -193,9 +195,31 @@ method runtimeMode(map<string, string> options): string {
     return "embed"
 }
 
+method buildSummaryText(string output): string {
+    var summary = "built " + output + " in " + progressDuration(progressElapsed())
+    var sizeText = progressSize(os.fileSize(output))
+    if (sizeText != "") {
+        summary = summary + " (" + sizeText + ")"
+    }
+    return summary
+}
+
+method compilerLabel(map<string, string> options, string output): string {
+    var level = BUILD_OPTIMIZATION
+    if (options.has("--opt")) {
+        level = options["--opt"]
+    }
+    var base = cCompiler(options) + " -O" + level
+    if (isStagingFile(output) || output.contains("novusc-")) {
+        return base
+    }
+    return base + " -> " + path.basename(output)
+}
+
 // Compiles `source` to a native executable and returns its path.
 method buildBinary(string source, map<string, string> options): string {
     rejectCacheConflicts(options)
+    progressBegin("Building " + source, 5, false, options)
     var deps = {}
     var code = generateWithOptions(source, runtimeMode(options), options, deps)
     var output = defaultOutput(source, options)
@@ -205,6 +229,14 @@ method buildBinary(string source, map<string, string> options): string {
     }
     compileProgram(code, output, options)
     return output
+}
+
+method buildCommand(string source, map<string, string> options): integer {
+    var output = buildBinary(source, options)
+    if (progressFinish(buildSummaryText(output)) == false) {
+        println "built ${output}"
+    }
+    return 0
 }
 
 // The cache compiles in its own folder: the generated C file is not next to
@@ -225,17 +257,33 @@ method rejectCacheConflicts(map<string, string> options) {
 // Writes `code` next to `output`, compiles it and removes it again (kept
 // with --keep-c or when the C compiler fails).
 method compileProgram(string code, string output, map<string, string> options) {
+    progressStep("Compiling", compilerLabel(options, output))
     var cFile = output + ".c"
     if (output.endsWith(".exe")) {
         cFile = output.substring(0, output.length() - 4) + ".c"
     }
     writeFile(cFile, code)
     var command = cCompiler(options) + " " + cFlags(options) + " " + quoted(cFile) + " -o " + quoted(output) + cLibraries(options)
-    var rc = exec(command)
+    var rc = 0
+    var captured = ""
+    if (progressIsActive()) {
+        var res = os.run(command + " 2>&1")
+        rc = res["code"]
+        captured = "" + res["output"]
+    } else {
+        rc = exec(command)
+    }
     if (rc != 0) {
+        progressAbort()
+        if (captured != "") {
+            progressLog(captured)
+        }
         eprintln "novusc: C compilation failed (generated file kept at ${cFile})"
         eprintln "  command: ${command}"
         exit(1)
+    }
+    if (captured.trim() != "") {
+        progressLog(captured)
     }
     if (options.has("--keep-c") == false) {
         removeFile(cFile)
@@ -336,6 +384,7 @@ method runCommandWithOptions(string source, array<string> arguments, integer arg
     var exe = fastCachedExecutable(source, options)
     var temporary = false
     if (exe == "") {
+        progressBegin("Running " + path.basename(source), 5, true, options)
         var deps = {}
         var gen = generateSplitWithOptions(source, options, deps)
         exe = cachedExecutableSplit(gen, options)
@@ -347,6 +396,7 @@ method runCommandWithOptions(string source, array<string> arguments, integer arg
             exe = temporaryProgram(source, options)
             compileProgram(gen["full"], exe, options)
         }
+        progressClear()
     }
     var replaceProcess = temporary == false && options.has("--no-exec") == false
     var rc = execProgram(exe, runArgs, replaceProcess)

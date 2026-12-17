@@ -3,6 +3,7 @@ package driver
 import crypto
 import os
 import path
+import progress
 import strings
 
 // Where the cache lives and how big it may grow.
@@ -332,6 +333,7 @@ method ensurePrecompiledRuntime(string preamble, string directory, map<string, s
 }
 
 method compileWithPrecompiledRuntime(string preamble, string body, string directory, string output, map<string, string> options): bool {
+    progressStep("Compiling", cCompiler(options) + " (cached runtime)")
     var rt = ensurePrecompiledRuntime(preamble, directory, options)
     if (rt["ok"] != "1") {
         return false

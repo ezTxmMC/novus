@@ -1,6 +1,7 @@
 package parser
 
 import lexer
+import progress
 
 // Token predicates and expectations used by all parser files.
 //
@@ -70,6 +71,7 @@ method expectIdent(array<string> tokens, integer p, string what): integer {
 }
 
 method fail(string message, string pos): integer {
+    progressAbort()
     eprintln "error: " + pos + ": " + message
     exit(1)
     return 0

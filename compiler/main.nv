@@ -1,6 +1,7 @@
 package main
 
 import driver
+import progress
 import tester
 import updater
 
@@ -80,14 +81,21 @@ method runBuildCommand(string command, array<string> arguments): integer {
     }
     if (command == "check") {
         var source = sourceFor(arguments)
-        generate(source, "check", hasSwitch(arguments, optionStart(arguments), "--offline"))
-        println "ok: ${source}"
+        var start = optionStart(arguments)
+        var checkOpts = {}
+        if (hasSwitch(arguments, start, "--quiet") || hasSwitch(arguments, start, "-q")) {
+            checkOpts["--quiet"] = "true"
+        }
+        progressBegin("Checking " + source, 3, false, checkOpts)
+        generate(source, "check", hasSwitch(arguments, start, "--offline"))
+        var summary = "ok: " + source + " in " + progressDuration(progressElapsed())
+        if (progressFinish(summary) == false) {
+            println "ok: ${source}"
+        }
         return 0
     }
     if (command == "build") {
-        var output = buildBinary(sourceFor(arguments), optionsFrom(arguments, optionStart(arguments)))
-        println "built ${output}"
-        return 0
+        return buildCommand(sourceFor(arguments), optionsFrom(arguments, optionStart(arguments)))
     }
     if (command == "run") {
         return runCommand(sourceFor(arguments), arguments)

@@ -7,6 +7,7 @@ import codegen
 import loader
 import nvh
 import manifest
+import progress
 import runtime
 
 // Compiling programs: C generation, invoking the C compiler, run.
@@ -83,17 +84,35 @@ method manifestSearchDir(string source, map<string, string> options): string {
     return path.dirname(source)
 }
 
+method loadedFilesLabel(map<string, string> deps): string {
+    var count = 0
+    for (key in deps) {
+        if (key.startsWith("file:")) {
+            count = count + 1
+        }
+    }
+    if (count == 1) {
+        return "1 file"
+    }
+    return count + " files"
+}
+
 method generateWithOptions(string source, string mode, map<string, string> options, map<string, string> deps): string {
     if (fileExists(source) == false) {
+        progressAbort()
         eprintln "novusc: cannot open '${source}'"
         exit(1)
     }
+    progressStep("Resolving", path.basename(source))
     var manifest = findManifest(manifestSearchDir(source, options))
     if (manifest != "") {
         deps["file:" + path.absolute(manifest)] = "1"
+        progressUpdateDetail(path.basename(manifest))
     }
     var modules = modulesFor(manifest, options.has("--offline"))
+    progressStep("Loading", path.basename(source))
     var decls = loadProgramApp(source, modules, deps, appOptionsFor(manifest, options))
+    progressUpdateDetail(loadedFilesLabel(deps))
     if (mode == "include" || mode == "check") {
         return generateProgram(decls, mode)
     }
@@ -102,15 +121,20 @@ method generateWithOptions(string source, string mode, map<string, string> optio
 
 method generateSplitWithOptions(string source, map<string, string> options, map<string, string> deps): map<string, string> {
     if (fileExists(source) == false) {
+        progressAbort()
         eprintln "novusc: cannot open '${source}'"
         exit(1)
     }
+    progressStep("Resolving", path.basename(source))
     var manifest = findManifest(manifestSearchDir(source, options))
     if (manifest != "") {
         deps["file:" + path.absolute(manifest)] = "1"
+        progressUpdateDetail(path.basename(manifest))
     }
     var modules = modulesFor(manifest, options.has("--offline"))
+    progressStep("Loading", path.basename(source))
     var decls = loadProgramApp(source, modules, deps, appOptionsFor(manifest, options))
+    progressUpdateDetail(loadedFilesLabel(deps))
     return generateProgramSplit(decls, "embed")
 }
 

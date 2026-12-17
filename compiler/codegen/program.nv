@@ -7,6 +7,7 @@ import codegen/index
 import codegen/order
 import codegen/typed
 import parser
+import progress
 import runtime
 
 // Whole-program generation: declarations are generated into parts, unreachable
@@ -24,15 +25,23 @@ method generateProgram(array<string> decls, string mode): string {
 // Same as generateProgram, returning {full, preamble, body, canPch} so the
 // run cache can precompile the runtime preamble once into a cached .o + .gch.
 method generateProgramSplit(array<string> decls, string mode): map<string, string> {
+    progressStep("Analyzing", "types & semantics")
     var prog = {}
     indexProgram(decls, prog)
     checkClasses(prog, decls)
     analyseWorkers(decls, prog)
+    if (mode != "check") {
+        progressStep("Codegen", decls.length() + " declarations")
+    }
     var parts = newProgramParts()
     for (d in decls) {
         genDeclaration(d, nodeHead(d), prog, parts)
     }
-    return assembleProgramSplit(prog, mode, parts)
+    var assembled = assembleProgramSplit(prog, mode, parts)
+    if (mode != "check") {
+        progressUpdateDetail(progressSize(assembled["full"].length()) + " C")
+    }
+    return assembled
 }
 
 method newProgramParts(): map<string, object> {

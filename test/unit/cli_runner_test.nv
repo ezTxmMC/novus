@@ -109,3 +109,42 @@ method testNovuscUpdateCommand() {
     test.assertEqual(("" + r2["stdout"]).trim(), "v2", "updated fetched version v2")
     os.removeAll(dir)
 }
+
+method testCliBuildProgressSteps() {
+    var bin = novuscBin()
+    var dir = test.tempDir("nv-progress-test")
+    var src = path.join(dir, "hello.nv")
+    var out = path.join(dir, "hello")
+    os.writeFile(src, "method main { println \"hi\" }\n")
+    // Non-TTY default: silent stderr, plain stdout
+    var silent = os.spawnWith(bin, ["build", src, "-o", out], {"cwd": dir})
+    test.assertEqual(silent["code"], 0, "default build exit 0")
+    test.assertEqual("" + silent["stderr"], "", "default non-TTY build has silent stderr")
+    test.assertContains("" + silent["stdout"], "built ", "default build prints built line")
+    // Forced progress: all 5 build steps reported on stderr
+    var prog = os.spawnWith(bin, ["build", src, "-o", out], {"cwd": dir, "env": {"NOVUS_PROGRESS": "1"}})
+    var errText = "" + prog["stderr"]
+    test.assertEqual(prog["code"], 0, "progress build exit 0")
+    test.assertContains(errText, "[1/5] Resolving", "progress shows Resolving")
+    test.assertContains(errText, "[2/5] Loading", "progress shows Loading")
+    test.assertContains(errText, "[3/5] Analyzing", "progress shows Analyzing")
+    test.assertContains(errText, "[4/5] Codegen", "progress shows Codegen")
+    test.assertContains(errText, "[5/5] Compiling", "progress shows Compiling")
+    test.assertContains(errText, "built ", "progress shows final summary")
+    // --quiet overrides NOVUS_PROGRESS=1
+    var quiet = os.spawnWith(bin, ["build", src, "-o", out, "--quiet"], {"cwd": dir, "env": {"NOVUS_PROGRESS": "1"}})
+    test.assertEqual(quiet["code"], 0, "quiet build exit 0")
+    test.assertEqual("" + quiet["stderr"], "", "--quiet suppresses progress output")
+    // check reports 3 steps
+    var chk = os.spawnWith(bin, ["check", src], {"cwd": dir, "env": {"NOVUS_PROGRESS": "1"}})
+    test.assertEqual(chk["code"], 0, "progress check exit 0")
+    test.assertContains("" + chk["stderr"], "[3/3] Analyzing", "progress check shows 3/3 Analyzing")
+    // Compile error marks failed step cleanly
+    var bad = path.join(dir, "bad.nv")
+    os.writeFile(bad, "method main { var x = ( }\n")
+    var fail = os.spawnWith(bin, ["build", bad, "-o", out], {"cwd": dir, "env": {"NOVUS_PROGRESS": "1"}})
+    test.assertEqual(fail["code"], 1, "broken build exits 1")
+    test.assertContains("" + fail["stderr"], "[FAIL]", "broken build marks failed step")
+    test.assertContains("" + fail["stderr"], "error:", "broken build keeps compiler error")
+    os.removeAll(dir)
+}

@@ -1,0 +1,192 @@
+package progress
+
+import os
+import term
+import thread
+
+// Live animated CLI progress indicator for novusc build/check/emit/run.
+// Spawns an OS spinner thread only on interactive TTYs; stays silent in
+// pipes/CI/tests unless NOVUS_PROGRESS=1 is explicitly set.
+
+private final POLL_MILLIS = 15
+private final FRAME_POLLS = 4
+private final COMPACT_DELAY_SEC = 0.06
+
+var progressActive = false
+var progressRunning = false
+var progressCompact = false
+var progressLiveTty = false
+var progressDrawn = false
+var progressTotal = 0
+var progressCurrent = 0
+var progressLabel = ""
+var progressDetail = ""
+var progressBuildStart = 0.0
+var progressStepStart = 0.0
+var progressDelaySec = 0.0
+var progressTask = 0
+
+method progressIsActive(): bool { return progressActive }
+
+method progressElapsed(): float {
+    if (progressBuildStart <= 0.0) { return 0.0 }
+    return os.monotonic() - progressBuildStart
+}
+
+method progressBegin(string title, integer totalSteps, bool compact, map<string, string> options) {
+    if (progressActive || progressShouldEnable(options) == false) { return }
+    var isTty = term.isTty()
+    var now = os.monotonic()
+    sync {
+        progressActive = true
+        progressRunning = isTty
+        progressCompact = compact
+        progressLiveTty = isTty
+        progressDrawn = false
+        progressTotal = totalSteps
+        progressCurrent = 0
+        progressLabel = ""
+        progressDetail = ""
+        progressBuildStart = now
+        progressStepStart = now
+        progressDelaySec = 0.0
+        if (compact) { progressDelaySec = COMPACT_DELAY_SEC }
+        progressTask = 0
+    }
+    if (compact == false && title != "") {
+        progressWriteMode(isTty, progressRenderHeader(title), title + "\n")
+    }
+    if (isTty) { progressTask = thread progressSpinnerLoop() }
+}
+
+method progressSpinnerLoop() {
+    var poll = 0
+    var tick = 0
+    while (true) {
+        var keepGoing = false
+        sync {
+            keepGoing = progressRunning
+            if (keepGoing && progressCurrent > 0 && poll % FRAME_POLLS == 0) {
+                var now = os.monotonic()
+                if (now - progressBuildStart >= progressDelaySec) {
+                    var line = progressClearSequence() + progressRenderActive(tick, progressCurrent, progressTotal, progressLabel, progressDetail, now - progressStepStart)
+                    progressWriteStderr(line)
+                    progressDrawn = true
+                    tick = tick + 1
+                }
+            }
+        }
+        if (keepGoing == false) { return }
+        poll = poll + 1
+        os.sleep(POLL_MILLIS)
+    }
+}
+
+method progressFinalizeCurrentStepLocked(float now) {
+    if (progressCurrent <= 0 || progressCompact) { return }
+    var elapsed = now - progressStepStart
+    var styled = progressClearSequence() + progressRenderDone(progressCurrent, progressTotal, progressLabel, progressDetail, elapsed) + "\n"
+    var plain = progressRenderPlainStep(progressCurrent, progressTotal, progressLabel, progressDetail, elapsed) + "\n"
+    progressWriteMode(progressLiveTty, styled, plain)
+    progressDrawn = false
+}
+
+method progressStep(string label, string detail) {
+    if (progressActive == false) { return }
+    var now = os.monotonic()
+    sync {
+        if (progressActive == false) { return }
+        if (progressCurrent > 0 && progressLabel == label) {
+            progressDetail = detail
+            return
+        }
+        progressFinalizeCurrentStepLocked(now)
+        progressCurrent = progressCurrent + 1
+        if (progressCurrent > progressTotal) { progressTotal = progressCurrent }
+        progressLabel = label
+        progressDetail = detail
+        progressStepStart = now
+        if (progressLiveTty && now - progressBuildStart >= progressDelaySec) {
+            var line = progressClearSequence() + progressRenderActive(0, progressCurrent, progressTotal, progressLabel, progressDetail, 0.0)
+            progressWriteStderr(line)
+            progressDrawn = true
+        }
+    }
+}
+
+method progressUpdateDetail(string detail) {
+    if (progressActive == false) { return }
+    sync { progressDetail = detail }
+}
+
+method progressLog(string text) {
+    if (text == "") { return }
+    var suffix = ""
+    if (text.endsWith("\n") == false) { suffix = "\n" }
+    if (progressActive == false) {
+        progressWriteStderr(text + suffix)
+        return
+    }
+    sync {
+        if (progressLiveTty && progressDrawn) {
+            progressWriteStderr(progressClearSequence())
+            progressDrawn = false
+        }
+        progressWriteStderr(text + suffix)
+    }
+}
+
+method progressStopThread() {
+    var task = 0
+    sync {
+        progressRunning = false
+        task = progressTask
+        progressTask = 0
+    }
+    if (task != 0) { await task }
+}
+
+method progressFinish(string summaryLine): bool {
+    if (progressActive == false) { return false }
+    var now = os.monotonic()
+    progressStopThread()
+    sync {
+        progressFinalizeCurrentStepLocked(now)
+        if (progressCompact && progressDrawn) {
+            progressWriteStderr(progressClearSequence())
+            progressDrawn = false
+        }
+        if (progressCompact == false && summaryLine != "") {
+            progressWriteMode(progressLiveTty, progressRenderSummary(summaryLine), summaryLine + "\n")
+        }
+        progressActive = false
+    }
+    return true
+}
+
+method progressClear() {
+    if (progressActive == false) { return }
+    progressStopThread()
+    sync {
+        if (progressLiveTty && progressDrawn) { progressWriteStderr(progressClearSequence()) }
+        progressDrawn = false
+        progressActive = false
+    }
+}
+
+method progressAbort() {
+    if (progressActive == false) { return }
+    var now = os.monotonic()
+    progressStopThread()
+    sync {
+        if (progressCurrent > 0) {
+            var elapsed = now - progressStepStart
+            var styled = progressClearSequence() + progressRenderFail(progressCurrent, progressTotal, progressLabel, progressDetail, elapsed) + "\n"
+            var plain = ""
+            if (progressCompact == false) { plain = "  [FAIL] " + progressLabel + " (" + progressDetail + ")\n" }
+            progressWriteMode(progressLiveTty, styled, plain)
+        }
+        progressDrawn = false
+        progressActive = false
+    }
+}

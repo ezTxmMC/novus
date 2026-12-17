@@ -47,6 +47,7 @@ method printUsage() {
     println "  --cache           take the executable from the 'run' cache (not with --keep-c, --no-runtime)"
     println "  --offline         do not fetch missing dependencies"
     println "  --no-runtime      #include \"novus_rt.h\" instead of embedding it"
+    println "  --quiet, -q       suppress interactive build progress animation (also $NOVUS_QUIET=1)"
     println ""
     println "nvh native app options (run, build, emit):"
     println "  --window, --app   build/run .nvh as a standalone native desktop/mobile window executable"
@@ -87,7 +88,7 @@ method optionsFrom(array<string> arguments, integer from): map<string, string> {
             i = i + 2
             continue
         }
-        if (a == "--keep-c" || a == "--no-runtime" || a == "--cache" || a == "--offline" || a == "--window" || a == "--app" || a == "--serve" || a == "--devtools" || a == "--fallback") {
+        if (a == "--keep-c" || a == "--no-runtime" || a == "--cache" || a == "--offline" || a == "--window" || a == "--app" || a == "--serve" || a == "--devtools" || a == "--fallback" || a == "--quiet" || a == "-q") {
             options[a] = "true"
             i = i + 1
             continue

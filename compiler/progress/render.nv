@@ -1,0 +1,54 @@
+package progress
+
+import strings
+import term
+
+// Styled ANSI and plain-text line renderers for CLI build steps.
+
+private final LABEL_WIDTH = 10
+private final DETAIL_WIDTH = 22
+private final DONE_DETAIL_WIDTH = 38
+
+method progressRenderHeader(string title): string {
+    return "  " + term.cyan(progressGlyph("◆", "*")) + " " + term.bold(title) + "\n"
+}
+
+method progressRenderActive(integer tick, integer stepIndex, integer totalSteps, string label, string detail, float stepElapsed): string {
+    var spin = term.cyan(progressSpinnerFrame(tick))
+    var badge = term.gray("[" + stepIndex + "/" + totalSteps + "]")
+    var name = term.bold(strings.padRight(label, LABEL_WIDTH))
+    var bar = progressBar(stepIndex, totalSteps, stepElapsed)
+    var info = term.dim(strings.padRight(progressTruncate(detail, DETAIL_WIDTH), DETAIL_WIDTH))
+    var clock = term.gray(strings.padLeft(progressDuration(stepElapsed), 7))
+    return "  " + spin + " " + badge + " " + name + " " + bar + "  " + info + " " + clock
+}
+
+method progressRenderDone(integer stepIndex, integer totalSteps, string label, string detail, float stepElapsed): string {
+    var mark = term.green(progressGlyph("✓", "+"))
+    var badge = term.gray("[" + stepIndex + "/" + totalSteps + "]")
+    var name = term.bold(strings.padRight(label, LABEL_WIDTH))
+    var info = term.dim(strings.padRight(progressTruncate(detail, DONE_DETAIL_WIDTH), DONE_DETAIL_WIDTH))
+    var clock = term.gray(strings.padLeft(progressDuration(stepElapsed), 7))
+    return "  " + mark + " " + badge + " " + name + " " + info + " " + clock
+}
+
+method progressRenderFail(integer stepIndex, integer totalSteps, string label, string detail, float stepElapsed): string {
+    var mark = term.red(progressGlyph("✗", "x"))
+    var badge = term.gray("[" + stepIndex + "/" + totalSteps + "]")
+    var name = term.red(strings.padRight(label, LABEL_WIDTH))
+    var info = term.dim(strings.padRight(progressTruncate(detail, DONE_DETAIL_WIDTH), DONE_DETAIL_WIDTH))
+    var clock = term.gray(strings.padLeft(progressDuration(stepElapsed), 7))
+    return "  " + mark + " " + badge + " " + name + " " + info + " " + clock
+}
+
+method progressRenderPlainStep(integer stepIndex, integer totalSteps, string label, string detail, float stepElapsed): string {
+    var text = "  [" + stepIndex + "/" + totalSteps + "] " + label
+    if (detail != "") {
+        text = text + " (" + detail + ")"
+    }
+    return text + " " + progressDuration(stepElapsed)
+}
+
+method progressRenderSummary(string summaryLine): string {
+    return "\n  " + term.green(progressGlyph("✓", "+")) + " " + term.bold(summaryLine) + "\n"
+}

@@ -1,0 +1,146 @@
+package progress
+
+import io
+import math
+import os
+import strings
+import term
+
+// Terminal detection, glyph selection, progress bar math, duration/size formatting.
+
+private final CLEAR_LINE = chr(13) + chr(27) + "[2K"
+private final UNICODE_SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+private final ASCII_SPINNER = ["|", "/", "-", "\\"]
+private final BAR_WIDTH = 14
+
+method progressClearSequence(): string {
+    return CLEAR_LINE
+}
+
+method progressWriteStderr(string text) {
+    io.writeErr(text)
+    io.flush()
+}
+
+method progressWriteMode(bool liveTty, string styled, string plain) {
+    if (liveTty) {
+        progressWriteStderr(styled)
+        return
+    }
+    progressWriteStderr(plain)
+}
+
+method progressShouldEnable(map<string, string> options): bool {
+    if (options.has("--quiet") || options.has("-q")) {
+        return false
+    }
+    if (os.env("NOVUS_QUIET") == "1" || os.env("NOVUS_PROGRESS") == "0") {
+        return false
+    }
+    var forced = os.env("NOVUS_PROGRESS")
+    if (forced == "1" || forced == "always") {
+        return true
+    }
+    if (os.env("TERM") == "dumb" || os.env("CI") != "") {
+        return false
+    }
+    return term.isTty()
+}
+
+method progressUseUnicode(): bool {
+    if (os.env("NOVUS_ASCII") == "1") {
+        return false
+    }
+    if (platform() != "windows") {
+        return true
+    }
+    return os.env("WT_SESSION") != "" || os.env("TERM_PROGRAM") != "" || os.env("ConEmuANSI") == "ON"
+}
+
+method progressGlyph(string unicodeGlyph, string asciiGlyph): string {
+    if (progressUseUnicode()) {
+        return unicodeGlyph
+    }
+    return asciiGlyph
+}
+
+method progressSpinnerFrame(integer tick): string {
+    if (progressUseUnicode()) {
+        return UNICODE_SPINNER[tick % UNICODE_SPINNER.length()]
+    }
+    return ASCII_SPINNER[tick % ASCII_SPINNER.length()]
+}
+
+method progressDuration(float seconds): string {
+    if (seconds < 0.0) {
+        return "0 ms"
+    }
+    if (seconds < 1.0) {
+        return parseInt("" + math.round(seconds * 1000.0)) + " ms"
+    }
+    if (seconds < 60.0) {
+        var hundredths = parseInt("" + math.round(seconds * 100.0))
+        var frac = hundredths % 100
+        var fracText = "" + frac
+        if (frac < 10) {
+            fracText = "0" + fracText
+        }
+        return (hundredths / 100) + "." + fracText + "s"
+    }
+    var totalSec = parseInt("" + math.floor(seconds))
+    return (totalSec / 60) + "m " + (totalSec % 60) + "s"
+}
+
+method progressSize(integer bytes): string {
+    if (bytes < 0) {
+        return ""
+    }
+    if (bytes < 1024) {
+        return bytes + " B"
+    }
+    if (bytes < 1048576) {
+        return ((bytes + 512) / 1024) + " KB"
+    }
+    var tenths = (bytes * 10 + 524288) / 1048576
+    return (tenths / 10) + "." + (tenths % 10) + " MB"
+}
+
+method progressFillCount(integer stepIndex, integer totalSteps, float stepElapsed): integer {
+    if (totalSteps <= 0) {
+        return 0
+    }
+    var base = (stepIndex - 1) * 1.0 / (totalSteps * 1.0)
+    var creep = 0.0
+    if (stepElapsed > 0.0) {
+        creep = (stepElapsed / (stepElapsed + 0.35)) * 0.92 / (totalSteps * 1.0)
+    }
+    var ratio = base + creep
+    if (ratio > 0.98) {
+        ratio = 0.98
+    }
+    var filled = parseInt("" + math.round(ratio * (BAR_WIDTH * 1.0)))
+    if (filled < 1 && stepIndex > 0) {
+        filled = 1
+    }
+    if (filled > BAR_WIDTH) {
+        filled = BAR_WIDTH
+    }
+    return filled
+}
+
+method progressBar(integer stepIndex, integer totalSteps, float stepElapsed): string {
+    var filled = progressFillCount(stepIndex, totalSteps, stepElapsed)
+    var fillChar = progressGlyph("━", "#")
+    var emptyChar = progressGlyph("░", ".")
+    return term.cyan(strings.repeat(fillChar, filled)) + term.gray(strings.repeat(emptyChar, BAR_WIDTH - filled))
+}
+
+method progressTruncate(string text, integer maxLen): string {
+    if (text.length() <= maxLen) {
+        return text
+    }
+    if (maxLen <= 3) {
+        return text.substring(0, maxLen)
+    }
+    return "..." + text.substring(text.length() - (maxLen - 3), text.length())
+}

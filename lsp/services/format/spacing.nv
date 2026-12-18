@@ -59,7 +59,7 @@ define class SpacingRules {
             return FORMAT_ONE_SPACE
         }
         if (this.roles.imports[index] && this.isBrace(left) == false && this.isBrace(right) == false) {
-            return this.importGap(left)
+            return this.importGap(left, right)
         }
         var braced = this.braces.gapAt(left, right, index)
         if (braced != FORMAT_NO_OPINION) {
@@ -76,8 +76,8 @@ define class SpacingRules {
         return token.kind == TokenKind.Punct && (token.text == "{" || token.text == "}")
     }
 
-    method importGap(Token left): string {
-        if (left.isKeyword("import")) {
+    method importGap(Token left, Token right): string {
+        if (left.isKeyword("import") || left.kind == TokenKind.String || right.kind == TokenKind.String) {
             return FORMAT_ONE_SPACE
         }
         return FORMAT_NO_GAP

@@ -1,0 +1,198 @@
+package cembed
+
+import base/maybe
+import path
+
+private final CEMBED_DECL_MODIFIERS = [
+    "static", "inline", "extern", "const", "volatile", "unsigned", "signed",
+    "long", "short", "constexpr", "register", "mutable", "__global__", "__device__", "__host__", "__shared__", "auto"
+]
+
+method cembedDirOf(string filePath): string {
+    if (filePath == "") { return "" }
+    return path.dirname(filePath)
+}
+
+method cembedMatchPair(array<CembedToken> tokens, integer openIdx, string openCh, string closeCh): integer {
+    var depth = 0
+    var i = openIdx
+    while (i < tokens.length()) {
+        if (tokens[i].isPunct(openCh)) { depth = depth + 1 }
+        if (tokens[i].isPunct(closeCh)) {
+            depth = depth - 1
+            if (depth == 0) { return i }
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+method cembedTokensText(array<CembedToken> tokens, integer from, integer to): string {
+    var parts = []
+    var i = from
+    while (i < to) {
+        if (tokens[i].kind != CEMBED_TOK_COMMENT) { parts.append(tokens[i].text) }
+        i = i + 1
+    }
+    return parts.join(" ").replace(" :: ", "::").replace(" * ", "* ").replace(" < ", "<").replace(" >", ">")
+}
+
+method cembedJoinParamTokens(array<CembedToken> tokens, integer from, integer to): array<string> {
+    var params = []
+    var cur = []
+    var depth = 0
+    var i = from
+    while (i < to) {
+        var tok = tokens[i]
+        if (tok.isPunct("(") || tok.isPunct("<") || tok.isPunct("[")) { depth = depth + 1 }
+        if (tok.isPunct(")") || tok.isPunct(">") || tok.isPunct("]")) { depth = depth - 1 }
+        if (tok.isPunct(",") && depth == 0) {
+            var piece = cur.join(" ").trim()
+            if (piece != "") { params.append(piece) }
+            cur = []
+            i = i + 1
+            continue
+        }
+        if (tok.kind != CEMBED_TOK_COMMENT) { cur.append(tok.text) }
+        i = i + 1
+    }
+    var last = cur.join(" ").trim()
+    if (last != "" && last != "void") { params.append(last) }
+    return params
+}
+
+method cembedBaseTypeName(string typeText): string {
+    var cleaned = typeText.replace("*", " ").replace("&", " ").replace("const ", " ").replace("struct ", " ").replace("class ", " ").trim()
+    var angle = cleaned.indexOf("<")
+    if (angle > 0) { cleaned = cleaned.substring(0, angle).trim() }
+    var pieces = cleaned.split(" ")
+    if (pieces.length() == 0) { return "" }
+    return pieces[pieces.length() - 1].trim()
+}
+
+method cembedCollectEnumValues(array<CembedToken> tokens, integer from, integer to, CembedScope scope) {
+    var expectName = true
+    var i = from
+    while (i < to) {
+        if (tokens[i].isPunct(",")) { expectName = true; i = i + 1; continue }
+        if (expectName && tokens[i].kind == CEMBED_TOK_IDENT) {
+            scope.locals.append(CembedSymbol(tokens[i].text, "enum", "enum " + tokens[i].text, [], "enum", scope.sourcePath, tokens[i].span()))
+            expectName = false
+        }
+        i = i + 1
+    }
+}
+
+method cembedCollectStructFields(string ownerName, array<CembedToken> tokens, integer from, integer to, CembedScope scope) {
+    var members = []
+    var stmtStart = from
+    var i = from
+    while (i < to) {
+        if (tokens[i].isPunct(";")) {
+            var nameIdx = i - 1
+            while (nameIdx >= stmtStart && tokens[nameIdx].kind != CEMBED_TOK_IDENT) { nameIdx = nameIdx - 1 }
+            if (nameIdx > stmtStart) {
+                var typeText = cembedTokensText(tokens, stmtStart, nameIdx)
+                var fieldTok = tokens[nameIdx]
+                members.append(CembedSymbol(fieldTok.text, "field", typeText + " " + fieldTok.text, [], cembedBaseTypeName(typeText), scope.sourcePath, fieldTok.span()))
+            }
+            stmtStart = i + 1
+        }
+        i = i + 1
+    }
+    scope.structMembers[ownerName] = members
+}
+
+method cembedScanTypedefSymbol(array<CembedToken> tokens, integer idx, CembedScope scope): integer {
+    var i = idx + 1
+    var lastIdent = -1
+    while (i < tokens.length() && tokens[i].isPunct(";") == false) {
+        if (tokens[i].isPunct("{")) {
+            var close = cembedMatchPair(tokens, i, "{", "}")
+            if (close < 0) { return i + 1 }
+            i = close + 1
+            continue
+        }
+        if (tokens[i].kind == CEMBED_TOK_IDENT) { lastIdent = i }
+        i = i + 1
+    }
+    if (lastIdent > idx) {
+        var aliasTok = tokens[lastIdent]
+        var sig = cembedTokensText(tokens, idx, i)
+        scope.locals.append(CembedSymbol(aliasTok.text, "type", sig, [], aliasTok.text, scope.sourcePath, aliasTok.span()))
+    }
+    return i + 1
+}
+
+method cembedLooksLikeDeclStart(array<CembedToken> tokens, integer idx, CembedScope scope): bool {
+    if (idx > 0) {
+        var prev = tokens[idx - 1]
+        if (prev.isPunct(";") == false && prev.isPunct("{") == false && prev.isPunct("}") == false && prev.kind != CEMBED_TOK_COMMENT && prev.kind != CEMBED_TOK_HEADER) {
+            return false
+        }
+    }
+    var word = tokens[idx].text
+    if (CEMBED_DECL_MODIFIERS.contains(word) || cembedIsTypeName(word, scope.isCpp)) { return true }
+    if (scope.isCpp && word == "std" && idx + 1 < tokens.length() && tokens[idx + 1].isPunct("::")) { return true }
+    if (scope.structMembers.has(word)) { return true }
+    var local = scope.findLocal(word)
+    if (isSome(local) && (local.kind == "struct" || local.kind == "class" || local.kind == "type" || local.kind == "enum")) { return true }
+    return word.endsWith("_t") || word.endsWith("Kind")
+}
+
+method cembedScanDeclSymbol(array<CembedToken> tokens, integer idx, CembedScope scope): integer {
+    var i = idx
+    var nameIdx = -1
+    while (i < tokens.length()) {
+        var tok = tokens[i]
+        if (tok.isPunct(";") || tok.isPunct("=") || tok.isPunct("{") || tok.isPunct(")")) { break }
+        if (tok.isPunct("<")) {
+            var closeAngle = cembedMatchPair(tokens, i, "<", ">")
+            if (closeAngle > i) { i = closeAngle + 1; continue }
+        }
+        if (tok.isPunct("(") && nameIdx > idx) { return cembedRecordFunction(tokens, idx, nameIdx, i, scope) }
+        if (tok.kind == CEMBED_TOK_IDENT && CEMBED_DECL_MODIFIERS.contains(tok.text) == false) { nameIdx = i }
+        i = i + 1
+    }
+    if (nameIdx > idx && i < tokens.length() && (tokens[i].isPunct(";") || tokens[i].isPunct("="))) {
+        var varTok = tokens[nameIdx]
+        var typeText = cembedTokensText(tokens, idx, nameIdx)
+        var baseType = cembedBaseTypeName(typeText)
+        scope.locals.append(CembedSymbol(varTok.text, "variable", typeText + " " + varTok.text, [], baseType, scope.sourcePath, varTok.span()))
+        scope.varTypes[varTok.text] = baseType
+        return i + 1
+    }
+    return idx + 1
+}
+
+method cembedRecordFunction(array<CembedToken> tokens, integer startIdx, integer nameIdx, integer openParen, CembedScope scope): integer {
+    var closeParen = cembedMatchPair(tokens, openParen, "(", ")")
+    if (closeParen < 0) { return openParen + 1 }
+    var fnTok = tokens[nameIdx]
+    var retType = cembedTokensText(tokens, startIdx, nameIdx)
+    var params = cembedJoinParamTokens(tokens, openParen + 1, closeParen)
+    var sig = retType + " " + fnTok.text + "(" + params.join(", ") + ")"
+    scope.locals.append(CembedSymbol(fnTok.text, "function", sig, params, cembedBaseTypeName(retType), scope.sourcePath, fnTok.span()))
+    cembedScanParamVars(tokens, openParen + 1, closeParen, scope)
+    return closeParen + 1
+}
+
+method cembedScanParamVars(array<CembedToken> tokens, integer from, integer to, CembedScope scope) {
+    var segStart = from
+    var i = from
+    while (i <= to) {
+        if (i == to || tokens[i].isPunct(",")) {
+            var nameIdx = i - 1
+            while (nameIdx >= segStart && tokens[nameIdx].kind != CEMBED_TOK_IDENT) { nameIdx = nameIdx - 1 }
+            if (nameIdx > segStart) {
+                var pTok = tokens[nameIdx]
+                var pType = cembedTokensText(tokens, segStart, nameIdx)
+                var baseType = cembedBaseTypeName(pType)
+                scope.locals.append(CembedSymbol(pTok.text, "parameter", pType + " " + pTok.text, [], baseType, scope.sourcePath, pTok.span()))
+                scope.varTypes[pTok.text] = baseType
+            }
+            segStart = i + 1
+        }
+        i = i + 1
+    }
+}

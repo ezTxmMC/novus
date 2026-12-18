@@ -8,6 +8,7 @@ import projects/closure
 import projects/workspace
 import semantics/semantic
 import semantics/targets
+import services/cembed
 import syntax/outline
 
 private final NAVIGATION_HIGHLIGHT_READ = 2
@@ -131,7 +132,7 @@ define class ReferenceFinder {
     method highlights(FileContext context, integer offset): array<HighlightEntry> {
         var target = this.targetAt(context, offset)
         if (isNone(target)) {
-            return []
+            return cembedHighlights(context, offset)
         }
         var entries = []
         var tokens = context.syntax.tokens

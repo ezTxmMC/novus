@@ -3,6 +3,7 @@ package hover
 import base/maybe
 import base/model
 import projects/workspace
+import services/cembed
 
 // Hover: what the identifier under the cursor stands for (`SymbolHover`), then keywords, built-ins and imports
 // (`WordHover`). A manifest has no closure file and gets nothing. The symbol hover leaves import statements alone.
@@ -18,6 +19,10 @@ define class HoverEngine {
     method hover(FileContext context, integer offset): HoverInfo {
         if (isNone(context.closureFile)) {
             return nothing()
+        }
+        var cembedInfo = cembedHover(context, offset)
+        if (isSome(cembedInfo)) {
+            return cembedInfo
         }
         var nativeInfo = hoverNative(context, offset)
         if (isSome(nativeInfo)) {

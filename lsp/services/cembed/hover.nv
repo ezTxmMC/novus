@@ -1,0 +1,189 @@
+package cembed
+
+import base/maybe
+import base/model
+import base/text
+import path
+import projects/native
+import projects/workspace
+
+method cembedItemFromLocal(CembedSymbol sym, Span span): CompletionItem {
+    var kind = CompletionKind.Variable
+    if (sym.kind == "function") { kind = CompletionKind.Function }
+    if (sym.kind == "struct" || sym.kind == "class" || sym.kind == "union" || sym.kind == "type") { kind = CompletionKind.Class }
+    if (sym.kind == "enum") { kind = CompletionKind.EnumMember }
+    if (sym.kind == "constant") { kind = CompletionKind.Constant }
+    var item = CompletionItem(sym.name, kind, sym.signature, "", sym.name, false, "00_" + sym.name.toLower())
+    item.replaceSpan = span
+    if (sym.kind == "function") { cembedApplyCallItem(item, sym.params.length()) }
+    return item
+}
+
+method cembedItemFromNative(NativeSymbol sym, Span span, string bucket): CompletionItem {
+    var kind = CompletionKind.Constant
+    if (sym.isFunction()) { kind = CompletionKind.Function }
+    if (sym.isEnumMember()) { kind = CompletionKind.EnumMember }
+    var item = CompletionItem(sym.name, kind, sym.signature, "", sym.name, false, bucket + sym.name.toLower())
+    item.replaceSpan = span
+    if (sym.headerPath != "") { item.labelDescription = path.basename(sym.headerPath) }
+    if (sym.isFunction()) { cembedApplyCallItem(item, sym.params.length()) }
+    return item
+}
+
+method cembedItemFromBuiltin(CembedBuiltinInfo info, Span span, string bucket): CompletionItem {
+    var kind = CompletionKind.Function
+    if (info.kind == "constant") { kind = CompletionKind.Constant }
+    if (info.kind == "type") { kind = CompletionKind.Class }
+    if (info.kind == "variable") { kind = CompletionKind.Variable }
+    if (info.kind == "field") { kind = CompletionKind.Field }
+    if (info.kind == "keyword") { kind = CompletionKind.Keyword }
+    if (info.kind == "namespace") { kind = CompletionKind.Module }
+    var item = CompletionItem(info.name, kind, info.signature, info.doc, info.name, false, bucket + info.name.toLower())
+    item.replaceSpan = span
+    if (info.kind == "function") { cembedApplyCallItem(item, info.params.length()) }
+    return item
+}
+
+method cembedHover(FileContext context, integer offset): HoverInfo {
+    var opener = cembedBlockKeywordAt(context, offset)
+    if (isSome(opener)) { return cembedHoverBlockOpener(opener) }
+    var block = cembedBlockAt(context, offset)
+    if (isNone(block) || block.isDollarSpanAt(offset)) { return nothing() }
+    var tokens = cembedLex(block)
+    var idx = cembedTokenAt(tokens, offset)
+    if (idx < 0) { return nothing() }
+    var tok = tokens[idx]
+    var scope = cembedCollectScope(context, block)
+    if (tok.kind == CEMBED_TOK_HEADER) { return cembedHoverHeader(tok, scope) }
+    if (tok.kind == CEMBED_TOK_DIRECTIVE) {
+        var doc = cembedDirectiveDoc(tok.text)
+        if (doc == "") { return nothing() }
+        return HoverInfo("```" + block.lang + "\n" + tok.text + "\n```\n\n" + doc, tok.span())
+    }
+    if (tok.kind != CEMBED_TOK_IDENT) { return nothing() }
+    return cembedHoverIdent(block, tokens, idx, scope)
+}
+
+method cembedHoverBlockOpener(CembedBlock block): HoverInfo {
+    var span = Span(block.blockStart, block.keywordEnd)
+    if (block.isCpp) {
+        return HoverInfo("```novus\ncpp { ... }\n```\n\nEmbedded **C++17 / HIP** block compiled inline (automatically enables C++ compilation). Inside methods, `$name` accesses a Novus variable as `nv` (`$$` is a literal `$`).", span)
+    }
+    return HoverInfo("```novus\nc { ... }\n```\n\nEmbedded **C11** block compiled inline. Inside methods, `$name` accesses a Novus variable as `nv` (`$$` is a literal `$`).", span)
+}
+
+method cembedHoverHeader(CembedToken tok, CembedScope scope): HoverInfo {
+    var lang = "c"
+    if (scope.isCpp) { lang = "cpp" }
+    var resolved = nativeResolveHeader(tok.text, cembedDirOf(scope.sourcePath), scope.searchDirs)
+    if (resolved == "") { return HoverInfo("```" + lang + "\n#include " + tok.text + "\n```\n\nHeader `" + tok.text + "` not found on include paths.", tok.span()) }
+    var syms = nativeSymbolsForHeaders([tok.text], scope.sourcePath, scope.searchDirs)
+    return HoverInfo("```" + lang + "\n#include " + tok.text + "\n```\n\nResolved to `" + resolved + "` (" + syms.length() + " symbols).", tok.span())
+}
+
+method cembedHoverIdent(CembedBlock block, array<CembedToken> tokens, integer idx, CembedScope scope): HoverInfo {
+    var tok = tokens[idx]
+    var word = tok.text
+    var lang = block.lang
+    if (block.isCpp && idx >= 2 && tokens[idx - 1].isPunct("::") && tokens[idx - 2].text == "std") {
+        var stdItem = cembedFindStdCpp(word)
+        if (isSome(stdItem)) { return HoverInfo("```cpp\n" + stdItem.signature + "\n```\n\n" + stdItem.doc, tok.span()) }
+    }
+    if (idx >= 2 && (tokens[idx - 1].isPunct(".") || tokens[idx - 1].isPunct("->"))) {
+        var recvType = scope.typeOfVar(tokens[idx - 2].text)
+        if (recvType == "") { recvType = tokens[idx - 2].text }
+        for (member in scope.membersOf(recvType)) {
+            if (member.name == word) { return HoverInfo("```" + lang + "\n" + member.signature + "\n```\n\nMember of `" + recvType + "`.", tok.span()) }
+        }
+        for (bm in cembedBuiltinMembers(recvType)) {
+            if (bm.name == word) { return HoverInfo("```" + lang + "\n" + bm.signature + "\n```\n\n" + bm.doc, tok.span()) }
+        }
+    }
+    var local = scope.findLocal(word)
+    if (isSome(local)) { return HoverInfo("```" + lang + "\n" + local.signature + "\n```\n\nDeclared in embedded `" + lang + " { }` block.", tok.span()) }
+    var hsym = scope.findHeaderSymbol(word)
+    if (isSome(hsym)) {
+        var fromNote = "Native header symbol."
+        if (hsym.headerPath != "") { fromNote = "Native `" + lang + "` symbol from `" + path.basename(hsym.headerPath) + "`." }
+        return HoverInfo("```" + lang + "\n" + hsym.signature + "\n```\n\n" + fromNote, tok.span())
+    }
+    var builtin = cembedFindBuiltin(word, block.isCpp)
+    if (isSome(builtin)) { return HoverInfo("```" + lang + "\n" + builtin.signature + "\n```\n\n" + builtin.doc, tok.span()) }
+    if (cembedIsTypeName(word, block.isCpp)) { return HoverInfo("```" + lang + "\n" + word + "\n```\n\nBuilt-in `" + lang + "` type.", tok.span()) }
+    if (cembedIsKeyword(word, block.isCpp)) { return HoverInfo("```" + lang + "\n" + word + "\n```\n\n`" + lang + "` keyword.", tok.span()) }
+    return nothing()
+}
+
+method cembedSignatureHelp(FileContext context, integer offset): SignatureHelp {
+    var block = cembedBlockAt(context, offset)
+    if (isNone(block)) { return nothing() }
+    var tokens = cembedLex(block)
+    var callInfo = cembedFindCallSite(tokens, offset)
+    if (callInfo.length() < 2) { return nothing() }
+    var openIdx = callInfo[0]
+    var activeArg = callInfo[1]
+    if (openIdx <= 0 || tokens[openIdx - 1].kind != CEMBED_TOK_IDENT) { return nothing() }
+    var callee = tokens[openIdx - 1].text
+    var scope = cembedCollectScope(context, block)
+    var info = cembedSignatureFor(block, tokens, openIdx - 1, callee, scope)
+    if (isNone(info)) { return nothing() }
+    var activeParam = activeArg
+    if (info.parameters.length() > 0 && activeParam >= info.parameters.length()) {
+        activeParam = info.parameters.length() - 1
+    }
+    return SignatureHelp([info], 0, activeParam)
+}
+
+method cembedFindCallSite(array<CembedToken> tokens, integer offset): array<integer> {
+    var depth = 0
+    var commas = 0
+    var i = cembedLastTokenBefore(tokens, offset)
+    while (i >= 0) {
+        var tok = tokens[i]
+        if (tok.isPunct(")") || tok.isPunct("]") || tok.isPunct("}")) { depth = depth + 1; i = i - 1; continue }
+        if (tok.isPunct("(")) {
+            if (depth == 0) {
+                if (i > 0 && tokens[i - 1].kind == CEMBED_TOK_IDENT && cembedIsKeyword(tokens[i - 1].text, false) == false) {
+                    return [i, commas]
+                }
+                commas = 0
+                i = i - 1
+                continue
+            }
+            depth = depth - 1
+            i = i - 1
+            continue
+        }
+        if (tok.isPunct("[") || tok.isPunct("{")) {
+            if (depth == 0) { return [] }
+            depth = depth - 1
+            i = i - 1
+            continue
+        }
+        if (tok.isPunct(",") && depth == 0) { commas = commas + 1 }
+        i = i - 1
+    }
+    return []
+}
+
+method cembedSignatureFor(CembedBlock block, array<CembedToken> tokens, integer nameIdx, string callee, CembedScope scope): SignatureInfo {
+    if (block.isCpp && nameIdx >= 2 && tokens[nameIdx - 1].isPunct("::") && tokens[nameIdx - 2].text == "std") {
+        var stdItem = cembedFindStdCpp(callee)
+        if (isSome(stdItem) && stdItem.kind == "function") { return SignatureInfo(stdItem.signature, stdItem.params, stdItem.doc) }
+    }
+    var local = scope.findLocal(callee)
+    if (isSome(local) && local.kind == "function") {
+        return SignatureInfo(local.signature, local.params, "Declared in embedded `" + block.lang + " { }` block.")
+    }
+    var hsym = scope.findHeaderSymbol(callee)
+    if (isSome(hsym) && hsym.isFunction()) {
+        var doc = "Native `" + block.lang + "` function"
+        if (hsym.headerPath != "") { doc = doc + " from `" + path.basename(hsym.headerPath) + "`" }
+        return SignatureInfo(hsym.signature, hsym.params, doc)
+    }
+    var builtin = cembedFindBuiltin(callee, block.isCpp)
+    if (isSome(builtin) && builtin.kind == "function") {
+        return SignatureInfo(builtin.signature, builtin.params, builtin.doc)
+    }
+    return nothing()
+}

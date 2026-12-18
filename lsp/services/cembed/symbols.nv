@@ -1,0 +1,181 @@
+package cembed
+
+import base/maybe
+import base/text
+import projects/native
+import projects/workspace
+
+define class CembedInclude {
+    string rawHeader
+    string resolvedPath
+    Span span
+
+    construct(string rawHeader, string resolvedPath, Span span) {
+        this.rawHeader = rawHeader
+        this.resolvedPath = resolvedPath
+        this.span = span
+    }
+}
+
+define class CembedSymbol {
+    string name
+    string kind
+    string signature
+    array<string> params
+    string typeName
+    string filePath
+    Span span
+
+    construct(string name, string kind, string signature, array<string> params, string typeName, string filePath, Span span) {
+        this.name = name
+        this.kind = kind
+        this.signature = signature
+        this.params = params
+        this.typeName = typeName
+        this.filePath = filePath
+        this.span = span
+    }
+}
+
+define class CembedScope {
+    bool isCpp
+    string sourcePath
+    array<string> searchDirs
+    array<CembedInclude> includes
+    array<CembedSymbol> locals
+    array<NativeSymbol> headerSymbols
+    map<string, array<CembedSymbol>> structMembers
+    map<string, string> varTypes
+
+    construct(bool isCpp, string sourcePath, array<string> searchDirs) {
+        this.isCpp = isCpp
+        this.sourcePath = sourcePath
+        this.searchDirs = searchDirs
+        this.includes = []
+        this.locals = []
+        this.headerSymbols = []
+        this.structMembers = {}
+        this.varTypes = {}
+    }
+
+    method findLocal(string name): CembedSymbol {
+        var i = this.locals.length() - 1
+        while (i >= 0) {
+            if (this.locals[i].name == name) { return this.locals[i] }
+            i = i - 1
+        }
+        return nothing()
+    }
+
+    method findHeaderSymbol(string name): NativeSymbol {
+        for (sym in this.headerSymbols) {
+            if (sym.name == name) { return sym }
+        }
+        return nothing()
+    }
+
+    method typeOfVar(string name): string {
+        if (this.varTypes.has(name)) { return this.varTypes[name] }
+        return ""
+    }
+
+    method membersOf(string typeName): array<CembedSymbol> {
+        if (this.structMembers.has(typeName)) { return this.structMembers[typeName] }
+        return []
+    }
+}
+
+method cembedCollectScope(FileContext context, CembedBlock target): CembedScope {
+    var sourcePath = cembedSourcePath(context)
+    var searchDirs = cembedSearchDirs(context, target.isCpp)
+    var scope = CembedScope(target.isCpp, sourcePath, searchDirs)
+    var rawHeaders = []
+    for (imp in context.syntax.nativeImports) {
+        if (rawHeaders.contains(imp.header) == false) { rawHeaders.append(imp.header) }
+    }
+    for (block in cembedBlocksOf(context)) {
+        if (block.inMethod == false && block.blockStart != target.blockStart) {
+            cembedScanBlockSymbols(block, scope, rawHeaders)
+        }
+    }
+    cembedScanBlockSymbols(target, scope, rawHeaders)
+    scope.headerSymbols = nativeSymbolsForHeaders(rawHeaders, sourcePath, searchDirs)
+    return scope
+}
+
+method cembedScanBlockSymbols(CembedBlock block, CembedScope scope, array<string> rawHeaders) {
+    var tokens = cembedLex(block)
+    var total = tokens.length()
+    var i = 0
+    while (i < total) {
+        var tok = tokens[i]
+        if (tok.kind == CEMBED_TOK_DIRECTIVE) {
+            i = cembedScanDirectiveSymbol(tokens, i, scope, rawHeaders)
+            continue
+        }
+        if (tok.kind == CEMBED_TOK_IDENT && (tok.text == "struct" || tok.text == "class" || tok.text == "union" || tok.text == "enum")) {
+            i = cembedScanRecordSymbol(tokens, i, scope)
+            continue
+        }
+        if (tok.kind == CEMBED_TOK_IDENT && tok.text == "typedef") {
+            i = cembedScanTypedefSymbol(tokens, i, scope)
+            continue
+        }
+        if (tok.kind == CEMBED_TOK_IDENT && cembedLooksLikeDeclStart(tokens, i, scope)) {
+            i = cembedScanDeclSymbol(tokens, i, scope)
+            continue
+        }
+        i = i + 1
+    }
+}
+
+method cembedScanDirectiveSymbol(array<CembedToken> tokens, integer idx, CembedScope scope, array<string> rawHeaders): integer {
+    var tok = tokens[idx]
+    if (tok.text == "#include" && idx + 1 < tokens.length() && tokens[idx + 1].kind == CEMBED_TOK_HEADER) {
+        var hdr = tokens[idx + 1]
+        var resolved = nativeResolveHeader(hdr.text, cembedDirOf(scope.sourcePath), scope.searchDirs)
+        scope.includes.append(CembedInclude(hdr.text, resolved, hdr.span()))
+        if (rawHeaders.contains(hdr.text) == false) { rawHeaders.append(hdr.text) }
+        return idx + 2
+    }
+    if (tok.text == "#define" && idx + 1 < tokens.length() && tokens[idx + 1].kind == CEMBED_TOK_IDENT) {
+        var macro = tokens[idx + 1]
+        var sig = "#define " + macro.text
+        var params = []
+        var kind = "constant"
+        if (idx + 2 < tokens.length() && tokens[idx + 2].isPunct("(") && tokens[idx + 2].start == macro.end) {
+            kind = "function"
+            var close = cembedMatchPair(tokens, idx + 2, "(", ")")
+            if (close > idx + 2) {
+                params = cembedJoinParamTokens(tokens, idx + 3, close)
+                sig = "#define " + macro.text + "(" + params.join(", ") + ")"
+            }
+        }
+        scope.locals.append(CembedSymbol(macro.text, kind, sig, params, "macro", scope.sourcePath, macro.span()))
+        return idx + 2
+    }
+    return idx + 1
+}
+
+method cembedScanRecordSymbol(array<CembedToken> tokens, integer idx, CembedScope scope): integer {
+    var kw = tokens[idx].text
+    var nameIdx = idx + 1
+    if (nameIdx < tokens.length() && tokens[nameIdx].kind == CEMBED_TOK_IDENT && nameIdx + 1 < tokens.length() && tokens[nameIdx + 1].isPunct("{")) {
+        var nameTok = tokens[nameIdx]
+        var close = cembedMatchPair(tokens, nameIdx + 1, "{", "}")
+        scope.locals.append(CembedSymbol(nameTok.text, kw, kw + " " + nameTok.text, [], nameTok.text, scope.sourcePath, nameTok.span()))
+        if (close > nameIdx + 1) {
+            if (kw == "enum") { cembedCollectEnumValues(tokens, nameIdx + 2, close, scope) }
+            if (kw != "enum") { cembedCollectStructFields(nameTok.text, tokens, nameIdx + 2, close, scope) }
+            return close + 1
+        }
+    }
+    if (kw == "enum" && nameIdx < tokens.length() && tokens[nameIdx].isPunct("{")) {
+        var close = cembedMatchPair(tokens, nameIdx, "{", "}")
+        if (close > nameIdx) {
+            cembedCollectEnumValues(tokens, nameIdx + 1, close, scope)
+            return close + 1
+        }
+    }
+    return idx + 1
+}

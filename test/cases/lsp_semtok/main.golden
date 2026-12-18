@@ -246,8 +246,15 @@ next.next.total -> total: property
 5:12 local variable +declaration
 5:18 = operator
 5:20 1 number
+6:8 c keyword
+6:12 int type +defaultLibrary
+6:16 x variable
+6:20 1 number
 6:24 total property
+6:32 nv_int function +defaultLibrary
+6:39 nv_ival function +defaultLibrary
 6:48 local variable
+6:57 $$ operator
 6:63 by parameter
 7:8 println keyword
 7:16 local variable

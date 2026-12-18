@@ -1,0 +1,157 @@
+package cembed
+
+import base/maybe
+import base/model
+import base/text
+import projects/native
+import projects/workspace
+import syntax/lexing
+
+private final CEMBED_HIGHLIGHT_READ = 2
+private final CEMBED_HIGHLIGHT_WRITE = 3
+
+method cembedDefinitions(FileContext context, integer offset): array<Location> {
+    var block = cembedBlockAt(context, offset)
+    if (isNone(block)) {
+        return cembedNativeImportDefinitions(context, offset)
+    }
+    if (block.isDollarSpanAt(offset)) {
+        return []
+    }
+    var tokens = cembedLex(block)
+    var idx = cembedTokenAt(tokens, offset)
+    if (idx < 0) { return [] }
+    var tok = tokens[idx]
+    var scope = cembedCollectScope(context, block)
+    if (tok.kind == CEMBED_TOK_HEADER) {
+        var resolved = nativeResolveHeader(tok.text, cembedDirOf(scope.sourcePath), scope.searchDirs)
+        if (resolved == "") { return [] }
+        return [Location(resolved, Span(0, 0))]
+    }
+    if (tok.kind != CEMBED_TOK_IDENT) { return [] }
+    var local = scope.findLocal(tok.text)
+    if (isSome(local)) {
+        return [Location(local.filePath, local.span)]
+    }
+    var hsym = scope.findHeaderSymbol(tok.text)
+    if (isSome(hsym) && hsym.headerPath != "") {
+        return [Location(hsym.headerPath, nativeFindDeclSpan(hsym.headerPath, hsym.name))]
+    }
+    return []
+}
+
+method cembedNativeImportDefinitions(FileContext context, integer offset): array<Location> {
+    if (isNone(context.syntax)) { return [] }
+    var srcPath = cembedSourcePath(context)
+    for (imp in context.syntax.nativeImports) {
+        if (imp.span.touches(offset)) {
+            var dirs = nativeSearchDirs(imp, srcPath)
+            var resolved = nativeResolveHeader(imp.header, cembedDirOf(srcPath), dirs)
+            if (resolved != "") { return [Location(resolved, Span(0, 0))] }
+        }
+    }
+    var tokens = context.syntax.tokens
+    var i = 0
+    while (i < tokens.length()) {
+        var tok = tokens[i]
+        if (tok.start <= offset && offset <= tok.end && tok.kind == TokenKind.Ident) {
+            if (i >= 2 && (tokens[i - 1].isPunct(".") || tokens[i - 1].isPunct("?."))) {
+                var head = tokens[i - 2]
+                if (head.kind == TokenKind.Ident && context.syntax.nativeAliases.contains(head.text)) {
+                    var sym = nativeFindSymbol(context.syntax, srcPath, head.text, tok.text)
+                    if (isSome(sym) && sym.headerPath != "") {
+                        return [Location(sym.headerPath, nativeFindDeclSpan(sym.headerPath, sym.name))]
+                    }
+                }
+            }
+            return []
+        }
+        i = i + 1
+    }
+    return []
+}
+
+method cembedHighlights(FileContext context, integer offset): array<HighlightEntry> {
+    var block = cembedBlockAt(context, offset)
+    if (isNone(block) || block.isDollarSpanAt(offset)) { return [] }
+    var tokens = cembedLex(block)
+    var idx = cembedTokenAt(tokens, offset)
+    if (idx < 0 || tokens[idx].kind != CEMBED_TOK_IDENT) { return [] }
+    var word = tokens[idx].text
+    if (cembedIsKeyword(word, block.isCpp)) { return [] }
+    var hits = []
+    cembedCollectWordHighlights(tokens, word, hits)
+    if (block.inMethod == false) {
+        for (other in cembedBlocksOf(context)) {
+            if (other.blockStart != block.blockStart) {
+                cembedCollectWordHighlights(cembedLex(other), word, hits)
+            }
+        }
+    }
+    return hits
+}
+
+method cembedCollectWordHighlights(array<CembedToken> tokens, string word, array<HighlightEntry> hits) {
+    var i = 0
+    while (i < tokens.length()) {
+        if (tokens[i].kind == CEMBED_TOK_IDENT && tokens[i].text == word) {
+            var kind = CEMBED_HIGHLIGHT_READ
+            if (i + 1 < tokens.length() && tokens[i + 1].isPunct("=")) { kind = CEMBED_HIGHLIGHT_WRITE }
+            hits.append(HighlightEntry(tokens[i].span(), kind))
+        }
+        i = i + 1
+    }
+}
+
+method cembedDocumentLinks(FileContext context): array<DocumentLink> {
+    if (isNone(context) || isNone(context.syntax)) { return [] }
+    var links = []
+    var srcPath = cembedSourcePath(context)
+    var srcDir = cembedDirOf(srcPath)
+    for (imp in context.syntax.nativeImports) {
+        var resolved = nativeResolveHeader(imp.header, srcDir, nativeSearchDirs(imp, srcPath))
+        if (resolved != "") {
+            var quoteStart = context.document.text.indexOf("\"", imp.span.start)
+            var quoteEnd = context.document.text.indexOf("\"", quoteStart + 1)
+            if (quoteStart >= imp.span.start && quoteEnd > quoteStart && quoteEnd <= imp.span.end) {
+                links.append(DocumentLink(Span(quoteStart + 1, quoteEnd), resolved))
+            }
+        }
+    }
+    for (block in cembedBlocksOf(context)) {
+        var dirs = cembedSearchDirs(context, block.isCpp)
+        var tokens = cembedLex(block)
+        var i = 0
+        while (i + 1 < tokens.length()) {
+            if (tokens[i].kind == CEMBED_TOK_DIRECTIVE && tokens[i].text == "#include" && tokens[i + 1].kind == CEMBED_TOK_HEADER) {
+                var hdr = tokens[i + 1]
+                var resolved = nativeResolveHeader(hdr.text, srcDir, dirs)
+                if (resolved != "" && hdr.end > hdr.start + 2) {
+                    links.append(DocumentLink(Span(hdr.start + 1, hdr.end - 1), resolved))
+                }
+            }
+            i = i + 1
+        }
+    }
+    return links
+}
+
+method cembedOutlineEntries(FileContext context): array<OutlineEntry> {
+    var entries = []
+    for (block in cembedBlocksOf(context)) {
+        if (block.inMethod) { continue }
+        var scope = CembedScope(block.isCpp, cembedSourcePath(context), [])
+        var dummyHeaders = []
+        cembedScanBlockSymbols(block, scope, dummyHeaders)
+        for (sym in scope.locals) {
+            if (sym.kind == "parameter" || sym.kind == "field") { continue }
+            var kind = OutlineKind.Variable
+            if (sym.kind == "function") { kind = OutlineKind.Function }
+            if (sym.kind == "struct" || sym.kind == "class" || sym.kind == "union" || sym.kind == "type") { kind = OutlineKind.Class }
+            if (sym.kind == "enum") { kind = OutlineKind.EnumMember }
+            if (sym.kind == "constant") { kind = OutlineKind.Constant }
+            entries.append(OutlineEntry(sym.name, sym.signature, kind, sym.span, sym.span))
+        }
+    }
+    return entries
+}

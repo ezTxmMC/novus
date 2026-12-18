@@ -1,0 +1,126 @@
+package cembed
+
+import base/maybe
+import base/model
+import base/text
+import projects/workspace
+
+private final CEMBED_ST_NAMESPACE = 0
+private final CEMBED_ST_TYPE = 1
+private final CEMBED_ST_PARAM = 5
+private final CEMBED_ST_VAR = 6
+private final CEMBED_ST_ENUM_MEMBER = 8
+private final CEMBED_ST_FUNCTION = 9
+private final CEMBED_ST_DECORATOR = 11
+private final CEMBED_ST_KEYWORD = 12
+private final CEMBED_ST_COMMENT = 13
+private final CEMBED_ST_STRING = 14
+private final CEMBED_ST_NUMBER = 15
+private final CEMBED_ST_OPERATOR = 16
+private final CEMBED_MOD_NONE = 0
+private final CEMBED_MOD_READONLY = 2
+private final CEMBED_MOD_DEFAULT_LIB = 16
+
+method cembedSemanticSpans(FileContext context, Span range): array<SemanticSpan> {
+    var spans = []
+    for (block in cembedBlocksOf(context)) {
+        if (block.blockStart >= range.end || block.blockEnd <= range.start) {
+            continue
+        }
+        cembedAddBlockSemanticSpans(context, block, range, spans)
+    }
+    return spans
+}
+
+method cembedAddBlockSemanticSpans(FileContext context, CembedBlock block, Span range, array<SemanticSpan> spans) {
+    var openerSpan = Span(block.blockStart, block.keywordEnd)
+    if (openerSpan.overlaps(range)) {
+        spans.append(SemanticSpan(openerSpan, CEMBED_ST_KEYWORD, CEMBED_MOD_NONE))
+    }
+    var tokens = cembedLex(block)
+    var scope = cembedCollectScope(context, block)
+    var i = 0
+    while (i < tokens.length()) {
+        var tok = tokens[i]
+        if (tok.span().overlaps(range) == false) {
+            i = i + 1
+            continue
+        }
+        cembedClassifyToken(block, tokens, i, scope, spans)
+        i = i + 1
+    }
+}
+
+method cembedClassifyToken(CembedBlock block, array<CembedToken> tokens, integer idx, CembedScope scope, array<SemanticSpan> spans) {
+    var tok = tokens[idx]
+    if (tok.kind == CEMBED_TOK_DOLLAR) { return }
+    if (tok.kind == CEMBED_TOK_COMMENT) { spans.append(SemanticSpan(tok.span(), CEMBED_ST_COMMENT, CEMBED_MOD_NONE)); return }
+    if (tok.kind == CEMBED_TOK_STRING || tok.kind == CEMBED_TOK_CHAR || tok.kind == CEMBED_TOK_HEADER) {
+        spans.append(SemanticSpan(tok.span(), CEMBED_ST_STRING, CEMBED_MOD_NONE))
+        return
+    }
+    if (tok.kind == CEMBED_TOK_NUMBER) { spans.append(SemanticSpan(tok.span(), CEMBED_ST_NUMBER, CEMBED_MOD_NONE)); return }
+    if (tok.kind == CEMBED_TOK_DIRECTIVE) { spans.append(SemanticSpan(tok.span(), CEMBED_ST_DECORATOR, CEMBED_MOD_NONE)); return }
+    if (tok.kind == CEMBED_TOK_PUNCT) {
+        if (tok.text == "->" || tok.text == "::" || tok.text == "$$") {
+            spans.append(SemanticSpan(tok.span(), CEMBED_ST_OPERATOR, CEMBED_MOD_NONE))
+        }
+        return
+    }
+    if (tok.kind != CEMBED_TOK_IDENT) { return }
+    cembedClassifyIdent(block, tokens, idx, scope, spans)
+}
+
+method cembedClassifyIdent(CembedBlock block, array<CembedToken> tokens, integer idx, CembedScope scope, array<SemanticSpan> spans) {
+    var tok = tokens[idx]
+    var word = tok.text
+    if (cembedIsKeyword(word, block.isCpp)) {
+        spans.append(SemanticSpan(tok.span(), CEMBED_ST_KEYWORD, CEMBED_MOD_NONE))
+        return
+    }
+    if (block.isCpp && word == "std") {
+        spans.append(SemanticSpan(tok.span(), CEMBED_ST_NAMESPACE, CEMBED_MOD_DEFAULT_LIB))
+        return
+    }
+    if (cembedIsTypeName(word, block.isCpp)) {
+        spans.append(SemanticSpan(tok.span(), CEMBED_ST_TYPE, CEMBED_MOD_DEFAULT_LIB))
+        return
+    }
+    var local = scope.findLocal(word)
+    if (isSome(local)) {
+        cembedAddLocalSemtok(tok.span(), local.kind, spans)
+        return
+    }
+    var hsym = scope.findHeaderSymbol(word)
+    if (isSome(hsym)) {
+        if (hsym.isFunction()) { spans.append(SemanticSpan(tok.span(), CEMBED_ST_FUNCTION, CEMBED_MOD_DEFAULT_LIB)); return }
+        if (hsym.isEnumMember()) { spans.append(SemanticSpan(tok.span(), CEMBED_ST_ENUM_MEMBER, CEMBED_MOD_READONLY)); return }
+        spans.append(SemanticSpan(tok.span(), CEMBED_ST_VAR, CEMBED_MOD_READONLY))
+        return
+    }
+    var builtin = cembedFindBuiltin(word, block.isCpp)
+    if (isSome(builtin)) {
+        cembedAddBuiltinSemtok(tok.span(), builtin.kind, spans)
+        return
+    }
+    if (idx + 1 < tokens.length() && tokens[idx + 1].isPunct("(")) {
+        spans.append(SemanticSpan(tok.span(), CEMBED_ST_FUNCTION, CEMBED_MOD_NONE))
+    }
+}
+
+method cembedAddLocalSemtok(Span span, string kind, array<SemanticSpan> spans) {
+    if (kind == "function") { spans.append(SemanticSpan(span, CEMBED_ST_FUNCTION, CEMBED_MOD_NONE)); return }
+    if (kind == "struct" || kind == "class" || kind == "union" || kind == "type") { spans.append(SemanticSpan(span, CEMBED_ST_TYPE, CEMBED_MOD_NONE)); return }
+    if (kind == "enum") { spans.append(SemanticSpan(span, CEMBED_ST_ENUM_MEMBER, CEMBED_MOD_READONLY)); return }
+    if (kind == "constant") { spans.append(SemanticSpan(span, CEMBED_ST_VAR, CEMBED_MOD_READONLY)); return }
+    if (kind == "parameter") { spans.append(SemanticSpan(span, CEMBED_ST_PARAM, CEMBED_MOD_NONE)); return }
+    spans.append(SemanticSpan(span, CEMBED_ST_VAR, CEMBED_MOD_NONE))
+}
+
+method cembedAddBuiltinSemtok(Span span, string kind, array<SemanticSpan> spans) {
+    if (kind == "function") { spans.append(SemanticSpan(span, CEMBED_ST_FUNCTION, CEMBED_MOD_DEFAULT_LIB)); return }
+    if (kind == "keyword") { spans.append(SemanticSpan(span, CEMBED_ST_KEYWORD, CEMBED_MOD_DEFAULT_LIB)); return }
+    if (kind == "namespace") { spans.append(SemanticSpan(span, CEMBED_ST_NAMESPACE, CEMBED_MOD_DEFAULT_LIB)); return }
+    if (kind == "constant") { spans.append(SemanticSpan(span, CEMBED_ST_VAR, CEMBED_MOD_READONLY + CEMBED_MOD_DEFAULT_LIB)); return }
+    spans.append(SemanticSpan(span, CEMBED_ST_VAR, CEMBED_MOD_DEFAULT_LIB))
+}

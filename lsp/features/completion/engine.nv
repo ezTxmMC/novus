@@ -7,6 +7,7 @@ import features/candidates
 import projects/closure
 import projects/workspace
 import semantics/semantic
+import services/cembed
 import syntax/outline
 
 private final COMPLETION_STD_PREFIX = "std:"
@@ -28,6 +29,10 @@ define class CompletionEngine {
 
     // The contexts are derived from the tokens alone, so the trigger character needs no special treatment.
     method complete(FileContext context, integer offset, string triggerCharacter): CompletionList {
+        var cembedList = cembedComplete(context, offset, this.settings.completionMaxItems)
+        if (isSome(cembedList)) {
+            return cembedList
+        }
         var request = this.detector.detect(context, offset)
         if (request.suppressed) {
             return CompletionList(false, [])

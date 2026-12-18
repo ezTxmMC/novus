@@ -1,0 +1,195 @@
+package native
+
+import base/model
+import base/text
+import syntax/lexing
+
+private final NATIVE_CHECK_STUB =
+    "#include <stdint.h>\n#include <stddef.h>\n#include <stdbool.h>\n" +
+    "typedef struct NvVal { unsigned char type; unsigned char owns; unsigned short flags; int slen; long long i; } NvVal;\n" +
+    "typedef NvVal *nv;\n" +
+    "enum { NV_NULL = 0, NV_INT, NV_FLOAT, NV_BOOL, NV_STR, NV_ARR, NV_MAP, NV_OBJ };\n" +
+    "extern nv nv_nil;\n" +
+    "nv nv_int(long long v); nv nv_float(double v); nv nv_bool(int v); nv nv_str(const char *s);\n" +
+    "nv nv_str_n(const char *s, int len); long long nv_ival(nv v); double nv_fval(nv v);\n" +
+    "long long nv_as_int(nv v); double nv_as_float(nv v); const char *nv_cstr(nv v);\n" +
+    "int nv_type_of(nv v); nv nv_arr(void); void nv_arr_push(nv a, nv v); nv nv_map(void);\n" +
+    "void *nv_ffi_to_ptr(nv v); nv nv_ffi_from_ptr(const void *p); nv nv_ffi_from_cstr(const char *s);\n"
+
+private final NATIVE_HIP_STUB =
+    "#ifndef __HIPCC__\n" +
+    "#ifndef __global__\n#define __global__\n#define __device__\n#define __host__\n#define __shared__\n#define __constant__\n" +
+    "struct __nv_dim3 { unsigned int x, y, z; __nv_dim3(unsigned int a=1,unsigned int b=1,unsigned int c=1):x(a),y(b),z(c){} };\n" +
+    "typedef __nv_dim3 dim3;\n" +
+    "extern __nv_dim3 threadIdx, blockIdx, blockDim, gridDim;\n" +
+    "static inline void __syncthreads(void) {}\n" +
+    "#endif\n#endif\n"
+
+method nativeBuildVirtualUnit(string source, LexResult lexed, array<Token> blocks, string displayPath, bool useCpp): string {
+    var lines = LineIndex(source)
+    var parts = [NATIVE_CHECK_STUB]
+    if (useCpp && (source.contains("hip/") || source.contains("__global__"))) {
+        parts.append(NATIVE_HIP_STUB)
+    }
+    nativeAppendFileNativeIncludes(source, parts)
+    var methodIndex = 0
+    for (block in blocks) {
+        var openAt = block.text.indexOf("{")
+        if (openAt < 0 || block.text.endsWith("}") == false) {
+            continue
+        }
+        var bodyStart = block.start + openAt + 1
+        var body = block.text.substring(openAt + 1, block.text.length() - 1)
+        var startLine = lines.lineOf(bodyStart) + 1
+        var lineDirective = "#line " + startLine + " \"" + displayPath.replace("\\", "\\\\") + "\"\n"
+        if (nativeBlockBraceDepth(lexed.tokens, block.start) == 0) {
+            parts.append(lineDirective + body + "\n")
+            continue
+        }
+        parts.append(nativeWrapMethodBlock(block, body, lineDirective, methodIndex))
+        methodIndex = methodIndex + 1
+    }
+    return parts.join("\n")
+}
+
+method nativeWrapMethodBlock(Token block, string body, string lineDirective, integer index): string {
+    var paramNames = []
+    var seen = {}
+    for (span in block.interpolations) {
+        var relStart = span.start - block.start
+        var relEnd = span.end - block.start
+        if (relStart >= 0 && relEnd <= block.text.length()) {
+            var varName = block.text.substring(relStart, relEnd)
+            if (seen.has(varName) == false) {
+                seen[varName] = true
+                paramNames.append("nv __nv_v_" + varName)
+            }
+        }
+    }
+    var expanded = nativeExpandCheckVars(body)
+    var paramList = "void"
+    if (paramNames.length() > 0) {
+        paramList = paramNames.join(", ")
+    }
+    return "static nv __nv_cblock_fn_" + index + "(" + paramList + ") {\n" + lineDirective + expanded + "\nreturn nv_nil;\n}\n"
+}
+
+method nativeExpandCheckVars(string body): string {
+    var out = ""
+    var i = 0
+    var total = body.length()
+    while (i < total) {
+        var ch = body.charAt(i)
+        if (ch != "$" || i + 1 >= total) {
+            out = out + ch
+            i = i + 1
+            continue
+        }
+        if (body.charAt(i + 1) == "$") {
+            out = out + "$"
+            i = i + 2
+            continue
+        }
+        if (nativeIsWordChar(body.charAt(i + 1)) == false || (body.charAt(i + 1) >= "0" && body.charAt(i + 1) <= "9")) {
+            out = out + ch
+            i = i + 1
+            continue
+        }
+        var end = i + 1
+        while (end < total && nativeIsWordChar(body.charAt(end))) {
+            end = end + 1
+        }
+        out = out + "__nv_v_" + body.substring(i + 1, end)
+        i = end
+    }
+    return out
+}
+
+method nativeAppendFileNativeIncludes(string source, array<string> parts) {
+    for (rawLine in source.split("\n")) {
+        var line = rawLine.trim()
+        if (line.startsWith("import c ") == false && line.startsWith("import cpp ") == false) {
+            continue
+        }
+        var open = line.indexOf("\"")
+        var close = line.indexOf("\"", open + 1)
+        if (open < 0 || close <= open + 1) {
+            continue
+        }
+        var hdr = line.substring(open + 1, close).trim()
+        if (hdr.startsWith("<") && hdr.endsWith(">")) {
+            parts.append("#include " + hdr + "\n")
+            continue
+        }
+        parts.append("#include \"" + hdr + "\"\n")
+    }
+}
+
+method nativeBlockBraceDepth(array<Token> tokens, integer blockStart): integer {
+    var depth = 0
+    for (token in tokens) {
+        if (token.start >= blockStart) {
+            return depth
+        }
+        if (token.isPunct("{")) { depth = depth + 1 }
+        if (token.isPunct("}") && depth > 0) { depth = depth - 1 }
+    }
+    return depth
+}
+
+method nativeParseCompilerDiagnostics(string output, string displayPath, bool useCpp): array<NativeCheckDiagnostic> {
+    var found = []
+    var seen = {}
+    var marker = displayPath + ":"
+    var code = "c-compiler"
+    if (useCpp) { code = "cpp-compiler" }
+    for (rawLine in output.split("\n")) {
+        var line = rawLine.trim()
+        if (line.startsWith(marker) == false) {
+            continue
+        }
+        var rest = line.substring(marker.length(), line.length())
+        var diag = nativeParseOneDiag(displayPath, rest, code)
+        var key = "" + diag.line + ":" + diag.message
+        if (diag.line > 0 && seen.has(key) == false) {
+            seen[key] = true
+            found.append(diag)
+        }
+    }
+    return found
+}
+
+method nativeParseOneDiag(string displayPath, string rest, string code): NativeCheckDiagnostic {
+    var colon1 = rest.indexOf(":")
+    if (colon1 <= 0) {
+        return NativeCheckDiagnostic(displayPath, 0, 0, Severity.Error, "", code)
+    }
+    var lineNum = parseInt(rest.substring(0, colon1))
+    var afterLine = rest.substring(colon1 + 1, rest.length())
+    var colNum = 1
+    var msgPart = afterLine
+    var colon2 = afterLine.indexOf(":")
+    if (colon2 > 0) {
+        var maybeCol = parseInt(afterLine.substring(0, colon2))
+        if (maybeCol > 0) {
+            colNum = maybeCol
+            msgPart = afterLine.substring(colon2 + 1, afterLine.length())
+        }
+    }
+    var trimmed = msgPart.trim()
+    var severity = Severity.Error
+    if (trimmed.startsWith("warning:")) {
+        severity = Severity.Warning
+        trimmed = trimmed.substring(8, trimmed.length()).trim()
+    }
+    if (trimmed.startsWith("error:")) {
+        trimmed = trimmed.substring(6, trimmed.length()).trim()
+    }
+    if (trimmed.startsWith("fatal error:")) {
+        trimmed = trimmed.substring(12, trimmed.length()).trim()
+    }
+    if (trimmed.startsWith("note:") || trimmed == "") {
+        return NativeCheckDiagnostic(displayPath, 0, 0, Severity.Information, "", code)
+    }
+    return NativeCheckDiagnostic(displayPath, lineNum, colNum, severity, trimmed, code)
+}

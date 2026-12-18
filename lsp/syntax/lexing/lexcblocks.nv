@@ -24,7 +24,11 @@ method lexingScanCBlock(LexingCursor cursor): bool {
         end = close + 1
     }
     if (close < 0) {
-        cursor.addIssue(LexIssue(Span(start, open + 1), "unterminated-cblock", "unterminated c { } block: the closing '}' is missing", false))
+        var blockKind = "c"
+        if (start + 3 <= cursor.limit && cursor.text.substring(start, start + 3) == "cpp") {
+            blockKind = "cpp"
+        }
+        cursor.addIssue(LexIssue(Span(start, open + 1), "unterminated-cblock", "unterminated " + blockKind + " { } block: the closing '}' is missing", false))
     }
     cursor.addComment(start, end)
     var block = cursor.comments[cursor.comments.length() - 1]

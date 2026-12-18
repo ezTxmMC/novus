@@ -4,6 +4,7 @@ import base/maybe
 import base/model
 import base/text
 import projects/workspace
+import services/cembed
 import syntax/outline
 
 private final STRUCTURE_MODIFIER_FINAL = "final"
@@ -98,7 +99,11 @@ define class OutlineBuilder {
         if (isNone(context.syntax)) {
             return []
         }
-        return this.entriesOf(structureInSourceOrder(context.syntax.decls), 0)
+        var entries = this.entriesOf(structureInSourceOrder(context.syntax.decls), 0)
+        for (cEntry in cembedOutlineEntries(context)) {
+            entries.append(cEntry)
+        }
+        return entries
     }
 
     method entriesOf(array<Decl> decls, integer depth): array<OutlineEntry> {

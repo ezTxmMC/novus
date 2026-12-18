@@ -1,0 +1,191 @@
+package cembed
+
+import base/text
+
+private final CEMBED_TOK_IDENT = "ident"
+private final CEMBED_TOK_NUMBER = "number"
+private final CEMBED_TOK_STRING = "string"
+private final CEMBED_TOK_CHAR = "char"
+private final CEMBED_TOK_COMMENT = "comment"
+private final CEMBED_TOK_DIRECTIVE = "directive"
+private final CEMBED_TOK_HEADER = "header"
+private final CEMBED_TOK_DOLLAR = "dollar"
+private final CEMBED_TOK_PUNCT = "punct"
+
+private final CEMBED_TWO_CHAR_OPS = [
+    "->", "::", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||",
+    "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "##"
+]
+
+define class CembedToken {
+    string kind
+    string text
+    integer start
+    integer end
+    bool terminated
+
+    construct(string kind, string text, integer start, integer end, bool terminated) {
+        this.kind = kind
+        this.text = text
+        this.start = start
+        this.end = end
+        this.terminated = terminated
+    }
+
+    method span(): Span { return Span(this.start, this.end) }
+    method isPunct(string value): bool { return this.kind == CEMBED_TOK_PUNCT && this.text == value }
+}
+
+method cembedIsWordStart(string ch): bool {
+    return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch == "_"
+}
+
+method cembedIsDigit(string ch): bool { return ch >= "0" && ch <= "9" }
+method cembedIsWordPart(string ch): bool { return cembedIsWordStart(ch) || cembedIsDigit(ch) }
+
+method cembedLex(CembedBlock block): array<CembedToken> {
+    var tokens = []
+    var body = block.body
+    var base = block.bodyStart
+    var total = body.length()
+    var i = 0
+    var expectHeader = false
+    while (i < total) {
+        var ch = body.charAt(i)
+        if (ch == " " || ch == "\t" || ch == "\r") { i = i + 1; continue }
+        if (ch == "\n") { expectHeader = false; i = i + 1; continue }
+        if (expectHeader && (ch == "<" || ch == "\"")) {
+            i = cembedScanHeader(body, base, i, tokens)
+            expectHeader = false
+            continue
+        }
+        if (ch == "/" && i + 1 < total && (body.charAt(i + 1) == "/" || body.charAt(i + 1) == "*")) {
+            i = cembedScanComment(body, base, i, tokens)
+            continue
+        }
+        if (ch == "#") {
+            i = cembedScanDirective(body, base, i, tokens)
+            expectHeader = tokens.length() > 0 && tokens[tokens.length() - 1].text == "#include"
+            continue
+        }
+        expectHeader = false
+        i = cembedScanOneToken(body, base, i, ch, tokens)
+    }
+    return tokens
+}
+
+method cembedScanOneToken(string body, integer base, integer from, string ch, array<CembedToken> tokens): integer {
+    if (ch == "\"" || ch == "'") { return cembedScanQuoted(body, base, from, tokens) }
+    if (ch == "$") { return cembedScanDollar(body, base, from, tokens) }
+    if (cembedIsWordStart(ch)) { return cembedScanWord(body, base, from, tokens) }
+    if (cembedIsDigit(ch)) { return cembedScanNumber(body, base, from, tokens) }
+    return cembedScanPunct(body, base, from, tokens)
+}
+
+method cembedScanComment(string body, integer base, integer from, array<CembedToken> tokens): integer {
+    var total = body.length()
+    if (body.charAt(from + 1) == "/") {
+        var end = from + 2
+        while (end < total && body.charAt(end) != "\n") { end = end + 1 }
+        tokens.append(CembedToken(CEMBED_TOK_COMMENT, body.substring(from, end), base + from, base + end, true))
+        return end
+    }
+    var close = body.indexOf("*/", from + 2)
+    if (close < 0) {
+        tokens.append(CembedToken(CEMBED_TOK_COMMENT, body.substring(from, total), base + from, base + total, false))
+        return total
+    }
+    tokens.append(CembedToken(CEMBED_TOK_COMMENT, body.substring(from, close + 2), base + from, base + close + 2, true))
+    return close + 2
+}
+
+method cembedScanQuoted(string body, integer base, integer from, array<CembedToken> tokens): integer {
+    var quote = body.charAt(from)
+    var kind = CEMBED_TOK_STRING
+    if (quote == "'") { kind = CEMBED_TOK_CHAR }
+    var total = body.length()
+    var i = from + 1
+    var closed = false
+    while (i < total && body.charAt(i) != "\n") {
+        if (body.charAt(i) == "\\" && i + 1 < total) { i = i + 2; continue }
+        if (body.charAt(i) == quote) { i = i + 1; closed = true; break }
+        i = i + 1
+    }
+    tokens.append(CembedToken(kind, body.substring(from, i), base + from, base + i, closed))
+    return i
+}
+
+method cembedScanHeader(string body, integer base, integer from, array<CembedToken> tokens): integer {
+    var closeCh = "\""
+    if (body.charAt(from) == "<") { closeCh = ">" }
+    var total = body.length()
+    var i = from + 1
+    var closed = false
+    while (i < total && body.charAt(i) != "\n") {
+        if (body.charAt(i) == closeCh) { i = i + 1; closed = true; break }
+        i = i + 1
+    }
+    tokens.append(CembedToken(CEMBED_TOK_HEADER, body.substring(from, i), base + from, base + i, closed))
+    return i
+}
+
+method cembedScanDirective(string body, integer base, integer from, array<CembedToken> tokens): integer {
+    var total = body.length()
+    var i = from + 1
+    while (i < total && (body.charAt(i) == " " || body.charAt(i) == "\t")) { i = i + 1 }
+    var wordStart = i
+    while (i < total && cembedIsWordPart(body.charAt(i))) { i = i + 1 }
+    tokens.append(CembedToken(CEMBED_TOK_DIRECTIVE, "#" + body.substring(wordStart, i), base + from, base + i, true))
+    return i
+}
+
+method cembedScanDollar(string body, integer base, integer from, array<CembedToken> tokens): integer {
+    var total = body.length()
+    if (from + 1 < total && body.charAt(from + 1) == "$") {
+        tokens.append(CembedToken(CEMBED_TOK_PUNCT, "$$", base + from, base + from + 2, true))
+        return from + 2
+    }
+    var i = from + 1
+    if (i < total && cembedIsWordStart(body.charAt(i))) {
+        while (i < total && cembedIsWordPart(body.charAt(i))) { i = i + 1 }
+    }
+    tokens.append(CembedToken(CEMBED_TOK_DOLLAR, body.substring(from, i), base + from, base + i, true))
+    return i
+}
+
+method cembedScanWord(string body, integer base, integer from, array<CembedToken> tokens): integer {
+    var i = from + 1
+    while (i < body.length() && cembedIsWordPart(body.charAt(i))) { i = i + 1 }
+    tokens.append(CembedToken(CEMBED_TOK_IDENT, body.substring(from, i), base + from, base + i, true))
+    return i
+}
+
+method cembedScanNumber(string body, integer base, integer from, array<CembedToken> tokens): integer {
+    var i = from + 1
+    while (i < body.length() && (cembedIsWordPart(body.charAt(i)) || body.charAt(i) == "." || body.charAt(i) == "'")) {
+        i = i + 1
+    }
+    tokens.append(CembedToken(CEMBED_TOK_NUMBER, body.substring(from, i), base + from, base + i, true))
+    return i
+}
+
+method cembedScanPunct(string body, integer base, integer from, array<CembedToken> tokens): integer {
+    if (from + 2 <= body.length()) {
+        var pair = body.substring(from, from + 2)
+        if (CEMBED_TWO_CHAR_OPS.contains(pair)) {
+            tokens.append(CembedToken(CEMBED_TOK_PUNCT, pair, base + from, base + from + 2, true))
+            return from + 2
+        }
+    }
+    tokens.append(CembedToken(CEMBED_TOK_PUNCT, body.charAt(from), base + from, base + from + 1, true))
+    return from + 1
+}
+
+method cembedTokenAt(array<CembedToken> tokens, integer offset): integer {
+    var i = 0
+    while (i < tokens.length()) {
+        if (tokens[i].start <= offset && offset <= tokens[i].end) { return i }
+        i = i + 1
+    }
+    return -1
+}

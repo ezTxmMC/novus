@@ -5,6 +5,7 @@ import base/maybe
 import base/model
 import base/text
 import projects/workspace
+import services/cembed
 import syntax/outline
 
 // One rule family of the own semantic layer (5.9); `OwnDiagnostics` runs the list and every rule answers for one file.
@@ -39,6 +40,7 @@ define class OwnDiagnostics based DiagnosticProducer {
         for (rule in this.rules) {
             diagnosticsAppendAll(found, rule.check(context))
         }
+        diagnosticsAppendAll(found, cembedDiagnostics(context))
         return found
     }
 }

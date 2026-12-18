@@ -41,7 +41,13 @@ method checkerDiagnosticOf(CheckFinding finding, LineIndex lines): Diagnostic {
         line = lines.clampLine(finding.line - 1)
     }
     var span = checkerRefinedSpan(finding.message, lines, line)
-    return Diagnostic(span, Severity.Error, CHECKER_DIAGNOSTIC_SOURCE, CHECKER_DIAGNOSTIC_CODE, finding.message)
+    var severity = Severity.Error
+    var message = finding.message
+    if (message.startsWith("warning: ")) {
+        severity = Severity.Warning
+        message = message.substring(9, message.length())
+    }
+    return Diagnostic(span, severity, CHECKER_DIAGNOSTIC_SOURCE, CHECKER_DIAGNOSTIC_CODE, message)
 }
 
 // The first to the last non-blank byte of the line, narrowed to the first quoted identifier of the message that the line holds.

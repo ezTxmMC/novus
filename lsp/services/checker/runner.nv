@@ -1,7 +1,9 @@
 package checker
 
+import base/model
 import base/platform
 import base/text
+import projects/native
 
 // One `novusc check` run: always one simple command (NG32), never through a shell pipeline, never with the network on purpose
 // (the caller skips projects whose dependencies are not fetched, 5.9). `skipped` means "no verdict": nothing was run, the process
@@ -56,10 +58,10 @@ define class NovuscRunner {
         }
         var seconds = checkerClampTimeout(request.timeoutSeconds)
         var finished = runCommand(program + CHECKER_CHECK_ARGUMENT + target + CHECKER_OFFLINE_FLAG + CHECKER_MERGE_STDERR, seconds)
-        this.interpret(request, finished, workDir, result)
+        this.interpret(request, finished, entryFile, workDir, result)
     }
 
-    method interpret(CheckRequest request, CommandResult finished, string workDir, CheckResult result) {
+    method interpret(CheckRequest request, CommandResult finished, string entryFile, string workDir, CheckResult result) {
         if (finished.started == false) {
             this.skip(result, "novusc could not be started")
             return
@@ -70,6 +72,7 @@ define class NovuscRunner {
         }
         if (finished.exitCode == 0) {
             result.succeeded = true
+            this.checkEmbeddedBlocks(entryFile, request, result)
             return
         }
         var findings = parseCheckOutput(finished.output, workDir, request.projectRoot)
@@ -79,6 +82,19 @@ define class NovuscRunner {
         }
         checkerAnchorFindings(findings, request.entryFile)
         result.findings = findings
+    }
+
+    method checkEmbeddedBlocks(string entryFile, CheckRequest request, CheckResult result) {
+        for (diag in nativeCheckEmbeddedBlocks(entryFile, request.entryFile)) {
+            var prefix = "[" + diag.code + "] "
+            if (diag.severity == Severity.Warning) {
+                prefix = "warning: [" + diag.code + "] "
+            }
+            result.findings.append(CheckFinding(diag.filePath, diag.line, prefix + diag.message, true))
+            if (diag.severity == Severity.Error) {
+                result.succeeded = false
+            }
+        }
     }
 
     // Dirty buffers outside the project root are not in the shadow tree, so novusc read their disk text.

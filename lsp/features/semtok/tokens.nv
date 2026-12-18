@@ -3,6 +3,7 @@ package semtok
 import base/model
 import base/text
 import projects/workspace
+import services/cembed
 import syntax/lexing
 
 // Lexical pass first, resolved refinement of the identifiers second. Nothing here reads a file or touches server
@@ -19,6 +20,9 @@ define class SemanticTokenEngine {
     method spansFor(FileContext context, Span range): array<SemanticSpan> {
         var source = SemtokSources(context).build(range)
         var lexicalSpans = this.lexicalSpans(context, source)
+        for (cSpan in cembedSemanticSpans(context, range)) {
+            lexicalSpans.append(cSpan)
+        }
         return this.resolved.refineSource(context, source, lexicalSpans)
     }
 

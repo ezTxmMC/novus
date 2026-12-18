@@ -7,6 +7,7 @@ import projects/closure
 import projects/workspace
 import semantics/semantic
 import semantics/targets
+import services/cembed
 
 // Go to definition. An import statement and a `<Tag>` are answered by `importdefinition.nv`; every other identifier
 // is resolved like a reference (a call with the wrong number of arguments still finds its function). A built-in
@@ -28,10 +29,13 @@ define class DefinitionFinder {
             return tagged
         }
         var target = TargetFinder(context.resolver()).targetAt(context.closureFile, context.syntax, offset, true)
-        if (isNone(target)) {
-            return []
+        if (isSome(target)) {
+            var resolved = this.locationsOf(context, target)
+            if (resolved.length() > 0) {
+                return resolved
+            }
         }
-        return this.locationsOf(context, target)
+        return cembedDefinitions(context, offset)
     }
 
     method locationsOf(FileContext context, IdentifierTarget target): array<Location> {

@@ -1,0 +1,192 @@
+package cembed
+
+import arrays
+import base/maybe
+import base/model
+import base/text
+import projects/native
+import projects/workspace
+import semantics/semantic
+
+method cembedComplete(FileContext context, integer offset, integer maxItems): CompletionList {
+    var block = cembedBlockAt(context, offset)
+    if (isNone(block)) { return nothing() }
+    var tokens = cembedLex(block)
+    var tokIdx = cembedTokenAt(tokens, offset)
+    if (tokIdx >= 0 && (tokens[tokIdx].kind == CEMBED_TOK_COMMENT || tokens[tokIdx].kind == CEMBED_TOK_STRING || tokens[tokIdx].kind == CEMBED_TOK_CHAR)) {
+        if (offset > tokens[tokIdx].start && (offset < tokens[tokIdx].end || tokens[tokIdx].terminated == false)) {
+            return CompletionList(false, [])
+        }
+    }
+    var scope = cembedCollectScope(context, block)
+    var items = cembedCompleteDispatch(context, block, tokens, tokIdx, offset, scope)
+    var limit = maxItems
+    if (limit > 0 && items.length() > limit) {
+        return CompletionList(true, arrays.slice(items, 0, limit))
+    }
+    return CompletionList(false, items)
+}
+
+method cembedCompleteDispatch(FileContext context, CembedBlock block, array<CembedToken> tokens, integer tokIdx, integer offset, CembedScope scope): array<CompletionItem> {
+    if (tokIdx >= 0 && tokens[tokIdx].kind == CEMBED_TOK_HEADER && offset > tokens[tokIdx].start) {
+        return cembedCompleteHeader(tokens[tokIdx], offset, scope)
+    }
+    if (tokIdx >= 0 && tokens[tokIdx].kind == CEMBED_TOK_DOLLAR && offset > tokens[tokIdx].start) {
+        return cembedCompleteDollar(context, block, tokens[tokIdx], offset)
+    }
+    if (tokIdx >= 0 && tokens[tokIdx].kind == CEMBED_TOK_DIRECTIVE && offset > tokens[tokIdx].start) {
+        return cembedCompleteDirective(tokens[tokIdx], offset)
+    }
+    var wordSpan = Span(offset, offset)
+    var prefix = ""
+    var beforeIdx = cembedLastTokenBefore(tokens, offset)
+    if (tokIdx >= 0 && tokens[tokIdx].kind == CEMBED_TOK_IDENT) {
+        wordSpan = tokens[tokIdx].span()
+        prefix = context.document.text.substring(wordSpan.start, offset)
+        beforeIdx = tokIdx - 1
+    }
+    if (beforeIdx >= 0 && tokens[beforeIdx].kind == CEMBED_TOK_DOLLAR && tokens[beforeIdx].end == offset) {
+        return cembedCompleteDollar(context, block, tokens[beforeIdx], offset)
+    }
+    if (beforeIdx >= 0 && tokens[beforeIdx].isPunct("::") && block.isCpp) {
+        var qual = ""
+        if (beforeIdx >= 1 && tokens[beforeIdx - 1].kind == CEMBED_TOK_IDENT) { qual = tokens[beforeIdx - 1].text }
+        return cembedCompleteScopeOp(qual, prefix, wordSpan, scope)
+    }
+    if (beforeIdx >= 0 && (tokens[beforeIdx].isPunct(".") || tokens[beforeIdx].isPunct("->"))) {
+        var recv = ""
+        if (beforeIdx >= 1 && tokens[beforeIdx - 1].kind == CEMBED_TOK_IDENT) { recv = tokens[beforeIdx - 1].text }
+        return cembedCompleteMember(recv, prefix, wordSpan, scope)
+    }
+    return cembedCompleteGeneral(block, prefix, wordSpan, scope)
+}
+
+method cembedCompleteHeader(CembedToken tok, integer offset, CembedScope scope): array<CompletionItem> {
+    var innerStart = tok.start + 1
+    var typed = tok.text.substring(1, offset - tok.start)
+    var replaceEnd = tok.end
+    if (tok.terminated && replaceEnd > innerStart) { replaceEnd = replaceEnd - 1 }
+    var span = Span(innerStart, replaceEnd)
+    var items = []
+    for (entry in nativeListHeaderEntries(scope.searchDirs, typed, scope.isCpp)) {
+        var kind = CompletionKind.File
+        if (entry.endsWith("/")) { kind = CompletionKind.Folder }
+        var item = CompletionItem(entry, kind, "header", "", entry, false, "00_" + entry.toLower())
+        item.replaceSpan = span
+        items.append(item)
+    }
+    return items
+}
+
+method cembedCompleteDollar(FileContext context, CembedBlock block, CembedToken tok, integer offset): array<CompletionItem> {
+    if (block.inMethod == false || isNone(context.closureFile)) { return [] }
+    var nameStart = tok.start + 1
+    var prefix = tok.text.substring(1, offset - tok.start).toLower()
+    var span = Span(nameStart, tok.end)
+    var scope = context.resolver().scopeAt(context.closureFile, block.blockStart)
+    var items = []
+    var seen = {}
+    for (local in scope.locals) {
+        var detail = "Novus local (nv)"
+        if (local.typeText != "") { detail = "Novus " + local.typeText + " (nv)" }
+        cembedAddDollarItem(items, seen, local.name, prefix, CompletionKind.Variable, detail, "00_", span)
+    }
+    if (isSome(block.owner)) {
+        for (member in block.owner.members) {
+            if (member.isField()) {
+                var detail = "Novus field (nv)"
+                if (member.typeText != "") { detail = "Novus field " + member.typeText + " (nv)" }
+                cembedAddDollarItem(items, seen, member.name, prefix, CompletionKind.Field, detail, "01_", span)
+            }
+        }
+    }
+    for (glob in context.index().allGlobals()) {
+        cembedAddDollarItem(items, seen, glob.decl.name, prefix, CompletionKind.Variable, "Novus global (nv)", "02_", span)
+    }
+    return items
+}
+
+method cembedCompleteScopeOp(string qualifier, string prefix, Span span, CembedScope scope): array<CompletionItem> {
+    var low = prefix.toLower()
+    var items = []
+    if (qualifier == "std") {
+        for (entry in cembedStdCppItems()) {
+            if (cembedMatchesPrefix(entry.name, low)) {
+                items.append(cembedItemFromBuiltin(entry, span, "00_"))
+            }
+        }
+        return items
+    }
+    for (sym in scope.headerSymbols) {
+        if (cembedMatchesPrefix(sym.name, low)) {
+            items.append(cembedItemFromNative(sym, span, "01_"))
+        }
+    }
+    return items
+}
+
+method cembedCompleteMember(string receiver, string prefix, Span span, CembedScope scope): array<CompletionItem> {
+    var low = prefix.toLower()
+    var recvType = scope.typeOfVar(receiver)
+    if (recvType == "") { recvType = receiver }
+    var items = []
+    var seen = {}
+    for (member in scope.membersOf(recvType)) {
+        if (cembedMatchesPrefix(member.name, low) && seen.has(member.name) == false) {
+            seen[member.name] = true
+            var item = CompletionItem(member.name, CompletionKind.Field, member.signature, "", member.name, false, "00_" + member.name.toLower())
+            item.replaceSpan = span
+            items.append(item)
+        }
+    }
+    for (builtin in cembedBuiltinMembers(recvType)) {
+        if (cembedMatchesPrefix(builtin.name, low) && seen.has(builtin.name) == false) {
+            seen[builtin.name] = true
+            items.append(cembedItemFromBuiltin(builtin, span, "01_"))
+        }
+    }
+    return items
+}
+
+method cembedCompleteGeneral(CembedBlock block, string prefix, Span span, CembedScope scope): array<CompletionItem> {
+    var low = prefix.toLower()
+    var items = []
+    var seen = {}
+    for (sym in scope.locals) {
+        if (cembedMatchesPrefix(sym.name, low) && seen.has(sym.name) == false) {
+            seen[sym.name] = true
+            items.append(cembedItemFromLocal(sym, span))
+        }
+    }
+    for (hsym in scope.headerSymbols) {
+        if (cembedMatchesPrefix(hsym.name, low) && seen.has(hsym.name) == false) {
+            seen[hsym.name] = true
+            items.append(cembedItemFromNative(hsym, span, "01_"))
+        }
+    }
+    for (builtin in cembedBuiltins(block.isCpp)) {
+        if (cembedMatchesPrefix(builtin.name, low) && seen.has(builtin.name) == false) {
+            seen[builtin.name] = true
+            items.append(cembedItemFromBuiltin(builtin, span, "02_"))
+        }
+    }
+    var langTag = "C"
+    if (block.isCpp) { langTag = "C++" }
+    for (tp in cembedTypes(block.isCpp)) {
+        if (cembedMatchesPrefix(tp, low) && seen.has(tp) == false) {
+            seen[tp] = true
+            var item = CompletionItem(tp, CompletionKind.Class, langTag + " type", "", tp, false, "03_" + tp.toLower())
+            item.replaceSpan = span
+            items.append(item)
+        }
+    }
+    for (kw in cembedKeywords(block.isCpp)) {
+        if (cembedMatchesPrefix(kw, low) && seen.has(kw) == false) {
+            seen[kw] = true
+            var item = CompletionItem(kw, CompletionKind.Keyword, langTag + " keyword", "", kw, false, "04_" + kw.toLower())
+            item.replaceSpan = span
+            items.append(item)
+        }
+    }
+    return items
+}

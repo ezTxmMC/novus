@@ -1,0 +1,194 @@
+package cembed
+
+import base/maybe
+
+private final CEMBED_COMMON_KEYWORDS = [
+    "auto", "break", "case", "const", "continue", "default", "do", "else", "enum", "extern",
+    "for", "goto", "if", "inline", "register", "return", "sizeof", "static", "struct",
+    "switch", "typedef", "union", "volatile", "while"
+]
+private final CEMBED_C_ONLY_KEYWORDS = [
+    "restrict", "_Alignas", "_Alignof", "_Atomic", "_Bool", "_Complex", "_Generic", "_Noreturn", "_Static_assert", "_Thread_local"
+]
+private final CEMBED_CPP_ONLY_KEYWORDS = [
+    "alignas", "alignof", "catch", "class", "concept", "const_cast", "consteval", "constexpr",
+    "constinit", "co_await", "co_return", "co_yield", "decltype", "delete", "dynamic_cast",
+    "explicit", "export", "final", "friend", "mutable", "namespace", "new", "noexcept",
+    "nullptr", "operator", "override", "private", "protected", "public", "reinterpret_cast",
+    "requires", "static_assert", "static_cast", "template", "this", "thread_local", "throw",
+    "try", "typeid", "typename", "using", "virtual"
+]
+private final CEMBED_COMMON_TYPES = [
+    "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "bool",
+    "size_t", "ssize_t", "ptrdiff_t", "intptr_t", "uintptr_t",
+    "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t",
+    "FILE", "nv", "NvVal", "NvArr", "NvMap"
+]
+private final CEMBED_CPP_EXTRA_TYPES = ["dim3", "wchar_t", "char8_t", "char16_t", "char32_t"]
+private final CEMBED_DIRECTIVES = [
+    ["#include", "Include a C/C++ header (`#include <header.h>` or `#include \"local.h\"`)."],
+    ["#define", "Define a preprocessor macro or constant."],
+    ["#undef", "Undefine a previously defined preprocessor macro."],
+    ["#ifdef", "Compile block only if macro is defined."],
+    ["#ifndef", "Compile block only if macro is not defined."],
+    ["#if", "Conditional compilation directive."],
+    ["#elif", "Else-if branch of conditional compilation."],
+    ["#else", "Else branch of conditional compilation."],
+    ["#endif", "Close an `#if` / `#ifdef` / `#ifndef` block."],
+    ["#pragma", "Compiler-specific directive (e.g. `#pragma once`)."],
+    ["#error", "Emit a compile-time preprocessor error."]
+]
+
+define class CembedBuiltinInfo {
+    string name
+    string kind
+    string signature
+    array<string> params
+    string doc
+
+    construct(string name, string kind, string signature, array<string> params, string doc) {
+        this.name = name
+        this.kind = kind
+        this.signature = signature
+        this.params = params
+        this.doc = doc
+    }
+}
+
+method cembedIsKeyword(string word, bool isCpp): bool {
+    if (CEMBED_COMMON_KEYWORDS.contains(word)) { return true }
+    if (isCpp) { return CEMBED_CPP_ONLY_KEYWORDS.contains(word) }
+    return CEMBED_C_ONLY_KEYWORDS.contains(word)
+}
+
+method cembedIsCppOnlyKeyword(string word): bool { return CEMBED_CPP_ONLY_KEYWORDS.contains(word) }
+
+method cembedIsTypeName(string word, bool isCpp): bool {
+    return CEMBED_COMMON_TYPES.contains(word) || (isCpp && CEMBED_CPP_EXTRA_TYPES.contains(word))
+}
+
+method cembedKeywords(bool isCpp): array<string> {
+    var out = []
+    for (kw in CEMBED_COMMON_KEYWORDS) { out.append(kw) }
+    var extra = CEMBED_C_ONLY_KEYWORDS
+    if (isCpp) { extra = CEMBED_CPP_ONLY_KEYWORDS }
+    for (kw in extra) { out.append(kw) }
+    return out
+}
+
+method cembedTypes(bool isCpp): array<string> {
+    var out = []
+    for (tp in CEMBED_COMMON_TYPES) { out.append(tp) }
+    if (isCpp) {
+        for (tp in CEMBED_CPP_EXTRA_TYPES) { out.append(tp) }
+    }
+    return out
+}
+
+method cembedBuiltins(bool isCpp): array<CembedBuiltinInfo> {
+    var items = [
+        CembedBuiltinInfo("nv_int", "function", "nv nv_int(long long v)", ["long long v"], "Box a 64-bit integer into a Novus `nv` value."),
+        CembedBuiltinInfo("nv_float", "function", "nv nv_float(double v)", ["double v"], "Box a double-precision float into a Novus `nv` value."),
+        CembedBuiltinInfo("nv_bool", "function", "nv nv_bool(int v)", ["int v"], "Box a boolean (0/1) into a Novus `nv` value."),
+        CembedBuiltinInfo("nv_str", "function", "nv nv_str(const char *s)", ["const char *s"], "Box a NUL-terminated C string into a Novus `nv` string."),
+        CembedBuiltinInfo("nv_str_n", "function", "nv nv_str_n(const char *s, int len)", ["const char *s", "int len"], "Box a byte slice into a Novus `nv` string."),
+        CembedBuiltinInfo("nv_nil", "constant", "nv nv_nil", [], "The Novus `null` value."),
+        CembedBuiltinInfo("nv_ival", "function", "long long nv_ival(nv v)", ["nv v"], "Unbox a Novus integer `nv` to `long long`."),
+        CembedBuiltinInfo("nv_fval", "function", "double nv_fval(nv v)", ["nv v"], "Unbox a Novus float `nv` to `double`."),
+        CembedBuiltinInfo("nv_as_int", "function", "long long nv_as_int(nv v)", ["nv v"], "Coerce a Novus value `nv` to `long long`."),
+        CembedBuiltinInfo("nv_as_float", "function", "double nv_as_float(nv v)", ["nv v"], "Coerce a Novus value `nv` to `double`."),
+        CembedBuiltinInfo("nv_cstr", "function", "const char *nv_cstr(nv v)", ["nv v"], "NUL-terminated C string pointer of a Novus string."),
+        CembedBuiltinInfo("nv_type_of", "function", "int nv_type_of(nv v)", ["nv v"], "Runtime type tag (`NV_NULL`..`NV_OBJ`)."),
+        CembedBuiltinInfo("nv_arr", "function", "nv nv_arr(void)", [], "Allocate an empty Novus array."),
+        CembedBuiltinInfo("nv_arr_push", "function", "void nv_arr_push(nv arr, nv val)", ["nv arr", "nv val"], "Append a Novus value to an array."),
+        CembedBuiltinInfo("nv_map", "function", "nv nv_map(void)", [], "Allocate an empty Novus map."),
+        CembedBuiltinInfo("nv_ffi_to_ptr", "function", "void *nv_ffi_to_ptr(nv v)", ["nv v"], "Extract raw C pointer from a Novus `ffi.Ptr`/int/string."),
+        CembedBuiltinInfo("nv_ffi_from_ptr", "function", "nv nv_ffi_from_ptr(const void *p)", ["const void *p"], "Wrap raw C pointer as Novus integer address."),
+        CembedBuiltinInfo("nv_ffi_from_cstr", "function", "nv nv_ffi_from_cstr(const char *s)", ["const char *s"], "Wrap nullable C string as Novus string or `nv_nil`."),
+        CembedBuiltinInfo("printf", "function", "int printf(const char *fmt, ...)", ["const char *fmt", "..."], "Formatted output to `stdout` (`<stdio.h>`)."),
+        CembedBuiltinInfo("fprintf", "function", "int fprintf(FILE *stream, const char *fmt, ...)", ["FILE *stream", "const char *fmt", "..."], "Formatted output to a stream (`<stdio.h>`)."),
+        CembedBuiltinInfo("snprintf", "function", "int snprintf(char *buf, size_t size, const char *fmt, ...)", ["char *buf", "size_t size", "const char *fmt", "..."], "Format into bounded buffer (`<stdio.h>`)."),
+        CembedBuiltinInfo("malloc", "function", "void *malloc(size_t size)", ["size_t size"], "Allocate `size` bytes on heap (`<stdlib.h>`)."),
+        CembedBuiltinInfo("calloc", "function", "void *calloc(size_t count, size_t size)", ["size_t count", "size_t size"], "Allocate zeroed array (`<stdlib.h>`)."),
+        CembedBuiltinInfo("realloc", "function", "void *realloc(void *ptr, size_t size)", ["void *ptr", "size_t size"], "Resize heap allocation (`<stdlib.h>`)."),
+        CembedBuiltinInfo("free", "function", "void free(void *ptr)", ["void *ptr"], "Release heap memory (`<stdlib.h>`)."),
+        CembedBuiltinInfo("memcpy", "function", "void *memcpy(void *dst, const void *src, size_t n)", ["void *dst", "const void *src", "size_t n"], "Copy `n` bytes (`<string.h>`)."),
+        CembedBuiltinInfo("memset", "function", "void *memset(void *dst, int value, size_t n)", ["void *dst", "int value", "size_t n"], "Fill `n` bytes (`<string.h>`)."),
+        CembedBuiltinInfo("strlen", "function", "size_t strlen(const char *s)", ["const char *s"], "Length of C string (`<string.h>`)."),
+        CembedBuiltinInfo("NULL", "constant", "#define NULL ((void*)0)", [], "Null pointer constant.")
+    ]
+    if (isCpp) {
+        cembedAppendCppBuiltins(items)
+    }
+    return items
+}
+
+method cembedAppendCppBuiltins(array<CembedBuiltinInfo> items) {
+    items.append(CembedBuiltinInfo("std", "namespace", "namespace std", [], "C++ Standard Library namespace."))
+    items.append(CembedBuiltinInfo("__global__", "keyword", "__global__", [], "HIP/CUDA GPU kernel entry qualifier."))
+    items.append(CembedBuiltinInfo("__device__", "keyword", "__device__", [], "HIP/CUDA device-side qualifier."))
+    items.append(CembedBuiltinInfo("__host__", "keyword", "__host__", [], "HIP/CUDA host-side qualifier."))
+    items.append(CembedBuiltinInfo("__shared__", "keyword", "__shared__", [], "HIP/CUDA block-shared memory qualifier."))
+    items.append(CembedBuiltinInfo("__syncthreads", "function", "void __syncthreads(void)", [], "Synchronize threads in GPU block."))
+    items.append(CembedBuiltinInfo("threadIdx", "variable", "const dim3 threadIdx", [], "GPU thread index (`.x`, `.y`, `.z`)."))
+    items.append(CembedBuiltinInfo("blockIdx", "variable", "const dim3 blockIdx", [], "GPU block index (`.x`, `.y`, `.z`)."))
+    items.append(CembedBuiltinInfo("blockDim", "variable", "const dim3 blockDim", [], "GPU block dimensions (`.x`, `.y`, `.z`)."))
+    items.append(CembedBuiltinInfo("gridDim", "variable", "const dim3 gridDim", [], "GPU grid dimensions (`.x`, `.y`, `.z`)."))
+    items.append(CembedBuiltinInfo("hipLaunchKernelGGL", "function", "void hipLaunchKernelGGL(kernel, dim3 blocks, dim3 threads, size_t sharedMem, hipStream_t stream, ...)", ["kernel", "dim3 blocks", "dim3 threads", "size_t sharedMem", "hipStream_t stream", "..."], "Launch a HIP GPU kernel."))
+}
+
+method cembedStdCppItems(): array<CembedBuiltinInfo> {
+    return [
+        CembedBuiltinInfo("vector", "type", "template<class T> class std::vector", [], "Contiguous resizable array (`<vector>`)."),
+        CembedBuiltinInfo("string", "type", "class std::string", [], "Owning byte string (`<string>`)."),
+        CembedBuiltinInfo("string_view", "type", "class std::string_view", [], "Non-owning string view (`<string_view>`)."),
+        CembedBuiltinInfo("array", "type", "template<class T, size_t N> struct std::array", [], "Fixed-size array (`<array>`)."),
+        CembedBuiltinInfo("map", "type", "template<class K, class V> class std::map", [], "Ordered map (`<map>`)."),
+        CembedBuiltinInfo("unordered_map", "type", "template<class K, class V> class std::unordered_map", [], "Hash map (`<unordered_map>`)."),
+        CembedBuiltinInfo("unique_ptr", "type", "template<class T> class std::unique_ptr", [], "Unique smart pointer (`<memory>`)."),
+        CembedBuiltinInfo("shared_ptr", "type", "template<class T> class std::shared_ptr", [], "Shared smart pointer (`<memory>`)."),
+        CembedBuiltinInfo("make_unique", "function", "std::unique_ptr<T> std::make_unique(Args&&... args)", ["Args&&... args"], "Create `std::unique_ptr<T>`."),
+        CembedBuiltinInfo("make_shared", "function", "std::shared_ptr<T> std::make_shared(Args&&... args)", ["Args&&... args"], "Create `std::shared_ptr<T>`."),
+        CembedBuiltinInfo("move", "function", "T&& std::move(T&& value)", ["T&& value"], "Cast to rvalue reference (`<utility>`)."),
+        CembedBuiltinInfo("min", "function", "const T& std::min(const T& a, const T& b)", ["const T& a", "const T& b"], "Smaller of two values (`<algorithm>`)."),
+        CembedBuiltinInfo("max", "function", "const T& std::max(const T& a, const T& b)", ["const T& a", "const T& b"], "Larger of two values (`<algorithm>`)."),
+        CembedBuiltinInfo("sort", "function", "void std::sort(RandomIt first, RandomIt last)", ["RandomIt first", "RandomIt last"], "Sort range `[first, last)` (`<algorithm>`)."),
+        CembedBuiltinInfo("cout", "variable", "std::ostream std::cout", [], "Standard output stream (`<iostream>`)."),
+        CembedBuiltinInfo("cerr", "variable", "std::ostream std::cerr", [], "Standard error stream (`<iostream>`)."),
+        CembedBuiltinInfo("endl", "function", "std::ostream& std::endl(std::ostream& os)", ["std::ostream& os"], "Newline and flush stream.")
+    ]
+}
+
+method cembedBuiltinMembers(string typeName): array<CembedBuiltinInfo> {
+    if (typeName == "dim3" || typeName == "threadIdx" || typeName == "blockIdx" || typeName == "blockDim" || typeName == "gridDim") {
+        return [CembedBuiltinInfo("x", "field", "unsigned int x", [], "X component."), CembedBuiltinInfo("y", "field", "unsigned int y", [], "Y component."), CembedBuiltinInfo("z", "field", "unsigned int z", [], "Z component.")]
+    }
+    if (typeName == "vector" || typeName == "std::vector") {
+        return [CembedBuiltinInfo("size", "function", "size_t size() const", [], "Element count."), CembedBuiltinInfo("data", "function", "T* data()", [], "Contiguous pointer."), CembedBuiltinInfo("push_back", "function", "void push_back(const T& value)", ["const T& value"], "Append element."), CembedBuiltinInfo("resize", "function", "void resize(size_t count)", ["size_t count"], "Resize vector."), CembedBuiltinInfo("empty", "function", "bool empty() const", [], "True when empty."), CembedBuiltinInfo("clear", "function", "void clear()", [], "Remove all elements.")]
+    }
+    if (typeName == "string" || typeName == "std::string") {
+        return [CembedBuiltinInfo("c_str", "function", "const char* c_str() const", [], "C string pointer."), CembedBuiltinInfo("size", "function", "size_t size() const", [], "Byte length."), CembedBuiltinInfo("length", "function", "size_t length() const", [], "Byte length."), CembedBuiltinInfo("empty", "function", "bool empty() const", [], "True when empty."), CembedBuiltinInfo("substr", "function", "std::string substr(size_t pos, size_t len)", ["size_t pos", "size_t len"], "Substring.")]
+    }
+    if (typeName == "NvVal" || typeName == "nv") {
+        return [CembedBuiltinInfo("type", "field", "unsigned char type", [], "Runtime type tag."), CembedBuiltinInfo("slen", "field", "int slen", [], "String byte length."), CembedBuiltinInfo("i", "field", "long long i", [], "Integer slot."), CembedBuiltinInfo("f", "field", "double f", [], "Float slot."), CembedBuiltinInfo("s", "field", "const char *s", [], "String bytes."), CembedBuiltinInfo("a", "field", "NvArr *a", [], "Array pointer."), CembedBuiltinInfo("m", "field", "NvMap *m", [], "Map pointer.")]
+    }
+    if (typeName == "NvArr") {
+        return [CembedBuiltinInfo("items", "field", "nv *items", [], "Elements array."), CembedBuiltinInfo("len", "field", "int len", [], "Element count."), CembedBuiltinInfo("cap", "field", "int cap", [], "Capacity.")]
+    }
+    return []
+}
+
+method cembedFindBuiltin(string name, bool isCpp): CembedBuiltinInfo {
+    for (item in cembedBuiltins(isCpp)) { if (item.name == name) { return item } }
+    return nothing()
+}
+
+method cembedFindStdCpp(string name): CembedBuiltinInfo {
+    for (item in cembedStdCppItems()) { if (item.name == name) { return item } }
+    return nothing()
+}
+
+method cembedDirectiveDoc(string directive): string {
+    for (row in CEMBED_DIRECTIVES) { if (row[0] == directive) { return row[1] } }
+    return ""
+}

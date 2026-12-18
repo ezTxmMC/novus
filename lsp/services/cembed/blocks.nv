@@ -1,0 +1,178 @@
+package cembed
+
+import base/maybe
+import base/model
+import base/text
+import projects/native
+import projects/workspace
+import syntax/lexing
+import syntax/outline
+
+private final CEMBED_LANG_C = "c"
+private final CEMBED_LANG_CPP = "cpp"
+
+define class CembedBlock {
+    string lang
+    bool isCpp
+    integer blockStart
+    integer blockEnd
+    integer keywordEnd
+    integer bodyStart
+    integer bodyEnd
+    string body
+    bool inMethod
+    Decl callable
+    Decl owner
+    array<Span> interpolations
+
+    construct(string lang, integer blockStart, integer blockEnd, integer keywordEnd, integer bodyStart, integer bodyEnd, string body, Decl callable, Decl owner, array<Span> interpolations) {
+        this.lang = lang
+        this.isCpp = lang == CEMBED_LANG_CPP
+        this.blockStart = blockStart
+        this.blockEnd = blockEnd
+        this.keywordEnd = keywordEnd
+        this.bodyStart = bodyStart
+        this.bodyEnd = bodyEnd
+        this.body = body
+        this.inMethod = isSome(callable)
+        this.callable = callable
+        this.owner = owner
+        this.interpolations = interpolations
+    }
+
+    method containsOffset(integer offset): bool {
+        return offset >= this.bodyStart && offset <= this.bodyEnd
+    }
+
+    method touchesKeyword(integer offset): bool {
+        return offset >= this.blockStart && offset <= this.keywordEnd
+    }
+
+    method isDollarSpanAt(integer offset): bool {
+        for (span in this.interpolations) {
+            if (offset >= span.start && offset <= span.end) {
+                return true
+            }
+            if (span.start > 0 && offset == span.start - 1) {
+                return true
+            }
+        }
+        return false
+    }
+}
+
+method cembedBlocksOf(FileContext context): array<CembedBlock> {
+    if (isNone(context) || isNone(context.syntax)) {
+        return []
+    }
+    var blocks = []
+    for (comment in context.syntax.comments) {
+        if (lexingIsCBlock(comment) == false) {
+            continue
+        }
+        var built = cembedBlockFromToken(context.syntax, comment)
+        if (isSome(built)) {
+            blocks.append(built)
+        }
+    }
+    return blocks
+}
+
+method cembedBlockFromToken(SourceFile syntax, Token comment): CembedBlock {
+    var openRel = comment.text.indexOf("{")
+    if (openRel < 0) {
+        return nothing()
+    }
+    var lang = CEMBED_LANG_C
+    var keyLen = 1
+    if (comment.text.startsWith(CEMBED_LANG_CPP)) {
+        lang = CEMBED_LANG_CPP
+        keyLen = 3
+    }
+    var bodyStart = comment.start + openRel + 1
+    var bodyEnd = comment.end
+    var rawEnd = comment.text.length()
+    if (comment.text.endsWith("}")) {
+        bodyEnd = comment.end - 1
+        rawEnd = comment.text.length() - 1
+    }
+    var body = comment.text.substring(openRel + 1, rawEnd)
+    var callable = syntax.enclosingCallable(comment.start)
+    var owner = syntax.enclosingType(comment.start)
+    return CembedBlock(lang, comment.start, comment.end, comment.start + keyLen, bodyStart, bodyEnd, body, callable, owner, comment.interpolations)
+}
+
+method cembedBlockAt(FileContext context, integer offset): CembedBlock {
+    for (block in cembedBlocksOf(context)) {
+        if (block.containsOffset(offset)) {
+            return block
+        }
+    }
+    return nothing()
+}
+
+method cembedBlockKeywordAt(FileContext context, integer offset): CembedBlock {
+    for (block in cembedBlocksOf(context)) {
+        if (block.touchesKeyword(offset)) {
+            return block
+        }
+    }
+    return nothing()
+}
+
+method cembedSourcePath(FileContext context): string {
+    if (isSome(context.closureFile) && context.closureFile.filePath != "") {
+        return context.closureFile.filePath
+    }
+    return context.document.filePath
+}
+
+method cembedSearchDirs(FileContext context, bool isCpp): array<string> {
+    return nativeAllSearchDirs(context.syntax, cembedSourcePath(context), isCpp)
+}
+
+method cembedMatchesPrefix(string label, string lowerPrefix): bool {
+    if (lowerPrefix == "") { return true }
+    return label.toLower().contains(lowerPrefix)
+}
+
+method cembedLastTokenBefore(array<CembedToken> tokens, integer offset): integer {
+    var i = tokens.length() - 1
+    while (i >= 0) {
+        if (tokens[i].end <= offset) { return i }
+        i = i - 1
+    }
+    return -1
+}
+
+method cembedApplyCallItem(CompletionItem item, integer paramCount) {
+    if (paramCount == 0) {
+        item.insertText = item.label + "()"
+        return
+    }
+    item.insertText = item.label + "($1)"
+    item.isSnippet = true
+    item.command = "editor.action.triggerParameterHints"
+}
+
+method cembedAddDollarItem(array<CompletionItem> items, map<string, bool> seen, string name, string prefix, CompletionKind kind, string detail, string bucket, Span span) {
+    if (cembedMatchesPrefix(name, prefix) == false || seen.has(name)) { return }
+    seen[name] = true
+    var item = CompletionItem(name, kind, detail, "", name, false, bucket + name.toLower())
+    item.replaceSpan = span
+    items.append(item)
+}
+
+method cembedCompleteDirective(CembedToken tok, integer offset): array<CompletionItem> {
+    var prefix = tok.text.substring(0, offset - tok.start).toLower()
+    var span = tok.span()
+    var items = []
+    for (row in CEMBED_DIRECTIVES) {
+        if (row[0].toLower().startsWith(prefix)) {
+            var item = CompletionItem(row[0], CompletionKind.Keyword, "preprocessor", row[1], row[0], false, "00_" + row[0])
+            item.replaceSpan = span
+            items.append(item)
+        }
+    }
+    return items
+}

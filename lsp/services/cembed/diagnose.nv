@@ -1,0 +1,94 @@
+package cembed
+
+import base/model
+import base/text
+import os
+import projects/native
+import projects/workspace
+
+private final CEMBED_DIAG_SOURCE = "novus"
+private final CEMBED_CODE_UNTERM_STR = "cblock-unterminated-string"
+private final CEMBED_CODE_UNTERM_COMMENT = "cblock-unterminated-comment"
+private final CEMBED_CODE_DELIM = "cblock-unbalanced-delimiter"
+private final CEMBED_CODE_CPP_IN_C = "cblock-cpp-in-c"
+private final CEMBED_CODE_MISSING_INCLUDE = "cblock-missing-include"
+
+method cembedDiagnostics(FileContext context): array<Diagnostic> {
+    var findings = []
+    var blocks = cembedBlocksOf(context)
+    if (blocks.length() == 0) {
+        return findings
+    }
+    var srcPath = cembedSourcePath(context)
+    var srcDir = cembedDirOf(srcPath)
+    for (block in blocks) {
+        cembedCheckBlock(context, block, srcDir, findings)
+    }
+    return findings
+}
+
+method cembedCheckBlock(FileContext context, CembedBlock block, string srcDir, array<Diagnostic> findings) {
+    var tokens = cembedLex(block)
+    var searchDirs = cembedSearchDirs(context, block.isCpp)
+    var parenStack = []
+    var bracketStack = []
+    var i = 0
+    while (i < tokens.length()) {
+        var tok = tokens[i]
+        cembedCheckToken(block, tok, srcDir, searchDirs, parenStack, bracketStack, findings)
+        i = i + 1
+    }
+    for (openTok in parenStack) {
+        findings.append(Diagnostic(openTok.span(), Severity.Error, CEMBED_DIAG_SOURCE, CEMBED_CODE_DELIM, "unclosed '(' in " + block.lang + " { } block"))
+    }
+    for (openTok in bracketStack) {
+        findings.append(Diagnostic(openTok.span(), Severity.Error, CEMBED_DIAG_SOURCE, CEMBED_CODE_DELIM, "unclosed '[' in " + block.lang + " { } block"))
+    }
+}
+
+method cembedCheckToken(CembedBlock block, CembedToken tok, string srcDir, array<string> searchDirs, array<CembedToken> parenStack, array<CembedToken> bracketStack, array<Diagnostic> findings) {
+    if (tok.terminated == false && (tok.kind == CEMBED_TOK_STRING || tok.kind == CEMBED_TOK_CHAR)) {
+        findings.append(Diagnostic(tok.span(), Severity.Error, CEMBED_DIAG_SOURCE, CEMBED_CODE_UNTERM_STR, "unterminated literal in " + block.lang + " { } block"))
+        return
+    }
+    if (tok.terminated == false && tok.kind == CEMBED_TOK_COMMENT) {
+        findings.append(Diagnostic(tok.span(), Severity.Error, CEMBED_DIAG_SOURCE, CEMBED_CODE_UNTERM_COMMENT, "unterminated block comment in " + block.lang + " { } block"))
+        return
+    }
+    if (tok.kind == CEMBED_TOK_HEADER && tok.text.startsWith("\"") && srcDir != "" && os.isDir(srcDir)) {
+        var resolved = nativeResolveHeader(tok.text, srcDir, searchDirs)
+        if (resolved == "") {
+            findings.append(Diagnostic(tok.span(), Severity.Warning, CEMBED_DIAG_SOURCE, CEMBED_CODE_MISSING_INCLUDE, "header " + tok.text + " was not found on include paths"))
+        }
+        return
+    }
+    if (block.isCpp == false && tok.kind == CEMBED_TOK_IDENT && cembedIsCppOnlyKeyword(tok.text)) {
+        findings.append(Diagnostic(tok.span(), Severity.Warning, CEMBED_DIAG_SOURCE, CEMBED_CODE_CPP_IN_C, "C++ keyword '" + tok.text + "' used inside a 'c { }' block; use 'cpp { }' instead"))
+        return
+    }
+    if (block.isCpp == false && tok.isPunct("::")) {
+        findings.append(Diagnostic(tok.span(), Severity.Warning, CEMBED_DIAG_SOURCE, CEMBED_CODE_CPP_IN_C, "C++ scope operator '::' used inside a 'c { }' block; use 'cpp { }' instead"))
+        return
+    }
+    cembedTrackDelimiters(block, tok, parenStack, bracketStack, findings)
+}
+
+method cembedTrackDelimiters(CembedBlock block, CembedToken tok, array<CembedToken> parenStack, array<CembedToken> bracketStack, array<Diagnostic> findings) {
+    if (tok.isPunct("(")) { parenStack.append(tok); return }
+    if (tok.isPunct(")")) {
+        if (parenStack.length() == 0) {
+            findings.append(Diagnostic(tok.span(), Severity.Error, CEMBED_DIAG_SOURCE, CEMBED_CODE_DELIM, "unexpected ')' in " + block.lang + " { } block"))
+            return
+        }
+        parenStack.pop()
+        return
+    }
+    if (tok.isPunct("[")) { bracketStack.append(tok); return }
+    if (tok.isPunct("]")) {
+        if (bracketStack.length() == 0) {
+            findings.append(Diagnostic(tok.span(), Severity.Error, CEMBED_DIAG_SOURCE, CEMBED_CODE_DELIM, "unexpected ']' in " + block.lang + " { } block"))
+            return
+        }
+        bracketStack.pop()
+    }
+}

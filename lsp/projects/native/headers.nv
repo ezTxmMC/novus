@@ -1,0 +1,193 @@
+package native
+
+import base/platform
+import base/text
+import os
+import path
+import strings
+import syntax/outline
+
+private final NATIVE_HEADER_EXTS = [".h", ".hpp", ".hh", ".hxx", ".cuh"]
+private final NATIVE_LIST_LIMIT = 120
+
+method nativeCppIncludeDirs(): array<string> {
+    var dirs = []
+    if (os.isDir("/usr/include/c++") == false) {
+        return dirs
+    }
+    var entries = listDirectoryEntries("/usr/include/c++")
+    var i = entries.length() - 1
+    while (i >= 0) {
+        var verDir = path.join("/usr/include/c++", entries[i])
+        if (os.isDir(verDir)) {
+            nativeAppendDir(dirs, verDir)
+            nativeAppendDir(dirs, path.join("/usr/include/x86_64-linux-gnu/c++", entries[i]))
+            nativeAppendDir(dirs, path.join("/usr/include/aarch64-linux-gnu/c++", entries[i]))
+            return dirs
+        }
+        i = i - 1
+    }
+    return dirs
+}
+
+method nativeAllSearchDirs(SourceFile syntax, string sourceFile, bool isCpp): array<string> {
+    var dirs = []
+    var sourceDir = ""
+    if (sourceFile != "") {
+        sourceDir = path.dirname(sourceFile)
+        nativeAppendDir(dirs, sourceDir)
+    }
+    for (imp in syntax.nativeImports) {
+        for (incDir in imp.includes) {
+            var resolved = incDir
+            if (sourceDir != "" && path.isAbsolute(resolved) == false) {
+                resolved = path.join(sourceDir, resolved)
+            }
+            nativeAppendDir(dirs, resolved)
+        }
+    }
+    for (manifestDir in nativeManifestIncludes(sourceDir)) {
+        nativeAppendDir(dirs, manifestDir)
+    }
+    var rocmRoot = environmentValue("ROCM_PATH", "")
+    if (rocmRoot == "") {
+        rocmRoot = "/opt/rocm"
+    }
+    nativeAppendDir(dirs, path.join(rocmRoot, "include"))
+    if (isCpp) {
+        for (cppDir in nativeCppIncludeDirs()) {
+            nativeAppendDir(dirs, cppDir)
+        }
+    }
+    for (sysDir in NATIVE_SYSTEM_INCLUDES) {
+        nativeAppendDir(dirs, sysDir)
+    }
+    return dirs
+}
+
+method nativeIsHeaderName(string name, bool isCpp): bool {
+    if (name == "" || name.startsWith(".")) {
+        return false
+    }
+    for (ext in NATIVE_HEADER_EXTS) {
+        if (name.endsWith(ext)) {
+            return true
+        }
+    }
+    if (isCpp && name.contains(".") == false) {
+        return true
+    }
+    return false
+}
+
+method nativeListHeaderEntries(array<string> searchDirs, string typedPrefix, bool isCpp): array<string> {
+    var subDir = ""
+    var fileFilter = typedPrefix
+    var slash = strings.lastIndexOf(typedPrefix, "/")
+    if (slash >= 0) {
+        subDir = typedPrefix.substring(0, slash)
+        fileFilter = typedPrefix.substring(slash + 1, typedPrefix.length())
+    }
+    var lowerFilter = fileFilter.toLower()
+    var found = []
+    var seen = {}
+    for (rootDir in searchDirs) {
+        var scanDir = rootDir
+        if (subDir != "") {
+            scanDir = path.join(rootDir, subDir)
+        }
+        if (os.isDir(scanDir) == false) {
+            continue
+        }
+        nativeCollectHeaderDir(scanDir, subDir, lowerFilter, isCpp, found, seen)
+        if (found.length() >= NATIVE_LIST_LIMIT) {
+            return found
+        }
+    }
+    return found
+}
+
+method nativeCollectHeaderDir(string scanDir, string subDir, string lowerFilter, bool isCpp, array<string> found, map<string, bool> seen) {
+    var prefix = ""
+    if (subDir != "") {
+        prefix = subDir + "/"
+    }
+    for (entry in listDirectoryEntries(scanDir)) {
+        if (found.length() >= NATIVE_LIST_LIMIT) {
+            return
+        }
+        if (entry.startsWith(".") || (lowerFilter != "" && entry.toLower().contains(lowerFilter) == false)) {
+            continue
+        }
+        var fullEntry = path.join(scanDir, entry)
+        var label = prefix + entry
+        if (os.isDir(fullEntry)) {
+            label = label + "/"
+            if (seen.has(label) == false) {
+                seen[label] = true
+                found.append(label)
+            }
+            continue
+        }
+        if (nativeIsHeaderName(entry, isCpp) && seen.has(label) == false) {
+            seen[label] = true
+            found.append(label)
+        }
+    }
+}
+
+method nativeSymbolsForHeaders(array<string> rawHeaders, string sourceFile, array<string> searchDirs): array<NativeSymbol> {
+    var out = []
+    var seen = {}
+    var sourceDir = ""
+    if (sourceFile != "") {
+        sourceDir = path.dirname(sourceFile)
+    }
+    for (raw in rawHeaders) {
+        var resolved = nativeResolveHeader(raw, sourceDir, searchDirs)
+        if (resolved != "") {
+            nativeCollectBfs(resolved, searchDirs, out, seen)
+        }
+    }
+    return out
+}
+
+method nativeFindDeclSpan(string headerFile, string symbolName): Span {
+    if (headerFile == "" || symbolName == "" || os.isFile(headerFile) == false) {
+        return Span(0, 0)
+    }
+    var content = readTextFile(headerFile)
+    var nameLen = symbolName.length()
+    var cursor = 0
+    var total = content.length()
+    while (cursor < total) {
+        var hit = content.indexOf(symbolName, cursor)
+        if (hit < 0) {
+            return Span(0, 0)
+        }
+        var end = hit + nameLen
+        var leftOk = hit == 0 || nativeIsWordChar(content.charAt(hit - 1)) == false
+        var rightOk = end >= total || nativeIsWordChar(content.charAt(end)) == false
+        if (leftOk && rightOk && nativeLooksLikeDeclHit(content, hit, end)) {
+            return Span(hit, end)
+        }
+        cursor = end
+    }
+    return Span(0, 0)
+}
+
+method nativeLooksLikeDeclHit(string content, integer start, integer end): bool {
+    var lineStart = start
+    while (lineStart > 0 && content.charAt(lineStart - 1) != "\n") {
+        lineStart = lineStart - 1
+    }
+    var before = content.substring(lineStart, start).trim()
+    if (before.startsWith("//") || before.startsWith("*") || before.startsWith("/*")) {
+        return false
+    }
+    if (before.startsWith("#define")) {
+        return true
+    }
+    var after = content.substring(end, content.length()).trim()
+    return after.startsWith("(") || after.startsWith("=") || after.startsWith(",") || after.startsWith("{") || after.startsWith(";")
+}

@@ -1,0 +1,122 @@
+package native
+
+import base/model
+import base/platform
+import base/text
+import os
+import path
+import syntax/lexing
+
+private final NATIVE_CHECK_TIMEOUT = 5
+
+define class NativeCheckDiagnostic {
+    string filePath
+    integer line
+    integer column
+    Severity severity
+    string message
+    string code
+
+    construct(string filePath, integer line, integer column, Severity severity, string message, string code) {
+        this.filePath = filePath
+        this.line = line
+        this.column = column
+        this.severity = severity
+        this.message = message
+        this.code = code
+    }
+}
+
+method nativeCheckEmbeddedBlocks(string entryFile, string displayPath): array<NativeCheckDiagnostic> {
+    if (entryFile == "" || os.isFile(entryFile) == false) {
+        return []
+    }
+    var source = readTextFile(entryFile)
+    if (source.contains("c {") == false && source.contains("c{") == false && source.contains("cpp {") == false && source.contains("cpp{") == false) {
+        return []
+    }
+    var lexed = lexText(source)
+    var blocks = []
+    var useCpp = source.contains("import cpp")
+    for (comment in lexed.comments) {
+        if (lexingIsCBlock(comment)) {
+            blocks.append(comment)
+            if (comment.text.startsWith("cpp")) {
+                useCpp = true
+            }
+        }
+    }
+    if (blocks.length() == 0) {
+        return []
+    }
+    var compiler = nativePickCheckCompiler(useCpp, source)
+    if (compiler == "") {
+        return []
+    }
+    return nativeRunSyntaxCheck(compiler, useCpp, source, lexed, blocks, entryFile, displayPath)
+}
+
+method nativePickCheckCompiler(bool useCpp, string source): string {
+    if (useCpp) {
+        if ((source.contains("__global__") || source.contains("hipLaunchKernelGGL")) && commandExists("hipcc")) {
+            return "hipcc"
+        }
+        for (cand in ["clang++", "g++", "c++"]) {
+            if (commandExists(cand)) { return cand }
+        }
+        return ""
+    }
+    for (cand in ["clang", "gcc", "cc"]) {
+        if (commandExists(cand)) { return cand }
+    }
+    return ""
+}
+
+method nativeRunSyntaxCheck(string compiler, bool useCpp, string source, LexResult lexed, array<Token> blocks, string entryFile, string displayPath): array<NativeCheckDiagnostic> {
+    var workDir = createTempDirectory("novus-lsp-ccheck-")
+    if (workDir == "") {
+        return []
+    }
+    var ext = ".c"
+    if (useCpp) { ext = ".cpp" }
+    var unitPath = path.join(workDir, "check_unit" + ext)
+    var unitText = nativeBuildVirtualUnit(source, lexed, blocks, displayPath, useCpp)
+    writeTextFile(unitPath, unitText)
+    var cmd = nativeBuildCheckCommand(compiler, useCpp, source, entryFile, unitPath)
+    var finished = runCommand(cmd, NATIVE_CHECK_TIMEOUT)
+    removeTree(workDir)
+    if (finished.started == false || finished.timedOut) {
+        return []
+    }
+    return nativeParseCompilerDiagnostics(finished.output, displayPath, useCpp)
+}
+
+method nativeBuildCheckCommand(string compiler, bool useCpp, string source, string entryFile, string unitPath): string {
+    var parts = [shellQuote(compiler), "-fsyntax-only", "-fno-color-diagnostics"]
+    if (useCpp && compiler != "hipcc") {
+        parts.append("-std=c++17")
+        if (source.contains("hip/") || source.contains("__global__")) {
+            parts.append("-D__HIP_PLATFORM_AMD__")
+        }
+    }
+    if (useCpp == false) {
+        parts.append("-std=c11")
+    }
+    parts.append("-Wno-unused-variable")
+    parts.append("-Wno-unused-parameter")
+    parts.append("-Wno-unused-function")
+    var srcDir = path.dirname(entryFile)
+    if (srcDir != "" && os.isDir(srcDir)) {
+        parts.append("-I" + shellQuote(srcDir))
+    }
+    for (incDir in nativeManifestIncludes(srcDir)) {
+        parts.append("-I" + shellQuote(incDir))
+    }
+    var rocmInc = path.join(environmentValue("ROCM_PATH", "/opt/rocm"), "include")
+    if (os.isDir(rocmInc) && (source.contains("hip/") || source.contains("rocm"))) {
+        parts.append("-I" + shellQuote(rocmInc))
+    }
+    parts.append(shellQuote(unitPath))
+    parts.append("2>&1")
+    return parts.join(" ")
+}

@@ -82,7 +82,7 @@ Install prebuilt `novusc` and `novus-lsp` binaries on Linux or macOS in one comm
 curl -fsSL https://raw.githubusercontent.com/ezTxmMC/novus/master/install.sh | sh
 ```
 
-Pass flags via `sh -s --` (for example `... | sh -s -- --dir /usr/local/bin`, `--version v0.1.0-pre.alpha.11`, `--from-source`, or `--no-lsp`) or env vars (`NOVUS_VERSION`, `NOVUS_INSTALL_DIR`, `NOVUS_FROM_SOURCE=1`, `NOVUS_NO_LSP=1`). Keep your installation up to date later with:
+Pass flags via `sh -s --` (for example `... | sh -s -- --dir /usr/local/bin`, `--version v0.1.0-pre.alpha.12`, `--from-source`, or `--no-lsp`) or env vars (`NOVUS_VERSION`, `NOVUS_INSTALL_DIR`, `NOVUS_FROM_SOURCE=1`, `NOVUS_NO_LSP=1`). Keep your installation up to date later with:
 
 ```sh
 novusc upgrade --check        # check for newer releases

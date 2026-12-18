@@ -49,7 +49,7 @@ Usage:
   sh install.sh [options]
 
 Options:
-  --version <tag>   Install a specific release tag (e.g. v0.1.0-pre.alpha.11)
+  --version <tag>   Install a specific release tag (e.g. v0.1.0-pre.alpha.12)
   --dir <path>      Install directory (default: ~/.local/bin, or /usr/local/bin as root)
   --from-source     Clone and bootstrap novusc + novus-lsp from source
   --no-lsp          Skip installing novus-lsp

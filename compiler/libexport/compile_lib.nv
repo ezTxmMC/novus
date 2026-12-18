@@ -18,7 +18,7 @@ method sharedLibFileName(string name, map<string, string> options): string {
 }
 
 method sharedLinkLibs(map<string, string> options): string {
-    if (isWindows(options)) { return " -lm -lws2_32" }
+    if (isWindows(options)) { return " -static-libgcc -lm -lws2_32" }
     if (isAndroid(options)) { return " -Wl,--as-needed -lm -ldl -llog" }
     if (isLinux(options)) { return " -Wl,--as-needed -lm -lpthread -ldl" }
     return " -lm -lpthread"
@@ -75,6 +75,12 @@ method compileSharedLibrary(string code, string outDir, string name, map<string,
     if (plan["ldflags"] != "") { libs = libs + " " + plan["ldflags"] }
     var sharedCmd = compiler + " " + flags + " " + driver.quoted(cFile) + " -o " + driver.quoted(libFile) + libs
     runShellBuild(sharedCmd, "shared library compilation", cFile)
+    if (isWindows(options)) {
+        var impLib = path.join(outDir, "lib" + name + ".dll.a")
+        if (os.isFile(impLib)) {
+            os.copy(impLib, path.join(outDir, name + ".lib"))
+        }
+    }
 
     var staticFile = ""
     if (options.has("--static")) {

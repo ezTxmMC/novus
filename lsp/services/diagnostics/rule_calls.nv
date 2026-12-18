@@ -105,7 +105,7 @@ define class DiagnosticsNameJudge {
     }
 
     method isTypeOrModule(string name): bool {
-        return isSome(this.context.index().typeNamed(name)) || this.context.index().hasQualifier(name)
+        return isSome(this.context.index().typeNamed(name)) || this.context.index().hasQualifier(name) || this.context.syntax.nativeAliases.contains(name)
     }
 
     method isConstantOfOwnEnum(Scope scope, string name): bool {

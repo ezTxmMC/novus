@@ -67,7 +67,7 @@ define class ParsingTopLevel {
             return
         }
         if (parsingStartsExternBlock(this.cursor, at, token)) {
-            parsingSkipExternBlock(this.cursor)
+            parsingSkipExternBlock(this.cursor, this.file)
             return
         }
         if (this.startsGlobal(at, token)) {

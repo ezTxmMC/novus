@@ -18,6 +18,7 @@ method runImportCases() {
     runModuleCases()
     runUnusedImportCases()
     runDependencyImportCases()
+    runNativeImportCases()
 }
 
 // Amendment 7 (V135): without a manifest only an entry file is certain to fail on an import that leads nowhere.
@@ -103,4 +104,13 @@ method runDependencyImportCases() {
         "/dep/lib.nv": "method depHelper() {\n    return\n}\n"
     })
     dgShow("a ready dependency without that path is an unresolved-import", ready.ownOf("/p/main.nv"))
+}
+
+method runNativeImportCases() {
+    println("== native C/C++/HIP imports and extern blocks register aliases cleanly")
+    var nativeWorld = DgWorld({
+        "/p/project.nv": "project \"p\"\n",
+        "/p/main.nv": "import cpp \"<hip/hip_runtime.h>\" as hip\nimport c \"<math.h>\"\nextern c {\n    method hypot(float a, float b): float\n}\nextern cpp hip {\n    method hipDeviceSynchronize(): integer\n}\n\nmethod main() {\n    println(hip.hipSuccess)\n    println(math.hypot(3.0, 4.0))\n}\n"
+    })
+    dgShow("native C/C++/HIP imports and extern blocks", nativeWorld.ownOf("/p/main.nv"))
 }

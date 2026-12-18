@@ -58,14 +58,18 @@ define class ParsingImports {
     }
 
     method skipNativeImport() {
+        var header = this.cursor.tokenAt(this.cursor.pos + 1).value
+        var state = { "alias": parsingDefaultNativeAlias(header) }
         this.cursor.pos = this.cursor.pos + 2
-        while (this.cursor.atEnd() == false && this.skipNativeClause()) {
+        while (this.cursor.atEnd() == false && this.skipNativeClause(state)) {
         }
+        parsingRecordNativeAlias(this.file, state["alias"])
     }
 
-    method skipNativeClause(): bool {
+    method skipNativeClause(map<string, string> state): bool {
         var word = this.cursor.current()
         if (word.isIdent("as") && this.cursor.identAt(this.cursor.pos + 1)) {
+            state["alias"] = this.cursor.tokenAt(this.cursor.pos + 1).text
             this.cursor.pos = this.cursor.pos + 2
             return true
         }

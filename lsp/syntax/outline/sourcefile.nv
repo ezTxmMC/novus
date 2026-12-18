@@ -51,6 +51,7 @@ define class SourceFile {
     string packageName
     Span packageSpan
     array<ImportDecl> imports
+    array<string> nativeAliases
     array<Decl> decls
     array<SyntaxIssue> issues
     array<Token> tokens
@@ -65,6 +66,7 @@ define class SourceFile {
         this.packageName = ""
         this.packageSpan = Span(-1, -1)
         this.imports = []
+        this.nativeAliases = []
         this.decls = []
         this.issues = []
         this.tokens = []

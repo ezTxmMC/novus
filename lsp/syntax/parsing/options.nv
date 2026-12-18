@@ -160,9 +160,10 @@ method parsingStartsExternBlock(ParsingCursor cursor, integer at, Token token): 
     return cursor.identWordAt(at + 1, "c") || cursor.identWordAt(at + 1, "cpp")
 }
 
-method parsingSkipExternBlock(ParsingCursor cursor) {
+method parsingSkipExternBlock(ParsingCursor cursor, SourceFile file) {
     cursor.pos = cursor.pos + 2
     if (cursor.current().kind == TokenKind.Ident) {
+        parsingRecordNativeAlias(file, cursor.current().text)
         cursor.advance()
     }
     if (cursor.punctAt(cursor.pos, "{") == false) {

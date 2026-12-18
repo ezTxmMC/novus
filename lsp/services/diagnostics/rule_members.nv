@@ -181,7 +181,7 @@ define class DiagnosticsModuleUses {
     method isMissingModule(DiagnosticsUse use): bool {
         var name = use.token.text
         var index = this.context.index()
-        if (index.isStandardQualifier(name) == false || this.context.project.closure.loadedStdModules.contains(name)) {
+        if (index.isStandardQualifier(name) == false || this.context.project.closure.loadedStdModules.contains(name) || this.context.syntax.nativeAliases.contains(name)) {
             return false
         }
         if (isSome(index.typeNamed(name))) {

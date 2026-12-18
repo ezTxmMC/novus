@@ -60,6 +60,9 @@ main.nv: no unresolved-import, and no judgement of names
   (none)
 a ready dependency without that path is an unresolved-import
   1:9 error unresolved-import: module github.com/x/dep has no package or file 'nothing'
+== native C/C++/HIP imports and extern blocks register aliases cleanly
+native C/C++/HIP imports and extern blocks
+  (none)
 == duplicate-definition: the second class or enum of a name, with the first related
 main.nv
   (none)

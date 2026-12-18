@@ -8,7 +8,7 @@ import base/text
 private final LEXING_C_BYTE = 99
 private final LEXING_P_BYTE = 112
 private final LEXING_APOSTROPHE_BYTE = 39
-private final LEXING_C_BLOCK_NAME_CONTEXT = { "method": true, "class": true, "construct": true, "async": true }
+private final LEXING_C_BLOCK_NAME_CONTEXT = { "method": true, "class": true, "construct": true, "async": true, "extern": true }
 private final LEXING_C_BLOCK_NAME_PUNCT = { ".": true, "@": true }
 
 // Does the word at the cursor open a C block? Then the block is consumed and true is returned.

@@ -1,0 +1,117 @@
+package nativebuild
+
+import os
+import path
+
+// Compiler and SDK discovery for native C / C++ / AMD HIP builds.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+method appendUniqueText(array<string> list, string item) {
+    if (item != "" && list.contains(item) == false) {
+        list.append(item)
+    }
+}
+
+method hasUnixBin(string name): bool {
+    var pathEnv = env("PATH")
+    if (pathEnv == "") {
+        return os.hasCommand(name)
+    }
+    for (dir in pathEnv.split(":")) {
+        if (dir != "" && os.isFile(path.join(dir, name))) {
+            return true
+        }
+    }
+    return false
+}
+
+method detectRocmRoot(): string {
+    var fromEnv = env("ROCM_PATH")
+    if (fromEnv != "" && os.isDir(fromEnv)) {
+        return fromEnv
+    }
+    if (os.isDir("/opt/rocm")) {
+        return "/opt/rocm"
+    }
+    return ""
+}
+
+method applyAutoHipPaths(map<string, object> meta) {
+    if (meta["hip"] == false) {
+        return
+    }
+    var rocm = detectRocmRoot()
+    if (rocm == "" || os.isFile(path.join(rocm, "include/hip/hip_runtime.h")) == false) {
+        return
+    }
+    var hasPlatformDefine = false
+    for (flag in meta["flags"]) {
+        if (flag.contains("__HIP_PLATFORM_")) {
+            hasPlatformDefine = true
+        }
+    }
+    if (hasPlatformDefine == false) {
+        appendUniqueText(meta["flags"], "-D__HIP_PLATFORM_AMD__")
+    }
+    appendUniqueText(meta["includes"], path.join(rocm, "include"))
+    var libDir = path.join(rocm, "lib")
+    if (os.isDir(libDir)) {
+        appendUniqueText(meta["libpaths"], libDir)
+    }
+    if (meta["links"].length() == 0) {
+        appendUniqueText(meta["links"], "amdhip64")
+    }
+}
+
+method resolveNativeCompiler(map<string, object> meta, map<string, string> options, string defaultCc): string {
+    if (options.has("--target")) {
+        var zig = env("NOVUS_ZIG")
+        if (zig == "") { zig = "zig" }
+        if (options.has("--cc")) { zig = options["--cc"] }
+        if (meta["cpp"]) {
+            return zig + " c++ -target " + options["--target"]
+        }
+        return zig + " cc -target " + options["--target"]
+    }
+    if (options.has("--cc")) { return options["--cc"] }
+    if (meta["cc"] != "") { return "" + meta["cc"] }
+    if (meta["cpp"] == false) { return defaultCc }
+    if (env("NOVUS_CXX") != "") { return env("NOVUS_CXX") }
+    if (meta["hipkernel"]) {
+        if (os.hasCommand("hipcc")) { return "hipcc" }
+        var rocm = detectRocmRoot()
+        if (rocm != "" && os.isFile(path.join(rocm, "bin/hipcc"))) {
+            return path.join(rocm, "bin/hipcc")
+        }
+    }
+    if (platform() == "windows") { return "g++" }
+    if (hasUnixBin("g++")) { return "g++" }
+    if (hasUnixBin("clang++")) { return "clang++" }
+    return "c++"
+}
+
+method isClangLikeCpp(string compiler): bool {
+    var lower = compiler.toLower()
+    return lower.contains("clang") || lower.contains("hipcc") || lower.contains("zig ")
+}
+
+method isHipCompiler(string compiler): bool {
+    return compiler.toLower().contains("hipcc")
+}
+
+method queryPkgConfig(array<string> pkgs, string flag): string {
+    if (pkgs.length() == 0 || os.hasCommand("pkg-config") == false) {
+        return ""
+    }
+    var args = []
+    for (pkg in pkgs) {
+        args.append(os.shellQuote(pkg))
+    }
+    var res = os.run("pkg-config " + flag + " " + args.join(" ") + " 2>/dev/null")
+    if (res["code"] != 0) {
+        return ""
+    }
+    return ("" + res["output"]).trim()
+}

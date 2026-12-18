@@ -1,0 +1,154 @@
+package nativebuild
+
+import os
+import path
+
+import manifest
+
+// Resolves C / C++ / HIP build plans from embedded `/* nv:native ... */` tags,
+// `project.nv` native directives and CLI options.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+method parseNativeMeta(string code): map<string, object> {
+    var meta = {
+        "cpp": false, "hip": false, "hipkernel": false, "cc": "",
+        "links": [], "includes": [], "libpaths": [], "flags": [], "ldflags": [], "pkgs": []
+    }
+    if (code.startsWith("/* nv:native ") == false) {
+        return meta
+    }
+    var end = code.indexOf(" */")
+    if (end < 13) {
+        return meta
+    }
+    var body = code.substring(13, end)
+    for (part in body.split(" | ")) {
+        var eq = part.indexOf("=")
+        if (eq <= 0) { continue }
+        var key = part.substring(0, eq)
+        var val = part.substring(eq + 1, part.length())
+        if (key == "lang" && val == "cpp") { meta["cpp"] = true }
+        else if (key == "hip" && val == "1") { meta["hip"] = true }
+        else if (key == "hipkernel" && val == "1") { meta["hipkernel"] = true }
+        else if (key == "link") { appendUniqueText(meta["links"], val) }
+        else if (key == "include") { appendUniqueText(meta["includes"], val) }
+        else if (key == "libpath") { appendUniqueText(meta["libpaths"], val) }
+        else if (key == "flag") { appendUniqueText(meta["flags"], val) }
+        else if (key == "pkgconfig") { appendUniqueText(meta["pkgs"], val) }
+    }
+    return meta
+}
+
+method mergeManifestNative(string searchDir, map<string, object> meta) {
+    if (searchDir == "") {
+        return
+    }
+    var manifestPath = findManifest(searchDir)
+    if (manifestPath == "") {
+        return
+    }
+    var m = parseManifest(manifestPath)
+    if (m.cc() != "") { meta["cc"] = m.cc() }
+    for (v in m.links()) { appendUniqueText(meta["links"], v) }
+    for (v in m.cflags()) { appendUniqueText(meta["flags"], v) }
+    for (v in m.ldflags()) { appendUniqueText(meta["ldflags"], v) }
+    for (v in m.pkgconfigs()) { appendUniqueText(meta["pkgs"], v) }
+    for (v in m.includes()) {
+        var resolved = v
+        if (path.isAbsolute(v) == false) { resolved = path.join(m.dir(), v) }
+        appendUniqueText(meta["includes"], resolved)
+    }
+    for (v in m.libpaths()) {
+        var resolved = v
+        if (path.isAbsolute(v) == false) { resolved = path.join(m.dir(), v) }
+        appendUniqueText(meta["libpaths"], resolved)
+    }
+}
+
+method hasManifestNativeConfig(string searchDir): bool {
+    if (searchDir == "") {
+        return false
+    }
+    var manifestPath = findManifest(searchDir)
+    if (manifestPath == "") {
+        return false
+    }
+    var m = parseManifest(manifestPath)
+    return m.cc() != "" || m.links().length() > 0 || m.includes().length() > 0 ||
+        m.libpaths().length() > 0 || m.cflags().length() > 0 ||
+        m.ldflags().length() > 0 || m.pkgconfigs().length() > 0
+}
+
+method mergeCliNative(map<string, string> options, map<string, object> meta) {
+    if (options.has("--cpp")) { meta["cpp"] = true }
+    if (options.has("--ldflags")) { appendUniqueText(meta["ldflags"], options["--ldflags"]) }
+    if (options.has("-l")) {
+        for (v in options["-l"].split("\n")) { appendUniqueText(meta["links"], v) }
+    }
+    if (options.has("-I")) {
+        for (v in options["-I"].split("\n")) { appendUniqueText(meta["includes"], v) }
+    }
+    if (options.has("-L")) {
+        for (v in options["-L"].split("\n")) { appendUniqueText(meta["libpaths"], v) }
+    }
+}
+
+method buildNativePlan(string code, map<string, string> options, string defaultCc, string searchDir, bool useRpath): map<string, string> {
+    var meta = parseNativeMeta(code)
+    mergeManifestNative(searchDir, meta)
+    mergeCliNative(options, meta)
+    applyAutoHipPaths(meta)
+
+    var compiler = resolveNativeCompiler(meta, options, defaultCc)
+    var extraCflags = []
+    var extraLdflags = []
+    if (meta["cpp"]) {
+        extraCflags.append("-std=c++17")
+        if (isClangLikeCpp(compiler)) {
+            extraCflags.append("-Wno-c99-designator")
+        }
+    }
+    if (meta["hipkernel"] && isHipCompiler(compiler)) {
+        extraCflags.append("-x hip")
+    }
+    for (inc in meta["includes"]) {
+        extraCflags.append("-I" + os.shellQuote(inc))
+    }
+    for (flag in meta["flags"]) {
+        extraCflags.append(flag)
+    }
+    for (dir in meta["libpaths"]) {
+        extraLdflags.append("-L" + os.shellQuote(dir))
+        if (useRpath) {
+            extraLdflags.append("-Wl,-rpath," + os.shellQuote(dir))
+        }
+    }
+    for (lib in meta["links"]) {
+        if (lib.startsWith("-") || lib.endsWith(".a") || lib.endsWith(".so") || lib.endsWith(".dylib") || lib.endsWith(".lib")) {
+            extraLdflags.append(os.shellQuote(lib))
+        } else {
+            extraLdflags.append("-l" + lib)
+        }
+    }
+    for (lf in meta["ldflags"]) {
+        extraLdflags.append(lf)
+    }
+    var pkgCflags = queryPkgConfig(meta["pkgs"], "--cflags")
+    if (pkgCflags != "") { extraCflags.append(pkgCflags) }
+    var pkgLibs = queryPkgConfig(meta["pkgs"], "--libs")
+    if (pkgLibs != "") { extraLdflags.append(pkgLibs) }
+
+    var cppFlag = "0"
+    if (meta["cpp"]) { cppFlag = "1" }
+    var hipFlag = "0"
+    if (meta["hipkernel"]) { hipFlag = "1" }
+    return {
+        "cpp": cppFlag,
+        "hipkernel": hipFlag,
+        "compiler": compiler,
+        "cflags": extraCflags.join(" "),
+        "ldflags": extraLdflags.join(" ")
+    }
+}

@@ -389,11 +389,39 @@ evaluated once, the sections run in order, and a cascade binds to the operand
 on its left (`x + y..m()` cascades on `y`); put it in parentheses to cascade on
 a larger expression.
 
-### C blocks
+### Native C / C++ libraries and inline blocks
 
-`c { ... }` is raw C inside Novus - for a system call, a library or a hot
+Novus can directly import C and C++ headers and call them in idiomatic Novus
+style without manual wrapper boilerplate:
+
+```nv
+import ffi
+import cpp "<hip/hip_runtime.h>" as hip
+
+var count = ffi.int32Box(0)
+var err = hip.hipGetDeviceCount(count)
+println "GPUs: ${count.get()} (${hip.hipGetErrorName(err)})"
+
+var host = ffi.float32Array(4)
+var dev = ffi.ptrBox()
+hip.hipMalloc(dev, host.byteLength())
+hip.hipMemcpy(dev.get(), host, host.byteLength(), hip.hipMemcpyHostToDevice)
+hip.hipFree(dev.get())
+count.free()
+host.free()
+dev.free()
+```
+
+- **Library imports:**
+  `import c "<header.h>" [as alias] [namespace "ns"] [link "lib"] [include "dir"] [libpath "dir"] [flag "-D..."] [pkgconfig "pkg"]`
+  and `import cpp "<header.hpp>" ...`. Relative local headers (`import c "helper.h" as helper`) resolve from the declaring `.nv` file's directory and participate in `novusc run` cache invalidation.
+- **Zero-boilerplate calls & constants:** calling `alias.fn(...)` or reading `alias.CONST` automatically marshals Novus values, `std/ffi` out-parameter boxes (`ffi.int32Box`, `ffi.ptrBox`, …) and contiguous typed arrays (`ffi.float32Array`, `ffi.int32Array`, `ffi.buffer`) across the C++17 FFI bridge.
+- **Typed `extern c` / `extern cpp` blocks:** declare explicit bindings (`extern c cm { method hypot(float a, float b): float; final PI: float native "M_PI" }`) — `extern c` stays pure C99 (zero C++ compiler needed), while `extern cpp` disambiguates C++ overloads or renames symbols via `native "..."`.
+- **ROCm / HIP & `project.nv` integration:** importing `<hip/...>` auto-discovers `$ROCM_PATH` / `/opt/rocm` (adding `-D__HIP_PLATFORM_AMD__`, include/lib/rpath, and `-lamdhip64`), and `cpp { __global__ ... }` GPU kernels automatically compile with `hipcc -x hip`. Projects can also declare `cc`, `link`, `include`, `libpath`, `cflag`, `ldflag`, and `pkgconfig` in `project.nv` or pass `--cpp`, `-I`, `-L`, `-l`, `--ldflags` on the CLI.
+
+`c { ... }` and `cpp { ... }` also provide inline raw C / C++ blocks inside Novus — for a system call, a library, a GPU kernel or a hot
 loop that the language does not offer. The text up to the matching brace is
-copied into the generated C unchanged (braces in C strings, character literals
+copied into the generated C/C++ unchanged (braces in strings, character literals
 and comments do not count):
 
 ```nv
@@ -750,6 +778,7 @@ implemented by the C runtime, everything else is plain Novus you can read.
 | [config](std/config.nv) | any of them by extension: `load`/`save` (`.json`, `.toml`, `.yaml`, `.yml`, `.properties`, `.cfg`, `.ini`), `parse`/`stringify` by format, `get(value, "server.port", fallback)` |
 | [web](std/web.nv) | `.nvh` pages and the live HTTP server: `page`, `files`, `tick`, `serve`, `port`; `view`/`render`/`trigger`/`input`/`document` for rendering without a server |
 | [thread](std/thread.nv) | tasks (`join`, `joinAll`, `done`), `sleep`/`yield`, locks (`mutex`, `lock`, `tryLock`), channels (`channel`, `send`, `recv`, `close`), counters, groups, `cpus`/`parallelism` |
+| [ffi](std/ffi.nv) | native C/C++ memory helpers for `import c` / `import cpp`: `alloc`/`calloc`/`free`/`offset`/`copy`, mutable out-parameter boxes (`int32Box`, `int64Box`, `float32Box`, `float64Box`, `ptrBox`), contiguous typed arrays (`int32Array`, `float32Array`, `float64Array`), raw byte `buffer`/`fromBytes` |
 
 `io`, `json` and `os` carry what a protocol server (a language server speaking
 stdio JSON-RPC, say) needs:

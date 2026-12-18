@@ -42,8 +42,13 @@ method printUsage() {
     println ""
     println "build options:"
     println "  -o <path>         output path (default: source file stem)"
-    println "  --cc <compiler>   C compiler (default: $NOVUS_CC, then cc / gcc)"
-    println "  --cflags <flags>  extra C compiler flags (also $NOVUS_CFLAGS)"
+    println "  --cc <compiler>   C/C++ compiler (default: $NOVUS_CC / $NOVUS_CXX / cc / g++)"
+    println "  --cpp             compile generated output as C++17 (auto-enabled by import cpp / cpp { })"
+    println "  --cflags <flags>  extra C/C++ compiler flags (also $NOVUS_CFLAGS)"
+    println "  --ldflags <flags> extra linker flags (-L, -l, -Wl,...)"
+    println "  -I <dir>          add C/C++ header include directory (repeatable)"
+    println "  -L <dir>          add native library search directory (repeatable)"
+    println "  -l <lib>          link native library (repeatable)"
     println "  --target <triple> cross compile via 'zig cc -target <triple>'"
     println "  --keep-c          keep the generated .c file"
     println "  -j, --jobs <N>    parallel C compile jobs for large programs (also $NOVUS_JOBS)"
@@ -83,7 +88,7 @@ method optionsFrom(array<string> arguments, integer from): map<string, string> {
     var i = from
     while (i < arguments.length()) {
         var a = arguments[i]
-        if (a == "-o" || a == "-j" || a == "--jobs" || a == "--cc" || a == "--cflags" || a == "--target" || a == "--title" || a == "--width" || a == "--height" || a == "--icon") {
+        if (a == "-o" || a == "-j" || a == "--jobs" || a == "--cc" || a == "--cflags" || a == "--ldflags" || a == "--target" || a == "--title" || a == "--width" || a == "--height" || a == "--icon") {
             if (i + 1 >= arguments.length()) {
                 eprintln "novusc: option ${a} needs a value"
                 exit(1)
@@ -92,7 +97,20 @@ method optionsFrom(array<string> arguments, integer from): map<string, string> {
             i = i + 2
             continue
         }
-        if (a == "--keep-c" || a == "--no-runtime" || a == "--cache" || a == "--offline" || a == "--window" || a == "--app" || a == "--serve" || a == "--devtools" || a == "--fallback" || a == "--quiet" || a == "-q") {
+        if (a == "-I" || a == "-L" || a == "-l") {
+            if (i + 1 >= arguments.length()) {
+                eprintln "novusc: option ${a} needs a value"
+                exit(1)
+            }
+            if (options.has(a)) {
+                options[a] = options[a] + "\n" + arguments[i + 1]
+            } else {
+                options[a] = arguments[i + 1]
+            }
+            i = i + 2
+            continue
+        }
+        if (a == "--cpp" || a == "--keep-c" || a == "--no-runtime" || a == "--cache" || a == "--offline" || a == "--window" || a == "--app" || a == "--serve" || a == "--devtools" || a == "--fallback" || a == "--quiet" || a == "-q") {
             options[a] = "true"
             i = i + 1
             continue

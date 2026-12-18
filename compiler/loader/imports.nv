@@ -2,6 +2,7 @@ package loader
 
 import arrays
 import os
+import path
 
 import ast
 import manifest
@@ -79,6 +80,21 @@ method addDeclsFor(array<string> decls, string dir, string root, string qualifie
     for (d in decls) {
         var head = nodeHead(d)
         if (head == "package") {
+            continue
+        }
+        if (head == "cimport") {
+            var resolvedDir = dir
+            if (resolvedDir != "") {
+                resolvedDir = path.absolute(resolvedDir)
+                var header = sexpUnescape(nodeChild(d, 2))
+                if (header.startsWith("<") == false && path.isAbsolute(header) == false) {
+                    var candidate = path.join(resolvedDir, header)
+                    if (os.isFile(candidate)) {
+                        loaded["file:" + candidate] = "1"
+                    }
+                }
+            }
+            out.append(d.substring(0, d.length() - 1) + " " + sexpStr(resolvedDir) + ")")
             continue
         }
         if (head == "import" || head == "importmod" || head == "importfile") {

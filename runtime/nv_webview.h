@@ -184,7 +184,7 @@ static int nv_gtk_load(void) {
         nv_wv_set_err("libwebkit2gtk-4.1.so.0 / 4.0 not found");
         return 0;
     }
-#define NV_GSYM(lib, field, sym) nv_gtk.field = (void *)dlsym(lib, sym)
+#define NV_GSYM(lib, field, sym) do { void *_nv_sym = dlsym((lib), (sym)); memcpy(&nv_gtk.field, &_nv_sym, sizeof(_nv_sym)); } while (0)
     NV_GSYM(nv_gtk.gtk_lib, gtk_init_check, "gtk_init_check");
     NV_GSYM(nv_gtk.gtk_lib, gtk_window_new, "gtk_window_new");
     NV_GSYM(nv_gtk.gtk_lib, gtk_window_set_title, "gtk_window_set_title");

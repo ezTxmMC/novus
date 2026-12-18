@@ -1,0 +1,200 @@
+package emit
+
+import ast
+import os
+import path
+
+// Native C / C++ library codegen: `#include` directives, typed `extern c` /
+// `extern cpp` wrappers, direct C++17 auto-FFI calls, and build metadata tags.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+final CIMPORT_NODE = "cimport"
+final CEXTERN_NODE = "cextern"
+
+method resolveNativeSym(string alias, string sym, map<string, string> prog): string {
+    if (sym.contains("::")) { return sym }
+    var ns = prog.get("clibns:" + alias, "")
+    if (ns != "") { return ns + "::" + sym }
+    return sym
+}
+
+method cExternWrapperName(string fullName, integer arity): string {
+    return "nv_ext_" + cName(fullName) + "_" + arity
+}
+
+method indexCImport(string node, map<string, string> prog) {
+    var lang = nodeChild(node, 1)
+    var header = sexpUnescape(nodeChild(node, 2))
+    var alias = nodeChild(node, 3)
+    var ns = sexpUnescape(nodeChild(node, 4))
+    prog["clib:" + alias] = lang
+    prog["pkg:" + alias] = "1"
+    if (ns != "") { prog["clibns:" + alias] = ns }
+    if (lang == "cpp") { prog["clib:needcpp"] = "1" }
+    if (header.contains("hip/")) { prog["clib:hip"] = "1" }
+}
+
+method indexCExtern(string node, map<string, string> prog) {
+    var lang = nodeChild(node, 1)
+    var alias = nodeChild(node, 2)
+    if (lang == "cpp") { prog["clib:needcpp"] = "1" }
+    if (alias != "-") {
+        prog["pkg:" + alias] = "1"
+        if (prog.has("clib:" + alias) == false) { prog["clib:" + alias] = lang }
+    }
+    var i = 4
+    var count = nodeCount(node)
+    while (i < count) {
+        var member = nodeChild(node, i)
+        var head = nodeHead(member)
+        if (head == "cmethod") { indexCExternMethod(alias, member, prog) }
+        else if (head == "cconst") { indexCExternConst(lang, alias, member, prog) }
+        i = i + 1
+    }
+}
+
+method indexCExternMethod(string alias, string member, map<string, string> prog) {
+    var name = nodeChild(member, 1)
+    var ret = nodeChild(member, 2)
+    var params = nodeChild(member, 3)
+    var fullName = name
+    if (alias != "-") { fullName = alias + "." + name }
+    var arity = nodeCount(params) - 1
+    var wrapper = cExternWrapperName(fullName, arity)
+    var synth = "(method " + fullName + " " + ret + " " + params + " (annos) (native " + sexpStr(wrapper) + "))"
+    var key = fullName + "/" + arity
+    prog["fnode:" + key + "/0"] = synth
+    prog["func:" + key] = "1"
+    prog["hasfunc:" + fullName] = "1"
+}
+
+method indexCExternConst(string lang, string alias, string member, map<string, string> prog) {
+    var name = nodeChild(member, 1)
+    var ctype = nodeChild(member, 2)
+    var csym = resolveNativeSym(alias, sexpUnescape(nodeChild(member, 3)), prog)
+    var fullName = name
+    if (alias != "-") { fullName = alias + "." + name }
+    if (lang == "cpp") {
+        prog["clibconst:" + fullName] = "NV_FFI_CONST((" + csym + "))"
+        return
+    }
+    prog["clibconst:" + fullName] = c99BoxExpr(ctype, "(" + csym + ")")
+}
+
+method c99UnboxParam(string ptype, string arg): string {
+    if (ptype == "integer" || ptype == "int") { return "nv_as_int(" + arg + ")" }
+    if (ptype == "float" || ptype == "double" || ptype == "doub") { return "nv_as_double(" + arg + ")" }
+    if (ptype == "bool" || ptype == "boolean") { return "(nv_truthy(" + arg + ") != 0)" }
+    if (ptype == "string" || ptype == "str") { return "nv_cstr(" + arg + ")" }
+    return "nv_ffi_to_ptr(" + arg + ")"
+}
+
+method cppUnboxParam(string ptype, string arg): string {
+    if (ptype == "float" || ptype == "double" || ptype == "doub") { return "nv_as_double(" + arg + ")" }
+    if (ptype == "string" || ptype == "str") { return "nv_cstr(" + arg + ")" }
+    if (ptype == "bool" || ptype == "boolean") { return "(nv_truthy(" + arg + ") != 0)" }
+    return "NvFfiArg{" + arg + "}"
+}
+
+method c99BoxExpr(string rtype, string expr): string {
+    if (rtype == "float" || rtype == "double" || rtype == "doub") { return "nv_float((double)(" + expr + "))" }
+    if (rtype == "bool" || rtype == "boolean") { return "nv_bool((" + expr + ") != 0)" }
+    if (rtype == "string" || rtype == "str") { return "nv_ffi_from_cstr((const char *)(" + expr + "))" }
+    if (rtype == "pointer" || rtype == "ptr") { return "nv_ffi_from_ptr((const void *)(" + expr + "))" }
+    return "nv_int((long long)(" + expr + "))"
+}
+
+method collectClauseValues(string clauseNode, string baseDir, bool resolvePath, array<string> target) {
+    var i = 1
+    var count = nodeCount(clauseNode)
+    while (i < count) {
+        var val = sexpUnescape(nodeChild(clauseNode, i))
+        if (resolvePath && baseDir != "" && path.isAbsolute(val) == false) {
+            val = path.join(baseDir, val)
+        }
+        if (target.contains(val) == false) { target.append(val) }
+        i = i + 1
+    }
+}
+
+method genCImportDecl(string node, map<string, string> prog, map<string, object> parts): string {
+    var lang = nodeChild(node, 1)
+    var header = sexpUnescape(nodeChild(node, 2))
+    var baseDir = ""
+    if (nodeCount(node) > 11) { baseDir = sexpUnescape(nodeChild(node, 11)) }
+    var meta = parts["nativeMeta"]
+    collectClauseValues(nodeChild(node, 6), "", false, meta["links"])
+    collectClauseValues(nodeChild(node, 7), baseDir, true, meta["includes"])
+    collectClauseValues(nodeChild(node, 8), baseDir, true, meta["libpaths"])
+    collectClauseValues(nodeChild(node, 9), "", false, meta["flags"])
+    collectClauseValues(nodeChild(node, 10), "", false, meta["pkgs"])
+    if (header.startsWith("<") && header.endsWith(">")) { return "#include " + header + nl() }
+    var resolved = header
+    if (baseDir != "" && path.isAbsolute(header) == false && os.isFile(path.join(baseDir, header))) {
+        resolved = path.join(baseDir, header)
+    }
+    var inc = "#include " + cstr(resolved) + nl()
+    if (lang == "c") {
+        return "#ifdef __cplusplus" + nl() + "extern \"C\" {" + nl() + "#endif" + nl() + inc + "#ifdef __cplusplus" + nl() + "}" + nl() + "#endif" + nl()
+    }
+    return inc
+}
+
+method genCExternDecl(string node, map<string, string> prog): string {
+    var lang = nodeChild(node, 1)
+    var alias = nodeChild(node, 2)
+    var out = []
+    var i = 4
+    var count = nodeCount(node)
+    while (i < count) {
+        var member = nodeChild(node, i)
+        if (nodeHead(member) == "cmethod") { out.append(genCExternWrapper(lang, alias, member, prog)) }
+        i = i + 1
+    }
+    return out.join("")
+}
+
+method genCExternWrapper(string lang, string alias, string member, map<string, string> prog): string {
+    var name = nodeChild(member, 1)
+    var ret = nodeChild(member, 2)
+    var params = nodeChild(member, 3)
+    var csym = resolveNativeSym(alias, sexpUnescape(nodeChild(member, 4)), prog)
+    var fullName = name
+    if (alias != "-") { fullName = alias + "." + name }
+    var arity = nodeCount(params) - 1
+    var sigArgs = []
+    var callArgs = []
+    var i = 1
+    while (i <= arity) {
+        var ptype = nodeChild(nodeChild(params, i), 1)
+        var argName = "a" + (i - 1)
+        sigArgs.append("nv " + argName)
+        if (lang == "cpp") { callArgs.append(cppUnboxParam(ptype, argName)) }
+        else { callArgs.append(c99UnboxParam(ptype, argName)) }
+        i = i + 1
+    }
+    var sig = "void"
+    if (sigArgs.length() > 0) { sig = sigArgs.join(", ") }
+    var call = csym + "(" + callArgs.join(", ") + ")"
+    var body = "    return " + c99BoxExpr(ret, call) + ";" + nl()
+    if (lang == "cpp") { body = "    return NV_FFI_EVAL(" + call + ");" + nl() }
+    else if (ret == "void") { body = "    " + call + ";" + nl() + "    return nv_nil;" + nl() }
+    return "static nv " + cExternWrapperName(fullName, arity) + "(" + sig + ") {" + nl() + body + "}" + nl()
+}
+
+method formatNativeMetaHeader(map<string, string> prog, map<string, object> parts): string {
+    var meta = parts["nativeMeta"]
+    var items = []
+    if (prog.has("clib:needcpp")) { items.append("lang=cpp") }
+    if (prog.has("clib:hip")) { items.append("hip=1") }
+    if (prog.has("clib:hipkernel")) { items.append("hipkernel=1") }
+    for (v in meta["links"]) { items.append("link=" + v) }
+    for (v in meta["includes"]) { items.append("include=" + v) }
+    for (v in meta["libpaths"]) { items.append("libpath=" + v) }
+    for (v in meta["flags"]) { items.append("flag=" + v) }
+    for (v in meta["pkgs"]) { items.append("pkgconfig=" + v) }
+    if (items.length() == 0) { return "" }
+    return "/* nv:native " + items.join(" | ") + " */" + nl()
+}

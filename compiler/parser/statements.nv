@@ -97,7 +97,7 @@ method parseStatement(array<string> tokens, integer pos): map<string, string> {
     if (kind == "SYM" && val == ";") {
         return { "node": "(nop)", "pos": pos + 1 }
     }
-    if (kind == CBLOCK_KIND || kind == CBLOCK_UNTERMINATED_KIND) {
+    if (kind == CBLOCK_KIND || kind == CBLOCK_UNTERMINATED_KIND || kind == CPPBLOCK_KIND || kind == CPPBLOCK_UNTERMINATED_KIND) {
         return { "node": cBlockNode(t), "pos": pos + 1 }
     }
     if (kind == "KEYWORD") {
@@ -220,10 +220,17 @@ method parseExpressionStatement(array<string> tokens, integer pos): map<string, 
     return { "node": target["node"], "pos": after }
 }
 
-// `c { ... }`: the raw text, kept as it is, and where it is (see lexer/cblock.nv).
+// `c { ... }` / `cpp { ... }`: raw text and source position (see lexer/cblock.nv).
 method cBlockNode(string token): string {
-    if (tokKind(token) == CBLOCK_UNTERMINATED_KIND) {
+    var kind = tokKind(token)
+    if (kind == CBLOCK_UNTERMINATED_KIND) {
         fail("unterminated c { } block (missing '}')", tokPos(token))
+    }
+    if (kind == CPPBLOCK_UNTERMINATED_KIND) {
+        fail("unterminated cpp { } block (missing '}')", tokPos(token))
+    }
+    if (kind == CPPBLOCK_KIND) {
+        return "(cppblock " + sexpStr(tokVal(token)) + " " + sexpStr(tokPos(token)) + ")"
     }
     return "(cblock " + sexpStr(tokVal(token)) + " " + sexpStr(tokPos(token)) + ")"
 }

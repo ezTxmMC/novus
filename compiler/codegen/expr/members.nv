@@ -58,10 +58,17 @@ method genNamedMemberGet(string target, string member, string node, map<string, 
     return ""
 }
 
-// module.name without parentheses: a global or a parameterless function
+// module.name without parentheses: a global, native library constant, or parameterless function
 method genModuleMember(string module, string member, string node, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
     if (prog.has("global:" + module + "." + member)) {
         return "g_" + cName(module + "." + member)
+    }
+    if (prog.has("clibconst:" + module + "." + member)) {
+        return prog["clibconst:" + module + "." + member]
+    }
+    if (prog.has("clib:" + module) && prog.has("func:" + module + "." + member + "/0") == false) {
+        prog["clib:needcpp"] = "1"
+        return "NV_FFI_CONST((" + resolveNativeSym(module, member, prog) + "))"
     }
     return genQualifiedCall(module, member, node, 3, prog, ctx, locals)
 }

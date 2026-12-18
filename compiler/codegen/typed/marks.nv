@@ -160,7 +160,7 @@ method collectArrayUsage(string node, array<string> appends, map<string, string>
         return
     }
     var head = nodeHead(node)
-    if (head == "str" || head == "cblock" || head == "nop" || head == "break" || head == "continue") {
+    if (head == "str" || head == "cblock" || head == "cppblock" || head == "nop" || head == "break" || head == "continue") {
         return
     }
     if (head == "at" || head == "sync") {

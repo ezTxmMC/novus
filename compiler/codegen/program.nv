@@ -53,10 +53,11 @@ method generateProgramBuild(array<string> decls, string mode, integer shardCount
 }
 
 method newProgramParts(): map<string, object> {
+    var nativeMeta = {"links": [], "includes": [], "libpaths": [], "flags": [], "pkgs": []}
     return {"protos": [], "bodies": [], "funcKeys": [], "funcProtos": [], "funcBodies": [],
         "registry": [], "classList": [], "classNames": [], "rootsInit": [],
         "staticColls": [], "staticCollInit": [], "globalUnits": [],
-        "enumUnits": [], "sources": {}, "emitted": {}, "cblocks": []}
+        "enumUnits": [], "sources": {}, "emitted": {}, "cblocks": [], "nativeMeta": nativeMeta}
 }
 
 method genDeclaration(string d, string head, map<string, string> prog, map<string, object> parts) {
@@ -72,8 +73,16 @@ method genDeclaration(string d, string head, map<string, string> prog, map<strin
         genGlobalUnit(d, prog, parts)
         return
     }
-    if (head == CBLOCK_NODE) {
+    if (head == CBLOCK_NODE || head == CPPBLOCK_NODE) {
         parts["cblocks"].append(genCBlockDeclaration(d, prog, {"pos": sexpUnescape(nodeChild(d, 2))}))
+        return
+    }
+    if (head == CIMPORT_NODE) {
+        parts["cblocks"].append(genCImportDecl(d, prog, parts))
+        return
+    }
+    if (head == CEXTERN_NODE) {
+        parts["cblocks"].append(genCExternDecl(d, prog))
     }
 }
 
@@ -173,7 +182,7 @@ method assembleProgramBuild(map<string, string> prog, string mode, map<string, o
     if (mode == "check") {
         return {"full": userCode, "preamble": "", "body": userCode, "canPch": "0", "sharded": "0"}
     }
-    var wrapped = wrapWithRuntimeSplit(userCode, mode, parts["cblocks"])
+    var wrapped = wrapWithRuntimeSplit(userCode, mode, parts["cblocks"], formatNativeMetaHeader(prog, parts))
     var res = {"full": wrapped["full"], "preamble": wrapped["preamble"], "body": wrapped["body"], "canPch": wrapped["canPch"], "sharded": "0"}
     var totalBodies = parts["bodies"].length() + keptBodies.length()
     if (shardCount > 1 && wrapped["canPch"] == "1" && totalBodies >= 60 && userCode.length() >= 120000) {
@@ -235,13 +244,13 @@ method joinUserCode(map<string, string> prog, map<string, object> parts, string 
     return joinParts(bodyParts)
 }
 
-method wrapWithRuntimeSplit(string userCode, string mode, array<string> cblocks): map<string, string> {
-    var header = "/* do not edit - snapshot of novusc in c */\n" + nl()
+method wrapWithRuntimeSplit(string userCode, string mode, array<string> cblocks, string nativeMetaHdr): map<string, string> {
+    var header = nativeMetaHdr + "/* do not edit - snapshot of novusc in c */\n" + nl()
     if (mode == "include") {
         var pre = header + runtimeFeatureDefines(userCode, cblocks) + "#include " + cstr("novus_rt.h") + nl()
         return {"full": pre + userCode, "preamble": pre, "body": userCode, "canPch": "0"}
     }
-    if (cblocks.length() > 0) {
+    if (cblocks.length() > 0 || nativeMetaHdr != "") {
         var pre = header + runtimeSource()
         return {"full": pre + userCode, "preamble": pre, "body": userCode, "canPch": "0"}
     }
@@ -303,6 +312,9 @@ method requiredFeatures(string userCode): map<string, bool> {
         want["webview"] = true
         want["bridge"] = true
     }
+    if (userCode.contains("nv_ffi_") || userCode.contains("NV_FFI_")) {
+        want["ffi"] = true
+    }
     if (userCode.contains("nv_thread_") || userCode.contains("nv_task_") || userCode.contains("nv_lock_") || userCode.contains("nv_sync_") || userCode.contains("nv_chan_") || userCode.contains("nv_counter_") || userCode.contains("nv_group_") || userCode.contains("nv_spawn") || userCode.contains("nv_await")) {
         want["threads"] = true
     }
@@ -320,7 +332,7 @@ method runtimeFeatureDefines(string userCode, array<string> cblocks): string {
         "bits": "NV_USE_BITS", "bytes": "NV_USE_BYTES", "net": "NV_USE_NET",
         "zlib": "NV_USE_ZLIB", "regex": "NV_USE_REGEX", "crypto": "NV_USE_CRYPTO", "rsa": "NV_USE_RSA",
         "hardware": "NV_USE_HARDWARE", "bridge": "NV_USE_BRIDGE", "webview": "NV_USE_WEBVIEW",
-        "threads": "NV_USE_THREADS"}
+        "ffi": "NV_USE_FFI", "threads": "NV_USE_THREADS"}
     for (key in names.keys()) {
         if (want.has(key)) {
             defs.append("#define " + names[key] + " 1" + nl())

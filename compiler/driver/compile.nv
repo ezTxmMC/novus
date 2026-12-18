@@ -9,6 +9,7 @@ import codegen
 import loader
 import nvh
 import manifest
+import nativebuild
 import parallel
 import progress
 import runtime
@@ -263,16 +264,22 @@ method compileWindowsIconResource(string iconPath, string stem, map<string, stri
 // Compiles `source` to a native executable and returns its path.
 method buildBinary(string source, map<string, string> options): string {
     rejectCacheConflicts(options)
+    options["--source-path"] = source
     progressBegin("Building " + source, 5, false, options)
     var deps = {}
     var mode = runtimeMode(options)
-    var canFastBuild = mode == "embed" && options.has("--keep-c") == false && options.has("--cache") == false
+    var searchDir = manifestSearchDir(source, options)
+    var canFastBuild = mode == "embed" && options.has("--keep-c") == false && options.has("--cache") == false &&
+        hasNativeCliOptions(options) == false && hasManifestNativeConfig(searchDir) == false
     var jobs = 1
     if (canFastBuild) {
         jobs = parallelJobCount(options)
     }
     var gen = generateBuildWithOptions(source, mode, jobs, options, deps)
     var code = "" + gen["full"]
+    if (code.startsWith("/* nv:native ")) {
+        canFastBuild = false
+    }
     var output = defaultOutput(source, options)
     var iconPath = resolvedIconPath(source, options)
     if (iconPath != "") {
@@ -340,14 +347,24 @@ method rejectCacheConflicts(map<string, string> options) {
 }
 
 // Writes `code` next to `output`, compiles it and removes it again (kept
-// with --keep-c or when the C compiler fails).
+// with --keep-c or when the C/C++ compiler fails).
 method compileProgram(string code, string output, map<string, string> options) {
-    progressStep("Compiling", compilerLabel(options, output))
+    var searchDir = ""
+    if (options.has("--source-path")) {
+        searchDir = manifestSearchDir(options["--source-path"], options)
+    }
+    var plan = buildNativePlan(code, options, cCompiler(options), searchDir, isLinux(options) || isMacos(options))
+    var compiler = plan["compiler"]
+    var ext = ".c"
+    if (plan["cpp"] == "1") {
+        ext = ".cpp"
+    }
+    progressStep("Compiling", compilerLabelFor(compiler, options, output))
     var stem = output
     if (output.endsWith(".exe")) {
         stem = output.substring(0, output.length() - 4)
     }
-    var cFile = stem + ".c"
+    var cFile = stem + ext
     writeFile(cFile, code)
     var resFile = ""
     if (options.has("--resolved-icon")) {
@@ -357,7 +374,15 @@ method compileProgram(string code, string output, map<string, string> options) {
     if (resFile != "") {
         extraObj = " " + quoted(resFile)
     }
-    var command = cCompiler(options) + " " + cFlags(options) + " " + quoted(cFile) + extraObj + " -o " + quoted(output) + cLibraries(options)
+    var flags = cFlags(options)
+    if (plan["cflags"] != "") {
+        flags = flags + " " + plan["cflags"]
+    }
+    var libs = cLibraries(options)
+    if (plan["ldflags"] != "") {
+        libs = libs + " " + plan["ldflags"]
+    }
+    var command = compiler + " " + flags + " " + quoted(cFile) + extraObj + " -o " + quoted(output) + libs
     var rc = 0
     var captured = ""
     if (progressIsActive()) {
@@ -375,7 +400,7 @@ method compileProgram(string code, string output, map<string, string> options) {
         if (captured != "") {
             progressLog(captured)
         }
-        eprintln "novusc: C compilation failed (generated file kept at ${cFile})"
+        eprintln "novusc: C/C++ compilation failed (generated file kept at ${cFile})"
         eprintln "  command: ${command}"
         exit(1)
     }
@@ -385,6 +410,18 @@ method compileProgram(string code, string output, map<string, string> options) {
     if (options.has("--keep-c") == false) {
         removeFile(cFile)
     }
+}
+
+method compilerLabelFor(string compiler, map<string, string> options, string output): string {
+    var level = BUILD_OPTIMIZATION
+    if (options.has("--opt")) {
+        level = options["--opt"]
+    }
+    var base = compiler + " -O" + level
+    if (isStagingFile(output) || output.contains("novusc-")) {
+        return base
+    }
+    return base + " -> " + path.basename(output)
 }
 
 // build --cache: the executable comes from the cache of `run` and is copied
@@ -450,6 +487,7 @@ method runCommandWithOptions(string source, array<string> arguments, integer arg
         options[k] = extraOptions[k]
     }
     options["--opt"] = runOptimization()
+    options["--source-path"] = source
     if (fileExists(source) == false) {
         eprintln "novusc: cannot open '${source}'"
         exit(1)

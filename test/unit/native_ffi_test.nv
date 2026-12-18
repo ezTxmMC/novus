@@ -1,0 +1,142 @@
+package main
+
+import ffi
+import os
+import path
+import test
+
+// Unit & integration tests for native C / C++ library integration and std/ffi.
+
+method ffiNovuscBin(): string {
+    var envBin = os.env("NOVUSC")
+    if (envBin != "" && os.isFile(envBin)) {
+        return envBin
+    }
+    var ext = ""
+    if (os.platform() == "windows") {
+        ext = ".exe"
+    }
+    var local = path.join(os.cwd(), "build", "novusc" + ext)
+    if (os.isFile(local)) {
+        return local
+    }
+    return "novusc" + ext
+}
+
+method testStdFfiMemoryHelpers() {
+    test.assertTrue(ffi.isNull(ffi.NULL), "NULL is null")
+    test.assertTrue(ffi.ptrSize() == 4 || ffi.ptrSize() == 8, "valid pointer size")
+
+    var i32 = ffi.int32Box(19)
+    test.assertFalse(ffi.isNull(i32.ptr()), "int32Box allocated")
+    test.assertEqual(i32.get(), 19, "int32Box initial")
+    i32.set(42)
+    test.assertEqual(i32.get(), 42, "int32Box updated")
+    i32.free()
+    test.assertTrue(ffi.isNull(i32.ptr()), "int32Box freed")
+
+    var f32 = ffi.float32Array(3)
+    f32.set(0, 1.5)
+    f32.set(1, 2.5)
+    f32.set(2, 3.5)
+    test.assertEqual(f32.length(), 3, "float32Array length")
+    test.assertEqual(f32.byteLength(), 12, "float32Array byteLength")
+    test.assertNear(f32.get(1), 2.5, 0.001, "float32Array element")
+
+    var pbox = ffi.ptrBox()
+    test.assertTrue(pbox.isNull(), "ptrBox initially null")
+    pbox.set(f32.ptr())
+    test.assertEqual(pbox.get(), f32.ptr(), "ptrBox stores address")
+    pbox.free()
+    f32.free()
+
+    var buf = ffi.fromBytes("novus-ffi")
+    test.assertEqual(buf.byteLength(), 9, "buffer byteLength")
+    test.assertEqual(buf.readString(), "novus-ffi", "buffer readString")
+    test.assertEqual(buf.readBytes(), "novus-ffi", "buffer readBytes")
+    buf.free()
+}
+
+method testPureC99ImportAndExtern() {
+    var bin = ffiNovuscBin()
+    var dir = test.tempDir("nv-ffi-c99")
+    var src = path.join(dir, "main.nv")
+    var emitted = path.join(dir, "main.c")
+    os.writeFile(src, "import c \"<math.h>\" as cm\nextern c cm {\n    method hypot(float a, float b): float\n}\nprintln cm.hypot(3.0, 4.0)\n")
+    var em = os.spawn(bin, ["emit", src, "-o", emitted])
+    test.assertEqual(em["code"], 0, "emit c99 exits 0")
+    var code = os.readFile(emitted)
+    test.assertFalse(code.contains("lang=cpp"), "pure extern c stays C99")
+    var res = os.spawn(bin, ["run", src])
+    test.assertEqual(res["code"], 0, "c99 run exits 0")
+    test.assertStartsWith(("" + res["stdout"]).trim(), "5.0", "hypot(3,4) == 5")
+}
+
+method testLocalCHeaderAndAutoFfi() {
+    var bin = ffiNovuscBin()
+    var dir = test.tempDir("nv-ffi-local")
+    os.writeFile(path.join(dir, "helper.h"), "#pragma once\n#include <stdint.h>\nstatic inline int32_t helper_sum(const int32_t *xs, int32_t n) { int32_t s = 0; for (int32_t i = 0; i < n; i++) s += xs[i]; return s; }\nstatic inline void helper_add(int32_t *out, int32_t d) { *out += d; }\n#define HELPER_MAGIC 777\n")
+    var src = path.join(dir, "main.nv")
+    var prog = "import ffi\nimport c \"helper.h\" as helper\nvar xs = ffi.int32Array(3)\nxs.set(0, 10)\nxs.set(1, 20)\nxs.set(2, 30)\nvar b = ffi.int32Box(5)\nhelper.helper_add(b, 37)\nprintln \"\" + helper.helper_sum(xs, xs.length()) + \",\" + b.get() + \",\" + helper.HELPER_MAGIC\nxs.free()\nb.free()\n"
+    os.writeFile(src, prog)
+    var res = os.spawn(bin, ["run", src])
+    test.assertEqual(res["code"], 0, "local C header run exits 0")
+    test.assertEqual(("" + res["stdout"]).trim(), "60,42,777", "auto-FFI call, void call and macro constant")
+}
+
+method testCppNamespaceExternAndInlineBlock() {
+    var bin = ffiNovuscBin()
+    var dir = test.tempDir("nv-ffi-cpp")
+    var src = path.join(dir, "main.nv")
+    var prog = "import cpp \"<cmath>\" as cm namespace \"std\"\nextern cpp cm {\n    method hypot(float a, float b): float\n}\ncpp {\n    static int nv_triple(int x) { return x * 3; }\n}\nmethod main() {\n    var x = 14\n    var y = 0\n    cpp { $y = nv_int(nv_triple((int)nv_as_int($x))); }\n    println \"\" + cm.hypot(5.0, 12.0) + \":\" + y\n}\n"
+    os.writeFile(src, prog)
+    var res = os.spawn(bin, ["run", src])
+    test.assertEqual(res["code"], 0, "cpp run exits 0")
+    test.assertStartsWith(("" + res["stdout"]).trim(), "13.0", "std::hypot output")
+    test.assertEndsWith(("" + res["stdout"]).trim(), ":42", "inline cpp block output")
+}
+
+method testProjectManifestNativeDirectives() {
+    var bin = ffiNovuscBin()
+    var dir = test.tempDir("nv-ffi-manifest")
+    os.mkdir(path.join(dir, "vendor"))
+    os.writeFile(path.join(dir, "vendor", "bonus.h"), "#pragma once\nstatic inline int get_bonus(void) { return TEST_BONUS; }\n")
+    os.writeFile(path.join(dir, "project.nv"), "project \"example.com/native\"\nmain \"main.nv\"\ninclude \"vendor\"\ncflag \"-DTEST_BONUS=99\"\n")
+    os.writeFile(path.join(dir, "main.nv"), "import c \"bonus.h\" as bonus\nextern c bonus {\n    method getBonus(): integer native \"get_bonus\"\n}\nprintln bonus.getBonus()\n")
+    var outBin = path.join(dir, "app")
+    if (os.platform() == "windows") { outBin = outBin + ".exe" }
+    var bld = os.spawn(bin, ["build", path.join(dir, "main.nv"), "-o", outBin])
+    test.assertEqual(bld["code"], 0, "build with manifest include+cflag exits 0")
+    var run = os.spawn(outBin, [])
+    test.assertEqual(run["code"], 0, "built native binary runs")
+    test.assertEqual(("" + run["stdout"]).trim(), "99", "manifest cflag macro value")
+}
+
+method testRocmHipIntegrationWhenAvailable() {
+    var rocm = os.env("ROCM_PATH")
+    if (rocm == "") { rocm = "/opt/rocm" }
+    if (os.isFile(path.join(rocm, "include", "hip", "hip_runtime.h")) == false) {
+        test.skip("ROCm HIP headers not installed")
+        return
+    }
+    var bin = ffiNovuscBin()
+    var dir = test.tempDir("nv-ffi-hip")
+    var src = path.join(dir, "hip_test.nv")
+    var prog = "import ffi\nimport cpp \"<hip/hip_runtime.h>\" as hip\n" +
+        "var c = ffi.int32Box(0)\nvar e = hip.hipGetDeviceCount(c)\n" +
+        "var ok = hip.hipGetErrorName(hip.hipSuccess) == \"hipSuccess\"\n" +
+        "if (e == hip.hipSuccess && c.get() > 0) {\n" +
+        "    var hIn = ffi.float32Array(2)\n    hIn.set(0, 2.5)\n    hIn.set(1, 7.5)\n" +
+        "    var hOut = ffi.float32Array(2)\n    var dev = ffi.ptrBox()\n" +
+        "    hip.hipMalloc(dev, hIn.byteLength())\n" +
+        "    hip.hipMemcpy(dev.get(), hIn, hIn.byteLength(), hip.hipMemcpyHostToDevice)\n" +
+        "    hip.hipMemcpy(hOut, dev.get(), hIn.byteLength(), hip.hipMemcpyDeviceToHost)\n" +
+        "    hip.hipFree(dev.get())\n" +
+        "    ok = ok && hOut.get(0) == 2.5 && hOut.get(1) == 7.5\n" +
+        "    hIn.free()\n    hOut.free()\n    dev.free()\n}\n" +
+        "println \"hip:\" + ok + \":\" + c.get()\nc.free()\n"
+    os.writeFile(src, prog)
+    var res = os.spawn(bin, ["run", src])
+    test.assertEqual(res["code"], 0, "HIP runtime run exits 0")
+    test.assertStartsWith(("" + res["stdout"]).trim(), "hip:true:", "HIP runtime and VRAM roundtrip succeeded")
+}

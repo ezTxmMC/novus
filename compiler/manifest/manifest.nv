@@ -39,6 +39,13 @@ define class Manifest {
     private final string identifier: get, set
     private final string author: get, set
     private final string description: get, set
+    private final string cc: get, set
+    private final array<string> links: get
+    private final array<string> includes: get
+    private final array<string> libpaths: get
+    private final array<string> cflags: get
+    private final array<string> ldflags: get
+    private final array<string> pkgconfigs: get
     private final array<Dependency> requires: get
     private final map<string, string> replaces: get
 
@@ -59,6 +66,13 @@ define class Manifest {
         this.identifier = ""
         this.author = ""
         this.description = ""
+        this.cc = ""
+        this.links = []
+        this.includes = []
+        this.libpaths = []
+        this.cflags = []
+        this.ldflags = []
+        this.pkgconfigs = []
         this.requires = []
         this.replaces = {}
     }
@@ -210,7 +224,35 @@ method applyValueSetting(Manifest m, string key, array<string> values, string li
         m.description(value)
         return
     }
-    fail("unknown setting '" + key + "' (known: project, version, main, lib, output, novus, mode, title, width, height, icon, identifier, author, description, require, replace)", line)
+    if (key == "cc") {
+        m.cc(value)
+        return
+    }
+    if (key == "link") {
+        m.links().append(value)
+        return
+    }
+    if (key == "include") {
+        m.includes().append(value)
+        return
+    }
+    if (key == "libpath") {
+        m.libpaths().append(value)
+        return
+    }
+    if (key == "cflag") {
+        m.cflags().append(value)
+        return
+    }
+    if (key == "ldflag") {
+        m.ldflags().append(value)
+        return
+    }
+    if (key == "pkgconfig") {
+        m.pkgconfigs().append(value)
+        return
+    }
+    fail("unknown setting '" + key + "' (known: project, version, main, lib, output, novus, mode, title, width, height, icon, identifier, author, description, cc, link, include, libpath, cflag, ldflag, pkgconfig, require, replace)", line)
 }
 
 method dirOf(string file): string {

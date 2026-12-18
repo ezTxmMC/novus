@@ -2,6 +2,7 @@ package driver
 
 import crypto
 import manifest
+import nativebuild
 import os
 import path
 import progress
@@ -127,9 +128,23 @@ method compilerIdentity(string compiler): string {
     return "" + result["output"]
 }
 
+method hasNativeCliOptions(map<string, string> options): bool {
+    return options.has("--cpp") || options.has("--ldflags") || options.has("-l") || options.has("-I") || options.has("-L")
+}
+
+method nativeOptionsFingerprint(map<string, string> options): string {
+    var parts = [env("NOVUS_CXX"), env("ROCM_PATH")]
+    for (k in ["--cpp", "--ldflags", "-I", "-L", "-l"]) {
+        if (options.has(k)) {
+            parts.append(k + "=" + options[k])
+        }
+    }
+    return parts.join(";")
+}
+
 method cacheKey(string code, map<string, string> options): string {
     var compiler = cCompiler(options)
-    var identity = [VERSION, platform(), compiler, compilerIdentity(compiler), cFlags(options), cLibraries(options)]
+    var identity = [VERSION, platform(), compiler, compilerIdentity(compiler), cFlags(options), cLibraries(options), nativeOptionsFingerprint(options)]
     var digest = crypto.sha256(identity.join("\n") + "\n\n" + code)
     return crypto.hex(digest).substring(0, KEY_LENGTH)
 }
@@ -196,7 +211,11 @@ method compileIntoCacheSplit(map<string, string> gen, string directory, string k
         return ""
     }
     var compiledFast = false
-    if (gen["canPch"] == "1" && isPchCapable(cCompiler(options))) {
+    var nativeCode = gen["full"].startsWith("/* nv:native ") || hasNativeCliOptions(options)
+    if (nativeCode == false && options.has("--source-path")) {
+        nativeCode = hasManifestNativeConfig(manifestSearchDir(options["--source-path"], options))
+    }
+    if (nativeCode == false && gen["canPch"] == "1" && isPchCapable(cCompiler(options))) {
         compiledFast = compileWithPrecompiledRuntime(gen["preamble"], gen["body"], directory, staging, options)
     }
     if (compiledFast == false) {
@@ -262,7 +281,7 @@ method fastKey(string source, string manifest, map<string, string> options): str
         absManifest = path.absolute(manifest)
     }
     var compiler = cCompiler(options)
-    var identity = [VERSION, platform(), absSource, absManifest, compiler, compilerIdentity(compiler), cFlags(options), cLibraries(options), appModeFingerprint(options)]
+    var identity = [VERSION, platform(), absSource, absManifest, compiler, compilerIdentity(compiler), cFlags(options), cLibraries(options), appModeFingerprint(options), nativeOptionsFingerprint(options)]
     var digest = crypto.sha256(identity.join("\n"))
     return crypto.hex(digest).substring(0, KEY_LENGTH)
 }

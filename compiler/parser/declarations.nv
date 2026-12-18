@@ -2,6 +2,7 @@ package parser
 
 import ast
 import lexer
+import parser/cffi
 
 // Whole files: the top-level declarations, constants and imports.
 //
@@ -136,6 +137,10 @@ method parseTopLevel(array<string> tokens, integer p, array<string> decls, array
         annos[0] = NO_ANNOTATIONS
         return parseDefine(tokens, p, decls)
     }
+    if (isExternBlockAt(tokens, p)) {
+        annos[0] = NO_ANNOTATIONS
+        return parseExternBlock(tokens, p, decls)
+    }
     if (isConstGlobalStart(tokens, p)) {
         annos[0] = NO_ANNOTATIONS
         return parseGlobal(tokens, p, decls)
@@ -154,7 +159,8 @@ method parseTopLevel(array<string> tokens, integer p, array<string> decls, array
     if (isSym(tokens, p, ";")) {
         return p + 1
     }
-    if (tokKind(tokens[p]) == CBLOCK_KIND || tokKind(tokens[p]) == CBLOCK_UNTERMINATED_KIND) {
+    var kind = tokKind(tokens[p])
+    if (kind == CBLOCK_KIND || kind == CBLOCK_UNTERMINATED_KIND || kind == CPPBLOCK_KIND || kind == CPPBLOCK_UNTERMINATED_KIND) {
         decls.append(cBlockNode(tokens[p]))
         return p + 1
     }
@@ -181,6 +187,9 @@ method parseTopLevelMethod(array<string> tokens, integer p, array<string> decls,
 // import geo/shapes       a package: every file of that folder
 // import @geo/circle      one file of a package (no extension)
 method parseImport(array<string> tokens, integer pos, array<string> decls): integer {
+    if (isNativeImportAt(tokens, pos)) {
+        return parseNativeImport(tokens, pos, decls)
+    }
     if (tokKind(tokens[pos + 1]) == "STRING") {
         decls.append("(import " + sexpStr(tokVal(tokens[pos + 1])) + ")")
         return pos + 2

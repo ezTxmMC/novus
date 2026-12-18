@@ -37,10 +37,10 @@ items: 4 incomplete=false
 == directive on an empty line
 context: manifest prefix=[] replace=[] detail=[directive]
   51_author author (Keyword) keyword
+  51_cc cc (Keyword) keyword
+  51_cflag cflag (Keyword) keyword
   51_description description (Keyword) keyword
-  51_height height (Keyword) keyword
-  51_icon icon (Keyword) keyword
-items: 20 incomplete=false
+items: 27 incomplete=false
 == directive after a value is nothing
 context: suppressed
 items: 0 incomplete=false
@@ -73,7 +73,7 @@ context: importTarget prefix=[] replace=[]
   21_lib lib (Folder) package folder
   21_other other (Folder) package folder
   41_arrays arrays (Module) std module
-items: 40 incomplete=false
+items: 41 incomplete=false
 == importTarget with a prefix
 context: importTarget prefix=[ge] replace=[ge]
   21_geo geo (Folder) package folder
@@ -168,7 +168,7 @@ context: expression prefix=[] replace=[]
   21_color Color (Enum) define enum Color
   21_describe describe (Function) method describe(Shape shape): string => describe($1)
   21_geo geo (Module) package
-items: 73 incomplete=false
+items: 74 incomplete=false
 == the brace of a body is no object literal
 context: statement prefix=[] replace=[]
   21_a A (Class) define class A => A($1)

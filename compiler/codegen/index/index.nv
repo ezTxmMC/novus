@@ -1,6 +1,7 @@
 package index
 
 import ast
+import codegen/emit
 import parser
 
 // The program index: methods, classes, enums, interfaces, globals.
@@ -31,6 +32,14 @@ method indexDeclaration(string d, string head, string name, map<string, string> 
     }
     if (head == "userpkg") {
         prog["userpkg:" + name] = "1"
+        return
+    }
+    if (head == "cimport") {
+        indexCImport(d, prog)
+        return
+    }
+    if (head == "cextern") {
+        indexCExtern(d, prog)
         return
     }
     if (head == "iface" || head == "annodef" || head == "global") {

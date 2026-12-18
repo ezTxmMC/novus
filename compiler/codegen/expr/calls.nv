@@ -1,6 +1,7 @@
 package expr
 
 import ast
+import codegen/emit
 import parser
 import std
 
@@ -82,6 +83,9 @@ method genQualifiedCall(string module, string fname, string node, integer from, 
         }
         return genResolvedCall(name, nargs, genArgs(node, from, prog, ctx, locals), prog)
     }
+    if (prog.has("clib:" + module)) {
+        return genNativeLibCall(module, fname, node, from, prog, ctx, locals)
+    }
     if (prog.has("hasfunc:" + name)) {
         fail("no overload of " + name + "() takes " + nargs + " argument(s)", ctx["pos"])
     }
@@ -90,6 +94,20 @@ method genQualifiedCall(string module, string fname, string node, integer from, 
     }
     fail("module '" + module + "' is not imported - add 'import " + module + "'", ctx["pos"])
     return ""
+}
+
+// Direct zero-boilerplate call on an `import c` / `import cpp` alias (`hip.hipGetDeviceCount(...)`).
+method genNativeLibCall(string module, string fname, string node, integer from, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    prog["clib:needcpp"] = "1"
+    var sym = resolveNativeSym(module, fname, prog)
+    var wrappedArgs = []
+    var i = from
+    var count = nodeCount(node)
+    while (i < count) {
+        wrappedArgs.append("NvFfiArg{" + genExpr(nodeChild(node, i), prog, ctx, locals) + "}")
+        i = i + 1
+    }
+    return "NV_FFI_EVAL(" + sym + "(" + wrappedArgs.join(", ") + "))"
 }
 
 method genCall(string node, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {

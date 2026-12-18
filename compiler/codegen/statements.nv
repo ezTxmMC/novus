@@ -16,7 +16,7 @@ method genStatement(string node, string indent, map<string, string> prog, map<st
     if (head == "nop") {
         return ""
     }
-    if (head == CBLOCK_NODE) {
+    if (head == CBLOCK_NODE || head == CPPBLOCK_NODE) {
         return genCBlockStatement(node, indent, prog, ctx, locals)
     }
     if (head == "var") {

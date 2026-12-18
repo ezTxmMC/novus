@@ -16,21 +16,37 @@ import ast
 // by the previous compiler snapshot (bootstrap/novusc.c).
 
 final CBLOCK_NODE = "cblock"
+final CPPBLOCK_NODE = "cppblock"
 private final DOLLAR = "$"
 
-// A method body or a worker candidate with C in it.
+// A method body or a worker candidate with raw C or C++ in it.
 method hasCBlock(string node): bool {
-    return node.contains("(" + CBLOCK_NODE + " ")
+    return node.contains("(" + CBLOCK_NODE + " ") || node.contains("(" + CPPBLOCK_NODE + " ")
+}
+
+method noteCppBlockFeatures(string node, string text, map<string, string> prog) {
+    if (nodeHead(node) == CPPBLOCK_NODE) {
+        prog["clib:needcpp"] = "1"
+    }
+    if (text.contains("__global__") || text.contains("hipLaunchKernelGGL")) {
+        prog["clib:hip"] = "1"
+        prog["clib:hipkernel"] = "1"
+        prog["clib:needcpp"] = "1"
+    }
 }
 
 method genCBlockStatement(string node, string indent, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
-    var text = expandCBlock(sexpUnescape(nodeChild(node, 1)), prog, ctx, locals, true)
+    var raw = sexpUnescape(nodeChild(node, 1))
+    noteCppBlockFeatures(node, raw, prog)
+    var text = expandCBlock(raw, prog, ctx, locals, true)
     return indent + "{" + nl() + text + nl() + indent + "}" + nl()
 }
 
 // The text of a top-level block.
 method genCBlockDeclaration(string node, map<string, string> prog, map<string, string> ctx): string {
-    return expandCBlock(sexpUnescape(nodeChild(node, 1)), prog, ctx, {}, false) + nl()
+    var raw = sexpUnescape(nodeChild(node, 1))
+    noteCppBlockFeatures(node, raw, prog)
+    return expandCBlock(raw, prog, ctx, {}, false) + nl()
 }
 
 // The block with every `$name` replaced; `$$` is one `$`, a `$` that no name follows stays.

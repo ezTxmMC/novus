@@ -1,0 +1,195 @@
+package ffi
+
+// Native C / C++ FFI helpers: raw pointers, mutable out-parameter boxes,
+// and contiguous typed memory buffers (pass any box/array/buffer directly to
+// `import c` / `import cpp` or `extern c` / `extern cpp` functions).
+
+final NULL = 0
+
+method alloc(integer byteCount): integer native "nv_ffi_alloc"
+method calloc(integer count, integer elemSize): integer native "nv_ffi_calloc"
+method free(integer ptr) native "nv_ffi_free"
+method offset(integer ptr, integer byteOffset): integer native "nv_ffi_offset"
+method copy(integer dst, integer src, integer byteCount) native "nv_ffi_copy"
+method ptrSize(): integer native "nv_ffi_ptr_size"
+
+method readInt32(integer ptr, integer index): integer native "nv_ffi_read_i32"
+method writeInt32(integer ptr, integer index, integer value) native "nv_ffi_write_i32"
+method readInt64(integer ptr, integer index): integer native "nv_ffi_read_i64"
+method writeInt64(integer ptr, integer index, integer value) native "nv_ffi_write_i64"
+method readFloat32(integer ptr, integer index): float native "nv_ffi_read_f32"
+method writeFloat32(integer ptr, integer index, float value) native "nv_ffi_write_f32"
+method readFloat64(integer ptr, integer index): float native "nv_ffi_read_f64"
+method writeFloat64(integer ptr, integer index, float value) native "nv_ffi_write_f64"
+method readPtr(integer ptr, integer index): integer native "nv_ffi_read_ptr"
+method writePtr(integer ptr, integer index, integer value) native "nv_ffi_write_ptr"
+
+method readString(integer ptr): string native "nv_ffi_read_cstr"
+method readBytes(integer ptr, integer byteCount): string native "nv_ffi_read_bytes"
+method writeBytes(integer ptr, string data): integer native "nv_ffi_write_bytes"
+
+method isNull(integer ptr): bool {
+    return ptr == 0
+}
+
+// Mutable 32-bit C `int` out-parameter box (pass directly as `int *`).
+define class FfiInt32Box {
+    integer raw
+    method ptr(): integer { return this.raw }
+    method get(): integer { return readInt32(this.raw, 0) }
+    method set(integer value) { writeInt32(this.raw, 0, value) }
+    method free() {
+        if (this.raw != 0) { free(this.raw); this.raw = 0 }
+    }
+}
+
+// Mutable 64-bit C `int64_t` out-parameter box (pass directly as `int64_t *`).
+define class FfiInt64Box {
+    integer raw
+    method ptr(): integer { return this.raw }
+    method get(): integer { return readInt64(this.raw, 0) }
+    method set(integer value) { writeInt64(this.raw, 0, value) }
+    method free() {
+        if (this.raw != 0) { free(this.raw); this.raw = 0 }
+    }
+}
+
+// Mutable 32-bit C `float` out-parameter box (pass directly as `float *`).
+define class FfiFloat32Box {
+    integer raw
+    method ptr(): integer { return this.raw }
+    method get(): float { return readFloat32(this.raw, 0) }
+    method set(float value) { writeFloat32(this.raw, 0, value) }
+    method free() {
+        if (this.raw != 0) { free(this.raw); this.raw = 0 }
+    }
+}
+
+// Mutable 64-bit C `double` out-parameter box (pass directly as `double *`).
+define class FfiFloat64Box {
+    integer raw
+    method ptr(): integer { return this.raw }
+    method get(): float { return readFloat64(this.raw, 0) }
+    method set(float value) { writeFloat64(this.raw, 0, value) }
+    method free() {
+        if (this.raw != 0) { free(this.raw); this.raw = 0 }
+    }
+}
+
+// Mutable native pointer out-parameter box (pass directly as `void **` / `T **`).
+define class FfiPtrBox {
+    integer raw
+    method ptr(): integer { return this.raw }
+    method get(): integer { return readPtr(this.raw, 0) }
+    method set(integer addr) { writePtr(this.raw, 0, addr) }
+    method isNull(): bool { return readPtr(this.raw, 0) == 0 }
+    method free() {
+        if (this.raw != 0) { free(this.raw); this.raw = 0 }
+    }
+}
+
+// Contiguous C `int32_t[]` array (pass directly as `int32_t *` / `void *`).
+define class FfiInt32Array {
+    integer raw
+    integer count
+    method ptr(): integer { return this.raw }
+    method length(): integer { return this.count }
+    method byteLength(): integer { return this.count * 4 }
+    method get(integer index): integer { return readInt32(this.raw, index) }
+    method set(integer index, integer value) { writeInt32(this.raw, index, value) }
+    method free() {
+        if (this.raw != 0) { free(this.raw); this.raw = 0; this.count = 0 }
+    }
+}
+
+// Contiguous C `float[]` array (pass directly as `float *` / `void *`).
+define class FfiFloat32Array {
+    integer raw
+    integer count
+    method ptr(): integer { return this.raw }
+    method length(): integer { return this.count }
+    method byteLength(): integer { return this.count * 4 }
+    method get(integer index): float { return readFloat32(this.raw, index) }
+    method set(integer index, float value) { writeFloat32(this.raw, index, value) }
+    method free() {
+        if (this.raw != 0) { free(this.raw); this.raw = 0; this.count = 0 }
+    }
+}
+
+// Contiguous C `double[]` array (pass directly as `double *` / `void *`).
+define class FfiFloat64Array {
+    integer raw
+    integer count
+    method ptr(): integer { return this.raw }
+    method length(): integer { return this.count }
+    method byteLength(): integer { return this.count * 8 }
+    method get(integer index): float { return readFloat64(this.raw, index) }
+    method set(integer index, float value) { writeFloat64(this.raw, index, value) }
+    method free() {
+        if (this.raw != 0) { free(this.raw); this.raw = 0; this.count = 0 }
+    }
+}
+
+// Contiguous raw byte buffer (pass directly as `void *` / `char *`).
+define class FfiBuffer {
+    integer raw
+    integer size
+    method ptr(): integer { return this.raw }
+    method byteLength(): integer { return this.size }
+    method readString(): string { return readString(this.raw) }
+    method readBytes(): string { return readBytes(this.raw, this.size) }
+    method writeBytes(string data): integer { return writeBytes(this.raw, data) }
+    method free() {
+        if (this.raw != 0) { free(this.raw); this.raw = 0; this.size = 0 }
+    }
+}
+
+method int32Box(integer initial): FfiInt32Box {
+    var mem = calloc(1, 4)
+    writeInt32(mem, 0, initial)
+    return FfiInt32Box(mem)
+}
+
+method int64Box(integer initial): FfiInt64Box {
+    var mem = calloc(1, 8)
+    writeInt64(mem, 0, initial)
+    return FfiInt64Box(mem)
+}
+
+method float32Box(float initial): FfiFloat32Box {
+    var mem = calloc(1, 4)
+    writeFloat32(mem, 0, initial)
+    return FfiFloat32Box(mem)
+}
+
+method float64Box(float initial): FfiFloat64Box {
+    var mem = calloc(1, 8)
+    writeFloat64(mem, 0, initial)
+    return FfiFloat64Box(mem)
+}
+
+method ptrBox(): FfiPtrBox {
+    return FfiPtrBox(calloc(1, ptrSize()))
+}
+
+method int32Array(integer count): FfiInt32Array {
+    return FfiInt32Array(calloc(count, 4), count)
+}
+
+method float32Array(integer count): FfiFloat32Array {
+    return FfiFloat32Array(calloc(count, 4), count)
+}
+
+method float64Array(integer count): FfiFloat64Array {
+    return FfiFloat64Array(calloc(count, 8), count)
+}
+
+method buffer(integer byteCount): FfiBuffer {
+    return FfiBuffer(calloc(byteCount + 1, 1), byteCount)
+}
+
+method fromBytes(string data): FfiBuffer {
+    var buf = buffer(data.length())
+    writeBytes(buf.ptr(), data)
+    return buf
+}

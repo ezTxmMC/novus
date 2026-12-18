@@ -6,6 +6,7 @@ import base/text
 // a comment item that runs to the matching brace: the parser, the checks and the completion see no code
 // in it, folding and the formatter treat it like a block comment, and the semantic tokens skip it.
 private final LEXING_C_BYTE = 99
+private final LEXING_P_BYTE = 112
 private final LEXING_APOSTROPHE_BYTE = 39
 private final LEXING_C_BLOCK_NAME_CONTEXT = { "method": true, "class": true, "construct": true, "async": true }
 private final LEXING_C_BLOCK_NAME_PUNCT = { ".": true, "@": true }
@@ -33,13 +34,16 @@ method lexingScanCBlock(LexingCursor cursor): bool {
     return true
 }
 
-// The offset of the `{` after the one-letter word `c` at the cursor, -1 when it is another word or no brace follows.
+// The offset of the `{` after the word `c` or `cpp` at the cursor, -1 when it is another word or no brace follows.
 method lexingCBlockOpen(LexingCursor cursor): integer {
     var at = cursor.pos
     if (cursor.byteAt(at) != LEXING_C_BYTE) {
         return -1
     }
     at = at + 1
+    if (at + 1 < cursor.limit && cursor.byteAt(at) == LEXING_P_BYTE && cursor.byteAt(at + 1) == LEXING_P_BYTE) {
+        at = at + 2
+    }
     if (at < cursor.limit && lexingIsWordPart(cursor.byteAt(at))) {
         return -1
     }

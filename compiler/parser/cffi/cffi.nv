@@ -1,0 +1,200 @@
+package cffi
+
+import ast
+import lexer
+
+// Parses native C / C++ library integration syntax:
+//   import c "<header.h>" [as alias] [namespace "ns"] [link/include/libpath/flag/pkgconfig "..."]
+//   import cpp "<hip/hip_runtime.h>" as hip link "amdhip64"
+//   extern c [alias] { method ...; final ... }
+//   extern cpp [alias] { method ...; final ... }
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+method isNativeImportAt(array<string> tokens, integer pos): bool {
+    if (isIdentNamed(tokens, pos + 1, "c") == false && isIdentNamed(tokens, pos + 1, "cpp") == false) {
+        return false
+    }
+    return tokKind(tokens[pos + 2]) == "STRING"
+}
+
+method isExternBlockAt(array<string> tokens, integer pos): bool {
+    if (isIdentNamed(tokens, pos, "extern") == false) {
+        return false
+    }
+    return isIdentNamed(tokens, pos + 1, "c") || isIdentNamed(tokens, pos + 1, "cpp")
+}
+
+method defaultNativeAlias(string header): string {
+    var clean = header.trim()
+    if (clean.startsWith("<") && clean.endsWith(">")) {
+        clean = clean.substring(1, clean.length() - 1)
+    }
+    if (clean.contains("/")) {
+        var slashParts = clean.split("/")
+        clean = slashParts[slashParts.length() - 1]
+    }
+    var dot = clean.indexOf(".")
+    if (dot > 0) {
+        clean = clean.substring(0, dot)
+    }
+    var out = ""
+    var i = 0
+    while (i < clean.length()) {
+        var ch = clean.charAt(i)
+        var code = ord(ch)
+        var isAlphaNum = (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57) || ch == "_"
+        if (isAlphaNum) {
+            out = out + ch
+        } else {
+            out = out + "_"
+        }
+        i = i + 1
+    }
+    if (out == "" || (ord(out.charAt(0)) >= 48 && ord(out.charAt(0)) <= 57)) {
+        return "clib_" + out
+    }
+    return out
+}
+
+method parseNativeImportClause(array<string> tokens, integer pos, map<string, object> state): integer {
+    var word = tokVal(tokens[pos])
+    if (isIdentNamed(tokens, pos, "as")) {
+        var after = expectIdent(tokens, pos + 1, "alias name after 'as'")
+        state["alias"] = tokVal(tokens[after - 1])
+        return after
+    }
+    if (isIdentNamed(tokens, pos, "namespace")) {
+        if (tokKind(tokens[pos + 1]) != "STRING") {
+            fail("expected namespace string after 'namespace'", posOf(tokens, pos))
+        }
+        state["ns"] = tokVal(tokens[pos + 1])
+        return pos + 2
+    }
+    if (word == "link" || word == "include" || word == "libpath" || word == "flag" || word == "pkgconfig") {
+        if (tokKind(tokens[pos + 1]) != "STRING") {
+            fail("expected string literal after '" + word + "'", posOf(tokens, pos))
+        }
+        state[word].append(sexpStr(tokVal(tokens[pos + 1])))
+        return pos + 2
+    }
+    return pos
+}
+
+method parseNativeImport(array<string> tokens, integer pos, array<string> decls): integer {
+    var lang = tokVal(tokens[pos + 1])
+    var header = tokVal(tokens[pos + 2])
+    var at = posOf(tokens, pos)
+    var state = {
+        "alias": defaultNativeAlias(header), "ns": "",
+        "link": [], "include": [], "libpath": [], "flag": [], "pkgconfig": []
+    }
+    var p = pos + 3
+    while (atEnd(tokens, p) == false) {
+        var next = parseNativeImportClause(tokens, p, state)
+        if (next == p) { break }
+        p = next
+    }
+    var node = "(cimport " + lang + " " + sexpStr(header) + " " + state["alias"] + " " +
+        sexpStr("" + state["ns"]) + " " + sexpStr(at) +
+        " (links" + joinSexpItems(state["link"]) + ")" +
+        " (includes" + joinSexpItems(state["include"]) + ")" +
+        " (libpaths" + joinSexpItems(state["libpath"]) + ")" +
+        " (flags" + joinSexpItems(state["flag"]) + ")" +
+        " (pkgs" + joinSexpItems(state["pkgconfig"]) + "))"
+    decls.append(node)
+    return p
+}
+
+method joinSexpItems(array<string> items): string {
+    if (items.length() == 0) {
+        return ""
+    }
+    return " " + items.join(" ")
+}
+
+method parseExternMethod(array<string> tokens, integer pos): map<string, string> {
+    var at = posOf(tokens, pos)
+    var p = expectIdent(tokens, pos + 1, "method name in extern block")
+    var name = tokVal(tokens[p - 1])
+    var params = "(params)"
+    if (isSym(tokens, p, "(")) {
+        var pr = parseParams(tokens, p)
+        params = pr["node"]
+        p = parseInt(pr["pos"])
+    }
+    var ret = "void"
+    if (isSym(tokens, p, ":")) {
+        var rt = parseType(tokens, p + 1)
+        ret = rt["node"]
+        p = parseInt(rt["pos"])
+    }
+    var csym = name
+    if (isIdentNamed(tokens, p, "native")) {
+        if (tokKind(tokens[p + 1]) != "STRING") {
+            fail("expected C/C++ symbol string after 'native'", posOf(tokens, p))
+        }
+        csym = tokVal(tokens[p + 1])
+        p = p + 2
+    }
+    if (isSym(tokens, p, ";")) { p = p + 1 }
+    return { "node": "(cmethod " + name + " " + ret + " " + params + " " + sexpStr(csym) + " " + sexpStr(at) + ")", "pos": intToStr(p) }
+}
+
+method parseExternConst(array<string> tokens, integer pos): map<string, string> {
+    var at = posOf(tokens, pos)
+    var p = pos
+    if (isKw(tokens, p, "final") || isIdentNamed(tokens, p, "const")) { p = p + 1 }
+    p = expectIdent(tokens, p, "constant name in extern block")
+    var name = tokVal(tokens[p - 1])
+    var ctype = "integer"
+    if (isSym(tokens, p, ":")) {
+        var parsedType = parseType(tokens, p + 1)
+        ctype = parsedType["node"]
+        p = parseInt(parsedType["pos"])
+    }
+    var csym = name
+    if (isIdentNamed(tokens, p, "native")) {
+        if (tokKind(tokens[p + 1]) != "STRING") {
+            fail("expected C/C++ constant name after 'native'", posOf(tokens, p))
+        }
+        csym = tokVal(tokens[p + 1])
+        p = p + 2
+    }
+    if (isSym(tokens, p, ";")) { p = p + 1 }
+    return { "node": "(cconst " + name + " " + ctype + " " + sexpStr(csym) + " " + sexpStr(at) + ")", "pos": intToStr(p) }
+}
+
+method parseExternBlock(array<string> tokens, integer pos, array<string> decls): integer {
+    var lang = tokVal(tokens[pos + 1])
+    var at = posOf(tokens, pos)
+    var p = pos + 2
+    var alias = "-"
+    if (isIdent(tokens, p)) {
+        alias = tokVal(tokens[p])
+        p = p + 1
+    }
+    p = expectSym(tokens, p, "{")
+    var members = []
+    while (isSym(tokens, p, "}") == false) {
+        if (atEnd(tokens, p)) {
+            fail("unterminated extern " + lang + " block (missing '}')", at)
+        }
+        if (isSym(tokens, p, ";")) {
+            p = p + 1
+            continue
+        }
+        if (isKw(tokens, p, "method")) {
+            var meth = parseExternMethod(tokens, p)
+            members.append(meth["node"])
+            p = parseInt(meth["pos"])
+            continue
+        }
+        var constant = parseExternConst(tokens, p)
+        members.append(constant["node"])
+        p = parseInt(constant["pos"])
+    }
+    decls.append("(cextern " + lang + " " + alias + " " + sexpStr(at) + joinSexpItems(members) + ")")
+    return p + 1
+}

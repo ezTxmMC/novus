@@ -18,7 +18,7 @@ method genClassCode(string node, map<string, string> prog, array<string> protos,
         // an inherited method runs whatever the base class reaches
         addSource(sources, "c:" + cls, cstr(base))
     }
-    protos.append("static NvClass nv_cls_data_" + cls + ";" + nl())
+    protos.append("extern NvClass nv_cls_data_" + cls + ";" + nl())
     protos.append("static NvClass *nv_cls_" + cls + " = &nv_cls_data_" + cls + ";" + nl())
     classList.append("&nv_cls_data_" + cls)
     genClassFactory(node, cls, prog, protos, bodies, sources)
@@ -114,7 +114,7 @@ method emitStaticClass(string node, string cls, string base, array<string> ctorI
         baseStr = cstr(base)
         basePtr = "&nv_cls_data_" + base
     }
-    var def = "static NvClass nv_cls_data_" + cls + " = { "
+    var def = "NvClass nv_cls_data_" + cls + " = { "
     def = def + ".name = " + cstr(cls)
     def = def + ", .base = " + baseStr
     def = def + ", .baseClass = " + basePtr

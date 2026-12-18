@@ -1,43 +1,64 @@
 package lexer
 
-// Raw C inside Novus: `c { ... }`, a statement of a method or a declaration of the program.
-// The text up to the matching brace is one token, CBLOCK, which the parser keeps as it is.
-// Braces inside C strings, character literals and comments do not count.
+// Raw C / C++ inside Novus: `c { ... }` and `cpp { ... }`, either a statement
+// of a method or a top-level declaration. Braces inside strings, char literals
+// and comments do not count.
 //
 // NOTE: this file is part of the bootstrap chain: it must stay compilable
 // by the previous compiler snapshot (bootstrap/novusc.c).
 
 final CBLOCK_WORD = "c"
+final CPPBLOCK_WORD = "cpp"
 final CBLOCK_KIND = "CBLOCK"
 final CBLOCK_UNTERMINATED_KIND = "CBLOCK_UNTERMINATED"
+final CPPBLOCK_KIND = "CPPBLOCK"
+final CPPBLOCK_UNTERMINATED_KIND = "CPPBLOCK_UNTERMINATED"
 
-// The words after which `c {` is a declaration of something named c, not a C block.
+// The words after which `c {` or `cpp {` is a declaration name, not a raw block.
 private final CBLOCK_NAME_CONTEXT = { "method": true, "class": true, "construct": true, "async": true }
 
-// The index after the C block that starts at `from` (the word `c`), `from` itself when none does.
+// The index after the C/C++ block starting at `from`, or `from` itself when none does.
 method lexCBlock(string source, integer from, string pos, array<string> tokens): integer {
-    var open = cBlockOpen(source, from)
-    if (open < 0 || isCBlockName(tokens)) {
+    var lang = matchRawBlockWord(source, from)
+    if (lang == "" || isCBlockName(tokens)) {
         return from
+    }
+    var open = rawBlockOpen(source, from + lang.length())
+    if (open < 0) {
+        return from
+    }
+    var kind = CBLOCK_KIND
+    var unterm = CBLOCK_UNTERMINATED_KIND
+    if (lang == CPPBLOCK_WORD) {
+        kind = CPPBLOCK_KIND
+        unterm = CPPBLOCK_UNTERMINATED_KIND
     }
     var close = cBlockClose(source, open + 1)
     if (close < 0) {
-        tokens.append(CBLOCK_UNTERMINATED_KIND + " " + pos + " ")
+        tokens.append(unterm + " " + pos + " ")
         return source.length()
     }
-    tokens.append(CBLOCK_KIND + " " + pos + " " + source.substring(open + 1, close))
+    tokens.append(kind + " " + pos + " " + source.substring(open + 1, close))
     return close + 1
 }
 
-// The index of the `{` after the word `c` at `from`, -1 when the word is another one or no brace follows.
-method cBlockOpen(string source, integer from): integer {
-    if (source.charAt(from) != CBLOCK_WORD) {
-        return 0 - 1
+method matchRawBlockWord(string source, integer from): string {
+    var total = source.length()
+    if (from + 3 <= total && source.substring(from, from + 3) == CPPBLOCK_WORD) {
+        if (from + 3 >= total || isAlphaNum(source.charAt(from + 3)) == false) {
+            return CPPBLOCK_WORD
+        }
     }
-    var i = from + 1
-    if (i < source.length() && isAlphaNum(source.charAt(i))) {
-        return 0 - 1
+    if (source.charAt(from) == CBLOCK_WORD) {
+        if (from + 1 >= total || isAlphaNum(source.charAt(from + 1)) == false) {
+            return CBLOCK_WORD
+        }
     }
+    return ""
+}
+
+method rawBlockOpen(string source, integer from): integer {
+    var i = from
     while (i < source.length() && (source.charAt(i) == " " || source.charAt(i) == TAB)) {
         i = i + 1
     }
@@ -47,7 +68,6 @@ method cBlockOpen(string source, integer from): integer {
     return 0 - 1
 }
 
-// `method c {`, `define class c {`: the last token declares a name.
 method isCBlockName(array<string> tokens): bool {
     if (tokens.length() == 0) {
         return false
@@ -59,25 +79,24 @@ method isCBlockName(array<string> tokens): bool {
     return CBLOCK_NAME_CONTEXT.has(tokVal(last))
 }
 
-// The index of the `}` that closes the block whose text starts at `from`, -1 when there is none.
 method cBlockClose(string source, integer from): integer {
     var depth = 1
     var i = from
     while (i < source.length()) {
-        var c = source.charAt(i)
-        if (c == QUOTE || c == "'") {
+        var ch = source.charAt(i)
+        if (ch == QUOTE || ch == "'") {
             i = skipCQuoted(source, i)
             continue
         }
-        if (c == "/" && i + 1 < source.length() && source.charAt(i + 1) == "/") {
+        if (ch == "/" && i + 1 < source.length() && source.charAt(i + 1) == "/") {
             i = skipLineComment(source, i)
             continue
         }
-        if (c == "/" && i + 1 < source.length() && source.charAt(i + 1) == "*") {
+        if (ch == "/" && i + 1 < source.length() && source.charAt(i + 1) == "*") {
             i = skipBlockComment(source, i)
             continue
         }
-        depth = depth + cBraceDelta(c)
+        depth = depth + cBraceDelta(ch)
         if (depth == 0) {
             return i
         }
@@ -86,17 +105,12 @@ method cBlockClose(string source, integer from): integer {
     return 0 - 1
 }
 
-method cBraceDelta(string c): integer {
-    if (c == "{") {
-        return 1
-    }
-    if (c == "}") {
-        return 0 - 1
-    }
+method cBraceDelta(string ch): integer {
+    if (ch == "{") { return 1 }
+    if (ch == "}") { return 0 - 1 }
     return 0
 }
 
-// The index after the C string or character literal that starts at `from`; a backslash escapes the next character.
 method skipCQuoted(string source, integer from): integer {
     var quote = source.charAt(from)
     var i = from + 1

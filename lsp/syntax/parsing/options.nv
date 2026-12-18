@@ -152,3 +152,33 @@ define class ParsingBraces {
         return indented && this.unmatched.has("" + openIndex)
     }
 }
+
+method parsingStartsExternBlock(ParsingCursor cursor, integer at, Token token): bool {
+    if (token.isIdent("extern") == false) {
+        return false
+    }
+    return cursor.identWordAt(at + 1, "c") || cursor.identWordAt(at + 1, "cpp")
+}
+
+method parsingSkipExternBlock(ParsingCursor cursor) {
+    cursor.pos = cursor.pos + 2
+    if (cursor.current().kind == TokenKind.Ident) {
+        cursor.advance()
+    }
+    if (cursor.punctAt(cursor.pos, "{") == false) {
+        return
+    }
+    var depth = 0
+    while (cursor.atEnd() == false) {
+        if (cursor.punctAt(cursor.pos, "{")) {
+            depth = depth + 1
+        }
+        if (cursor.punctAt(cursor.pos, "}")) {
+            depth = depth - 1
+        }
+        cursor.advance()
+        if (depth <= 0) {
+            return
+        }
+    }
+}

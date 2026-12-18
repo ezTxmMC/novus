@@ -23,7 +23,7 @@ export interface Manifest {
   diagnostics: ManifestDiagnostic[];
 }
 
-export const MANIFEST_KEYS = ['project', 'version', 'main', 'lib', 'output', 'novus', 'mode', 'title', 'width', 'height', 'icon', 'identifier', 'author', 'description', 'require', 'replace'];
+export const MANIFEST_KEYS = ['project', 'version', 'main', 'lib', 'output', 'novus', 'mode', 'title', 'width', 'height', 'icon', 'identifier', 'author', 'description', 'cc', 'link', 'include', 'libpath', 'cflag', 'ldflag', 'pkgconfig', 'require', 'replace'];
 
 export function isManifestUri(uri: string): boolean {
   return /(^|[\\/])project\.nv$/.test(uri);

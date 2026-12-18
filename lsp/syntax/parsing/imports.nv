@@ -35,6 +35,10 @@ define class ParsingImports {
         var keyword = this.cursor.current()
         this.cursor.advance()
         var target = this.cursor.current()
+        if (this.isNativeImportStart(target)) {
+            this.skipNativeImport()
+            return
+        }
         if (target.kind == TokenKind.String) {
             this.addModuleImport(keyword, target)
             return
@@ -44,6 +48,34 @@ define class ParsingImports {
             this.cursor.advance()
         }
         this.parsePathImport(keyword, isFile)
+    }
+
+    method isNativeImportStart(Token target): bool {
+        if (target.isIdent("c") == false && target.isIdent("cpp") == false) {
+            return false
+        }
+        return this.cursor.tokenAt(this.cursor.pos + 1).kind == TokenKind.String
+    }
+
+    method skipNativeImport() {
+        this.cursor.pos = this.cursor.pos + 2
+        while (this.cursor.atEnd() == false && this.skipNativeClause()) {
+        }
+    }
+
+    method skipNativeClause(): bool {
+        var word = this.cursor.current()
+        if (word.isIdent("as") && this.cursor.identAt(this.cursor.pos + 1)) {
+            this.cursor.pos = this.cursor.pos + 2
+            return true
+        }
+        var isStrClause = word.isIdent("namespace") || word.isIdent("link") || word.isIdent("include") ||
+            word.isIdent("libpath") || word.isIdent("flag") || word.isIdent("pkgconfig")
+        if (isStrClause && this.cursor.tokenAt(this.cursor.pos + 1).kind == TokenKind.String) {
+            this.cursor.pos = this.cursor.pos + 2
+            return true
+        }
+        return false
     }
 
     method addModuleImport(Token keyword, Token target) {

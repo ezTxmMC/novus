@@ -103,6 +103,9 @@ method genAtom(string node, map<string, string> prog, map<string, string> ctx, m
         // the slot is known at compile time - no name lookup at run time
         return nv_fieldSlotCode(prog, ctx, node)
     }
+    if (prog.has("clibconst:" + node)) {
+        return prog["clibconst:" + node]
+    }
     failUnknownName(node, prog, ctx)
     return ""
 }

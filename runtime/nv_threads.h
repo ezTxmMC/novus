@@ -325,7 +325,10 @@ static void nv_ucontext_entry(void) {
         nv_vt_body(nv_cur_vt);
     }
 }
-extern void nv_ctx_swap_x64(NvCtx *from, NvCtx *to);
+#ifdef __cplusplus
+extern "C"
+#endif
+void nv_ctx_swap_x64(NvCtx *from, NvCtx *to);
 __asm__(
     ".pushsection .text,\"ax\",@progbits\n"
     ".p2align 4\n"

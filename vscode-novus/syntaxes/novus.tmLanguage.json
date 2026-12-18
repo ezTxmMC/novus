@@ -6,6 +6,8 @@
   "patterns": [
     { "include": "#comments" },
     { "include": "#c-block" },
+    { "include": "#cpp-block" },
+    { "include": "#extern-block" },
     { "include": "#strings" },
     { "include": "#package" },
     { "include": "#import" },
@@ -64,6 +66,40 @@
     "c-block-variable": {
       "match": "\\$\\$|\\$[A-Za-z_][A-Za-z0-9_]*",
       "name": "variable.other.readwrite.novus"
+    },
+    "cpp-block": {
+      "comment": "cpp { ... }: raw C++ / HIP, with $name for a Novus variable",
+      "begin": "(?<!\\bmethod )(?<!\\bclass )(?<!\\babstract )(?<!\\binterface )(?<!\\benum )(?<!\\bconstruct )(?<!\\.)(?<!@)\\b(cpp)\\s*(\\{)",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.cpp-block.novus" },
+        "2": { "name": "punctuation.section.block.begin.novus" }
+      },
+      "end": "\\}",
+      "endCaptures": { "0": { "name": "punctuation.section.block.end.novus" } },
+      "contentName": "meta.embedded.block.cpp",
+      "patterns": [
+        { "include": "#cpp-block-braces" },
+        { "include": "#c-block-variable" },
+        { "include": "source.cpp" }
+      ]
+    },
+    "cpp-block-braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        { "include": "#cpp-block-braces" },
+        { "include": "#c-block-variable" },
+        { "include": "source.cpp" }
+      ]
+    },
+    "extern-block": {
+      "comment": "extern c/cpp [alias] { ... }",
+      "match": "^\\s*(extern)\\s+(c|cpp)(?:\\s+([A-Za-z_]\\w*))?(?=\\s*\\{)",
+      "captures": {
+        "1": { "name": "keyword.other.extern.novus" },
+        "2": { "name": "storage.modifier.native.novus" },
+        "3": { "name": "entity.name.namespace.novus" }
+      }
     },
     "comments": {
       "patterns": [
@@ -147,6 +183,33 @@
     "import": {
       "patterns": [
         {
+          "name": "meta.import.native.novus",
+          "begin": "^\\s*(import)\\s+(c|cpp)\\s+((\")[^\"]*(\"))",
+          "end": "$",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.import.novus" },
+            "2": { "name": "storage.modifier.native.novus" },
+            "3": { "name": "string.quoted.double.novus" },
+            "4": { "name": "punctuation.definition.string.begin.novus" },
+            "5": { "name": "punctuation.definition.string.end.novus" }
+          },
+          "patterns": [
+            { "include": "#comments" },
+            { "include": "#strings" },
+            {
+              "match": "\\b(as)\\s+([A-Za-z_]\\w*)",
+              "captures": {
+                "1": { "name": "keyword.control.as.novus" },
+                "2": { "name": "entity.name.namespace.novus" }
+              }
+            },
+            {
+              "match": "\\b(namespace|link|include|libpath|flag|pkgconfig)\\b",
+              "name": "keyword.other.native-import.novus"
+            }
+          ]
+        },
+        {
           "name": "meta.import.novus",
           "match": "^\\s*(import)\\s+((\")[^\"]*(\"))",
           "captures": {
@@ -168,7 +231,7 @@
     },
     "manifest-directive": {
       "comment": "project.nv manifest directives",
-      "match": "^\\s*(project|version|main|lib|output|novus|mode|title|width|height|icon|identifier|author|description|require|replace)(?=\\s+\")",
+      "match": "^\\s*(project|version|main|lib|output|novus|mode|title|width|height|icon|identifier|author|description|cc|link|include|libpath|cflag|ldflag|pkgconfig|require|replace)(?=\\s+\")",
       "captures": {
         "1": { "name": "keyword.other.manifest.novus" }
       }

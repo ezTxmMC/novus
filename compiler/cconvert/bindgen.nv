@@ -1,0 +1,199 @@
+package cconvert
+
+import path
+
+// Generates idiomatic Novus FFI binding modules (`import c/cpp` + `extern c/cpp`)
+// from C / C++ header files (.h, .hpp, .hh, .hxx).
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+method stripAttrCalls(string text, string marker): string {
+    var out = text
+    var guard = 0
+    while (out.contains(marker) && guard < 32) {
+        var idx = out.indexOf(marker)
+        var open = out.indexOf("(", idx + marker.length())
+        if (open < 0) { break }
+        var close = findMatchingDelim(out, open, "(", ")")
+        if (close < 0) { break }
+        out = out.substring(0, idx) + " " + out.substring(close + 1, out.length())
+        guard = guard + 1
+    }
+    return out
+}
+
+method stripHeaderNoise(string raw): string {
+    var s = stripAttrCalls(stripAttrCalls(stripAttrCalls(stripAttrCalls(raw, "__attribute__"), "__declspec"), "DEPRECATED"), "__DEPRECATED")
+    for (tok in ["extern \"C\" ", "HIP_PUBLIC_API ", "HIP_API ", "ZEXPORT ", "__host__ ", "__device__ ", "noexcept", "throw()", "virtual ", "inline ", "__inline__ ", "static ", "extern ", "constexpr ", "[[nodiscard]] ", "[[deprecated]] "]) {
+        s = s.replace(tok, " ")
+    }
+    return normalizeSpaces(s)
+}
+
+method matchesFilter(string sym, string filterText): bool {
+    return filterText == "" || sym.toLower().contains(filterText.toLower())
+}
+
+method parseBindParam(string rawParam, integer index, map<string, bool> usedFfi): string {
+    var p = rawParam.trim()
+    if (p == "" || p == "void") { return "" }
+    if (p.contains("=")) { p = p.substring(0, p.indexOf("=")).trim() }
+    if (p.contains("...")) { return "VARIADIC" }
+    if (p.contains("[")) { p = p.substring(0, p.indexOf("[")).trim() + "*" }
+    if (p.contains("(*")) { usedFfi["1"] = true; return "pointer arg" + index }
+    var i = p.length() - 1
+    while (i >= 0 && isIdentChar(p.charAt(i))) { i = i - 1 }
+    var candName = p.substring(i + 1, p.length())
+    var typePart = p.substring(0, i + 1).trim()
+    var paramName = "arg" + index
+    if (typePart != "" && candName != "" && isAlphaChar(candName.charAt(0)) && isIntegerCType(candName) == false && candName != "float" && candName != "double" && candName != "bool" && candName != "void") {
+        paramName = safeNovusIdent(candName)
+    } else { typePart = p }
+    var nvType = mapCTypeToNovus(typePart, true)
+    if (nvType == "void") { nvType = "pointer" }
+    if (nvType == "pointer") { usedFfi["1"] = true }
+    return nvType + " " + paramName
+}
+
+method tryParseHeaderFunc(string decl, string nsPrefix, map<string, object> opts, map<string, bool> seenFn, map<string, bool> usedFfi, array<string> methods) {
+    var clean = stripHeaderNoise(decl)
+    if (clean == "" || clean.startsWith("typedef ") || clean.startsWith("struct ") || clean.startsWith("enum ") || clean.startsWith("union ") || clean.startsWith("class ") || clean.startsWith("template") || clean.startsWith("using ")) {
+        return
+    }
+    var bodyIdx = clean.indexOf("{")
+    if (bodyIdx >= 0) { clean = clean.substring(0, bodyIdx).trim() }
+    if (clean.endsWith(";")) { clean = clean.substring(0, clean.length() - 1).trim() }
+    var open = clean.indexOf("(")
+    if (open <= 0) { return }
+    var close = findMatchingDelim(clean, open, "(", ")")
+    if (close < 0) { return }
+    var head = clean.substring(0, open).trim()
+    var paramText = clean.substring(open + 1, close).trim()
+    var i = head.length() - 1
+    while (i >= 0 && isIdentChar(head.charAt(i))) { i = i - 1 }
+    var cName = head.substring(i + 1, head.length())
+    var retRaw = head.substring(0, i + 1).trim()
+    if (cName == "" || retRaw == "" || isAlphaChar(cName.charAt(0)) == false || cName.startsWith("__") || matchesFilter(cName, "" + opts["filter"]) == false) { return }
+    var params = []
+    if (paramText != "" && paramText != "void") {
+        var idx = 0
+        for (rawP in splitTopLevel(paramText, ",")) {
+            var mapped = parseBindParam(rawP, idx, usedFfi)
+            if (mapped == "VARIADIC") { return }
+            if (mapped != "") { params.append(mapped); idx = idx + 1 }
+        }
+    }
+    var nvName = stripSymbolPrefix(cName, "" + opts["prefix"])
+    var key = nvName + "/" + params.length()
+    if (seenFn.has(key)) { return }
+    seenFn[key] = true
+    var retType = mapCTypeToNovus(retRaw, true)
+    if (retType == "pointer") { usedFfi["1"] = true }
+    var fullSym = cName
+    if (nsPrefix != "") { fullSym = nsPrefix + "::" + cName }
+    var sig = "    method " + nvName + "(" + params.join(", ") + ")"
+    if (retType != "void") { sig = sig + ": " + retType }
+    if (nvName != fullSym) { sig = sig + " native \"" + fullSym + "\"" }
+    methods.append(sig)
+}
+
+method collectEnumConstants(string decl, string nsPrefix, map<string, object> opts, map<string, bool> seenConst, array<string> consts) {
+    var clean = normalizeSpaces(decl)
+    if (clean.contains("enum ") == false || clean.contains("{") == false) { return }
+    var open = clean.indexOf("{")
+    var close = findMatchingDelim(clean, open, "{", "}")
+    if (close <= open) { return }
+    var body = clean.substring(open + 1, close)
+    for (entry in splitTopLevel(body, ",")) {
+        var item = entry.trim()
+        if (item == "") { continue }
+        var eq = item.indexOf("=")
+        if (eq > 0) { item = item.substring(0, eq).trim() }
+        var name = item
+        if (name == "" || isAlphaChar(name.charAt(0)) == false || name.startsWith("__")) { continue }
+        if (matchesFilter(name, "" + opts["filter"]) == false) { continue }
+        var nvName = stripSymbolPrefix(name, "" + opts["prefix"])
+        if (seenConst.has(nvName)) { continue }
+        seenConst[nvName] = true
+        var fullSym = name
+        if (nsPrefix != "") { fullSym = nsPrefix + "::" + name }
+        var line = "    final " + nvName + ": integer"
+        if (nvName != fullSym) { line = line + " native \"" + fullSym + "\"" }
+        consts.append(line)
+    }
+}
+
+method collectBindDecls(string body, string nsPrefix, map<string, object> opts, map<string, bool> seenFn, map<string, bool> seenConst, map<string, bool> usedFfi, array<string> methods, array<string> consts) {
+    for (decl in splitTopDeclarations(body)) {
+        var trimmed = decl.trim()
+        if (trimmed.startsWith("namespace ") && trimmed.contains("{")) {
+            var open = trimmed.indexOf("{")
+            var close = findMatchingDelim(trimmed, open, "{", "}")
+            var nsName = normalizeSpaces(trimmed.substring(10, open))
+            if (close > open && nsName != "") {
+                var subNs = nsName
+                if (nsPrefix != "") { subNs = nsPrefix + "::" + nsName }
+                collectBindDecls(trimmed.substring(open + 1, close), subNs, opts, seenFn, seenConst, usedFfi, methods, consts)
+            }
+            continue
+        }
+        if (trimmed.contains("enum ") && trimmed.contains("{")) {
+            collectEnumConstants(trimmed, nsPrefix, opts, seenConst, consts)
+            continue
+        }
+        tryParseHeaderFunc(trimmed, nsPrefix, opts, seenFn, usedFfi, methods)
+    }
+}
+
+method generateHeaderBinding(string filePath, string source, map<string, object> opts): string {
+    var includes = []
+    var defines = []
+    var body = extractPreprocessor(stripCComments(source), includes, defines)
+    var seenFn = {}
+    var seenConst = {}
+    var usedFfi = {}
+    var methods = []
+    var consts = []
+    collectBindDecls(body, "", opts, seenFn, seenConst, usedFfi, methods, consts)
+    for (def in defines) {
+        var name = "" + def["name"]
+        if (name.startsWith("_") || matchesFilter(name, "" + opts["filter"]) == false) { continue }
+        var nvName = stripSymbolPrefix(name, "" + opts["prefix"])
+        if (seenConst.has(nvName)) { continue }
+        seenConst[nvName] = true
+        var line = "    final " + nvName + ": " + def["type"]
+        if (nvName != name) { line = line + " native \"" + name + "\"" }
+        consts.append(line)
+    }
+    return formatBindingOutput(filePath, opts, usedFfi.has("1"), methods, consts)
+}
+
+method formatBindingOutput(string filePath, map<string, object> opts, bool needsFfi, array<string> methods, array<string> consts): string {
+    var lang = "c"
+    if (opts["cpp"] || filePath.endsWith(".hpp") || filePath.endsWith(".hh") || filePath.endsWith(".hxx") || opts["namespace"] != "") { lang = "cpp" }
+    var alias = "" + opts["alias"]
+    if (alias == "") { alias = defaultModuleName(filePath) }
+    var pkg = "" + opts["package"]
+    if (pkg == "") { pkg = "main" }
+    var headerSpec = "" + opts["header"]
+    if (headerSpec == "") { headerSpec = path.basename(filePath) }
+    var lines = ["package " + pkg, "", "// Auto-generated Novus bindings from " + path.basename(filePath) + " (via novusc convert)."]
+    if (needsFfi) { lines.append("import ffi") }
+    var imp = "import " + lang + " \"" + headerSpec + "\" as " + alias
+    if ("" + opts["namespace"] != "") { imp = imp + " namespace \"" + opts["namespace"] + "\"" }
+    for (lib in opts["libs"]) { imp = imp + " link \"" + lib + "\"" }
+    for (inc in opts["includes"]) { imp = imp + " include \"" + inc + "\"" }
+    for (lp in opts["libpaths"]) { imp = imp + " libpath \"" + lp + "\"" }
+    lines.append(imp)
+    lines.append("")
+    if (methods.length() == 0 && consts.length() == 0) {
+        lines.append("// No matching declarations found; call symbols directly via " + alias + ".<symbol>(...).")
+        return lines.join("\n") + "\n"
+    }
+    lines.append("extern " + lang + " " + alias + " {")
+    for (c in consts) { lines.append(c) }
+    for (m in methods) { lines.append(m) }
+    lines.append("}")
+    return lines.join("\n") + "\n"
+}

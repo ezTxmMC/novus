@@ -1,0 +1,191 @@
+package cconvert
+
+// C / C++ preprocessor directive scanner and balanced delimiter utilities.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+// Splits `text` by `delim` at nesting depth 0 (outside (), [], {}, <> and strings).
+method splitTopLevel(string text, string delim): array<string> {
+    var out = []
+    var cur = []
+    var paren = 0
+    var brace = 0
+    var bracket = 0
+    var angle = 0
+    var i = 0
+    var n = text.length()
+    while (i < n) {
+        var ch = text.charAt(i)
+        if (ch == "\"" || ch == "'") {
+            var end = scanStringLit(text, i)
+            cur.append(text.substring(i, end))
+            i = end
+            continue
+        }
+        if (ch == "(") { paren = paren + 1 }
+        else if (ch == ")" && paren > 0) { paren = paren - 1 }
+        else if (ch == "{") { brace = brace + 1 }
+        else if (ch == "}" && brace > 0) { brace = brace - 1 }
+        else if (ch == "[") { bracket = bracket + 1 }
+        else if (ch == "]" && bracket > 0) { bracket = bracket - 1 }
+        else if (delim != ";" && ch == "<" && paren == 0 && brace == 0 && bracket == 0 && (i + 1 < n && text.charAt(i + 1) != "=" && text.charAt(i + 1) != "<" && isSpaceChar(text.charAt(i + 1)) == false)) { angle = angle + 1 }
+        else if (delim != ";" && ch == ">" && angle > 0 && paren == 0 && brace == 0 && bracket == 0) { angle = angle - 1 }
+        if (ch == delim && paren == 0 && brace == 0 && bracket == 0 && angle == 0) {
+            out.append(cur.join("").trim())
+            cur = []
+            i = i + 1
+            continue
+        }
+        cur.append(ch)
+        i = i + 1
+    }
+    var tail = cur.join("").trim()
+    if (tail != "" || out.length() > 0) {
+        out.append(tail)
+    }
+    return out
+}
+
+// Finds index of matching closing delimiter for opener at `openPos`, or -1.
+method findMatchingDelim(string text, integer openPos, string openCh, string closeCh): integer {
+    var depth = 0
+    var i = openPos
+    var n = text.length()
+    while (i < n) {
+        var ch = text.charAt(i)
+        if (ch == "\"" || ch == "'") { i = scanStringLit(text, i); continue }
+        if (ch == openCh) { depth = depth + 1 }
+        else if (ch == closeCh) {
+            depth = depth - 1
+            if (depth == 0) { return i }
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+// Extracts `#include` and simple `#define` constants, returning non-preprocessor body text.
+method extractPreprocessor(string cleanSrc, array<string> includes, array<object> defines): string {
+    var bodyLines = []
+    for (rawLine in cleanSrc.split("\n")) {
+        var line = rawLine.trim()
+        if (line.startsWith("#") == false) {
+            bodyLines.append(rawLine)
+            continue
+        }
+        var rest = line.substring(1, line.length()).trim()
+        if (rest.startsWith("include")) {
+            var target = rest.substring(7, rest.length()).trim()
+            if (target != "" && includes.contains(target) == false) {
+                includes.append(target)
+            }
+            continue
+        }
+        if (rest.startsWith("define ")) {
+            parseSimpleDefine(rest.substring(7, rest.length()).trim(), defines)
+        }
+    }
+    return bodyLines.join("\n")
+}
+
+method parseSimpleDefine(string defText, array<object> defines) {
+    var i = 0
+    var n = defText.length()
+    while (i < n && isIdentChar(defText.charAt(i))) { i = i + 1 }
+    if (i == 0 || i >= n) { return }
+    // Function-like macro `#define FOO(x) ...` has '(' immediately after name
+    if (defText.charAt(i) == "(") { return }
+    var name = defText.substring(0, i)
+    var val = defText.substring(i, n).trim()
+    if (val == "") { return }
+    var kind = classifyDefineValue(val)
+    if (kind == "") { return }
+    defines.append({"name": name, "value": val, "type": kind})
+}
+
+method classifyDefineValue(string val): string {
+    var v = val.trim()
+    while (v.startsWith("(") && v.endsWith(")") && findMatchingDelim(v, 0, "(", ")") == v.length() - 1) {
+        v = v.substring(1, v.length() - 1).trim()
+    }
+    if (v == "") { return "" }
+    if (v.startsWith("\"") && v.endsWith("\"") && v.length() >= 2) { return "string" }
+    if (v == "true" || v == "false") { return "bool" }
+    if (v.startsWith("-") || v.startsWith("+")) { v = v.substring(1, v.length()).trim() }
+    if (v == "") { return "" }
+    if (v.startsWith("0x") || v.startsWith("0X")) {
+        if (v.length() > 2) { return "integer" }
+        return ""
+    }
+    if (isDigitChar(v.charAt(0)) == false) { return "" }
+    var hasDot = false
+    var i = 0
+    while (i < v.length()) {
+        var ch = v.charAt(i)
+        if (ch == ".") { hasDot = true }
+        else if (isDigitChar(ch) == false && ch != "u" && ch != "U" && ch != "l" && ch != "L" && ch != "f" && ch != "F" && ch != "e" && ch != "E" && ch != "-" && ch != "+") {
+            return ""
+        }
+        i = i + 1
+    }
+    if (hasDot) { return "float" }
+    return "integer"
+}
+
+// Splits a stripped C/C++ body into top-level declarations/statements (unwrapping `extern "C" { ... }`).
+method splitTopDeclarations(string body): array<string> {
+    var out = []
+    var i = 0
+    var n = body.length()
+    while (i < n) {
+        while (i < n && (isSpaceChar(body.charAt(i)) || body.charAt(i) == ";")) { i = i + 1 }
+        if (i >= n) { break }
+        var start = i
+        var end = scanOneTopDecl(body, i)
+        var chunk = body.substring(start, end).trim()
+        i = end
+        if (chunk == "") { continue }
+        if (chunk.startsWith("extern \"C\"") && chunk.contains("{")) {
+            var open = chunk.indexOf("{")
+            var close = findMatchingDelim(chunk, open, "{", "}")
+            if (close > open) {
+                for (inner in splitTopDeclarations(chunk.substring(open + 1, close))) {
+                    out.append(inner)
+                }
+                continue
+            }
+        }
+        out.append(chunk)
+    }
+    return out
+}
+
+method scanOneTopDecl(string text, integer from): integer {
+    var i = from
+    var n = text.length()
+    var paren = 0
+    while (i < n) {
+        var ch = text.charAt(i)
+        if (ch == "\"" || ch == "'") { i = scanStringLit(text, i); continue }
+        if (ch == "(") { paren = paren + 1; i = i + 1; continue }
+        if (ch == ")" && paren > 0) { paren = paren - 1; i = i + 1; continue }
+        if (ch == ";" && paren == 0) { return i + 1 }
+        if (ch == "{" && paren == 0) {
+            var close = findMatchingDelim(text, i, "{", "}")
+            if (close < 0) { return n }
+            var after = close + 1
+            while (after < n && isSpaceChar(text.charAt(after))) { after = after + 1 }
+            // Keep trailing typedef alias or `;` after struct/enum/class `}`
+            if (after < n && text.charAt(after) == ";") { return after + 1 }
+            var head = text.substring(from, i).trim()
+            if (head.startsWith("typedef") || head.startsWith("struct") || head.startsWith("enum") || head.startsWith("union") || head.startsWith("class")) {
+                while (after < n && text.charAt(after) != ";") { after = after + 1 }
+                if (after < n) { return after + 1 }
+            }
+            return close + 1
+        }
+        i = i + 1
+    }
+    return n
+}

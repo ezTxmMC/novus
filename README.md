@@ -418,6 +418,13 @@ dev.free()
 - **Zero-boilerplate calls & constants:** calling `alias.fn(...)` or reading `alias.CONST` automatically marshals Novus values, `std/ffi` out-parameter boxes (`ffi.int32Box`, `ffi.ptrBox`, …) and contiguous typed arrays (`ffi.float32Array`, `ffi.int32Array`, `ffi.buffer`) across the C++17 FFI bridge.
 - **Typed `extern c` / `extern cpp` blocks:** declare explicit bindings (`extern c cm { method hypot(float a, float b): float; final PI: float native "M_PI" }`) — `extern c` stays pure C99 (zero C++ compiler needed), while `extern cpp` disambiguates C++ overloads or renames symbols via `native "..."`.
 - **ROCm / HIP & `project.nv` integration:** importing `<hip/...>` auto-discovers `$ROCM_PATH` / `/opt/rocm` (adding `-D__HIP_PLATFORM_AMD__`, include/lib/rpath, and `-lamdhip64`), and `cpp { __global__ ... }` GPU kernels automatically compile with `hipcc -x hip`. Projects can also declare `cc`, `link`, `include`, `libpath`, `cflag`, `ldflag`, and `pkgconfig` in `project.nv` or pass `--cpp`, `-I`, `-L`, `-l`, `--ldflags` on the CLI.
+- **C/C++/H/HPP → `.nv` CLI converter (`novusc convert`):** automatically generates idiomatic Novus FFI bindings from `.h`/`.hpp` headers (`--mode bind`, with `--prefix`, `--filter`, `--header`, `--alias`, `--lib`) and transpiles `.c`/`.cpp` sources directly into `.nv` (`--mode translate`, supports single files, `--stdout`, and directory batch conversion):
+
+```sh
+novusc convert mylib.h --prefix my --lib mylib -o mylib.nv
+novusc convert /opt/rocm/include/hip/hip_runtime_api.h --header "<hip/hip_runtime.h>" --alias hip --prefix hip --filter hipGetDevice --cpp -o hip.nv
+novusc convert algo.cpp -o algo.nv && novusc run algo.nv
+```
 
 `c { ... }` and `cpp { ... }` also provide inline raw C / C++ blocks inside Novus — for a system call, a library, a GPU kernel or a hot
 loop that the language does not offer. The text up to the matching brace is

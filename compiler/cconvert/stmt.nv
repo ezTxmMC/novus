@@ -1,0 +1,195 @@
+package cconvert
+
+// C / C++ statement & control-flow transpiler (`novusc convert --mode translate`).
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+method indentStr(integer depth): string {
+    var out = ""
+    var i = 0
+    while (i < depth) { out = out + "    "; i = i + 1 }
+    return out
+}
+
+method translateBlockBody(string body, integer depth, map<string, bool> imports, array<string> out) {
+    var i = 0
+    var n = body.length()
+    while (i < n) {
+        while (i < n && (isSpaceChar(body.charAt(i)) || body.charAt(i) == ";")) { i = i + 1 }
+        if (i >= n) { break }
+        i = translateOneStmt(body, i, depth, imports, out)
+    }
+}
+
+method translateOneStmt(string body, integer pos, integer depth, map<string, bool> imports, array<string> out): integer {
+    var n = body.length()
+    var pad = indentStr(depth)
+    if (body.charAt(pos) == "{") {
+        var close = findMatchingDelim(body, pos, "{", "}")
+        if (close < 0) { return n }
+        translateBlockBody(body.substring(pos + 1, close), depth, imports, out)
+        return close + 1
+    }
+    if (startsWithKeyword(body, pos, "if")) { return translateIfStmt(body, pos, depth, imports, out) }
+    if (startsWithKeyword(body, pos, "while")) { return translateWhileStmt(body, pos, depth, imports, out) }
+    if (startsWithKeyword(body, pos, "for")) { return translateForStmt(body, pos, depth, imports, out) }
+    if (startsWithKeyword(body, pos, "do")) { return translateDoWhileStmt(body, pos, depth, imports, out) }
+    var semi = findStmtEnd(body, pos)
+    var stmt = body.substring(pos, semi).trim()
+    translateSimpleStmt(stmt, pad, imports, out)
+    if (semi < n && body.charAt(semi) == ";") { return semi + 1 }
+    return semi
+}
+
+method startsWithKeyword(string text, integer pos, string kw): bool {
+    var end = pos + kw.length()
+    if (end > text.length()) { return false }
+    if (text.substring(pos, end) != kw) { return false }
+    if (end < text.length() && isIdentChar(text.charAt(end))) { return false }
+    return true
+}
+
+method findStmtEnd(string text, integer from): integer {
+    var paren = 0
+    var brace = 0
+    var i = from
+    var n = text.length()
+    while (i < n) {
+        var ch = text.charAt(i)
+        if (ch == "\"" || ch == "'") { i = scanStringLit(text, i); continue }
+        if (ch == "(") { paren = paren + 1 }
+        else if (ch == ")" && paren > 0) { paren = paren - 1 }
+        else if (ch == "{") { brace = brace + 1 }
+        else if (ch == "}" && brace > 0) { brace = brace - 1 }
+        else if (ch == ";" && paren == 0 && brace == 0) { return i }
+        i = i + 1
+    }
+    return n
+}
+
+method readControlBody(string body, integer from, integer depth, map<string, bool> imports, array<string> out): integer {
+    var i = skipSpacesIdx(body, from)
+    if (i >= body.length()) { return i }
+    if (body.charAt(i) == "{") {
+        var close = findMatchingDelim(body, i, "{", "}")
+        if (close < 0) { return body.length() }
+        translateBlockBody(body.substring(i + 1, close), depth, imports, out)
+        return close + 1
+    }
+    return translateOneStmt(body, i, depth, imports, out)
+}
+
+method translateIfStmt(string body, integer pos, integer depth, map<string, bool> imports, array<string> out): integer {
+    var pad = indentStr(depth)
+    var open = skipSpacesIdx(body, pos + 2)
+    if (open >= body.length() || body.charAt(open) != "(") { return body.length() }
+    var close = findMatchingDelim(body, open, "(", ")")
+    if (close < 0) { return body.length() }
+    var cond = translateExpr(body.substring(open + 1, close), imports)
+    out.append(pad + "if (" + cond + ") {")
+    var after = readControlBody(body, close + 1, depth + 1, imports, out)
+    var next = skipSpacesIdx(body, after)
+    while (startsWithKeyword(body, next, "else")) {
+        var afterElse = skipSpacesIdx(body, next + 4)
+        if (startsWithKeyword(body, afterElse, "if")) {
+            var o2 = skipSpacesIdx(body, afterElse + 2)
+            var c2 = findMatchingDelim(body, o2, "(", ")")
+            if (c2 < 0) { break }
+            out.append(pad + "} else if (" + translateExpr(body.substring(o2 + 1, c2), imports) + ") {")
+            after = readControlBody(body, c2 + 1, depth + 1, imports, out)
+            next = skipSpacesIdx(body, after)
+            continue
+        }
+        out.append(pad + "} else {")
+        after = readControlBody(body, afterElse, depth + 1, imports, out)
+        break
+    }
+    out.append(pad + "}")
+    return after
+}
+
+method translateWhileStmt(string body, integer pos, integer depth, map<string, bool> imports, array<string> out): integer {
+    var pad = indentStr(depth)
+    var open = skipSpacesIdx(body, pos + 5)
+    var close = findMatchingDelim(body, open, "(", ")")
+    if (close < 0) { return body.length() }
+    out.append(pad + "while (" + translateExpr(body.substring(open + 1, close), imports) + ") {")
+    var after = readControlBody(body, close + 1, depth + 1, imports, out)
+    out.append(pad + "}")
+    return after
+}
+
+method translateDoWhileStmt(string body, integer pos, integer depth, map<string, bool> imports, array<string> out): integer {
+    var pad = indentStr(depth)
+    out.append(pad + "while (true) {")
+    var after = readControlBody(body, pos + 2, depth + 1, imports, out)
+    var next = skipSpacesIdx(body, after)
+    if (startsWithKeyword(body, next, "while")) {
+        var open = skipSpacesIdx(body, next + 5)
+        var close = findMatchingDelim(body, open, "(", ")")
+        if (close > open) {
+            var cond = translateExpr(body.substring(open + 1, close), imports)
+            out.append(indentStr(depth + 1) + "if ((" + cond + ") == false) { break }")
+            after = skipSpacesIdx(body, close + 1)
+            if (after < body.length() && body.charAt(after) == ";") { after = after + 1 }
+        }
+    }
+    out.append(pad + "}")
+    return after
+}
+
+method translateForStmt(string body, integer pos, integer depth, map<string, bool> imports, array<string> out): integer {
+    var pad = indentStr(depth)
+    var open = skipSpacesIdx(body, pos + 3)
+    var close = findMatchingDelim(body, open, "(", ")")
+    if (close < 0) { return body.length() }
+    var header = body.substring(open + 1, close).trim()
+    // Range-based C++ for: `for (auto &x : vec)`
+    var parts = splitTopLevel(header, ";")
+    if (parts.length() == 1 && header.contains(":")) {
+        var colon = header.indexOf(":")
+        var lhs = header.substring(0, colon).replace("&", "").trim()
+        var rhs = translateExpr(header.substring(colon + 1, header.length()), imports)
+        var words = normalizeSpaces(lhs).split(" ")
+        var loopVar = safeNovusIdent(words[words.length() - 1])
+        out.append(pad + "for (" + loopVar + " in " + rhs + ") {")
+        var afterRange = readControlBody(body, close + 1, depth + 1, imports, out)
+        out.append(pad + "}")
+        return afterRange
+    }
+    var initPart = ""
+    var condPart = "true"
+    var stepPart = ""
+    if (parts.length() >= 1) { initPart = parts[0].trim() }
+    if (parts.length() >= 2 && parts[1].trim() != "") { condPart = translateExpr(parts[1], imports) }
+    if (parts.length() >= 3) { stepPart = parts[2].trim() }
+    if (initPart != "") { translateSimpleStmt(initPart, pad, imports, out) }
+    out.append(pad + "while (" + condPart + ") {")
+    var after = readControlBody(body, close + 1, depth + 1, imports, out)
+    if (stepPart != "") {
+        for (st in splitTopLevel(stepPart, ",")) {
+            translateSimpleStmt(st, indentStr(depth + 1), imports, out)
+        }
+    }
+    out.append(pad + "}")
+    return after
+}
+
+method translateSimpleStmt(string stmt, string pad, map<string, bool> imports, array<string> out) {
+    var s = stmt.trim()
+    if (s == "") { return }
+    if (s == "break" || s == "continue" || s == "return") { out.append(pad + s); return }
+    if (s.startsWith("return ")) {
+        out.append(pad + "return " + translateExpr(s.substring(7, s.length()), imports))
+        return
+    }
+    var streamLine = tryTranslateStreamStmt(s, imports)
+    if (streamLine != "") { out.append(pad + streamLine); return }
+    var printfLine = tryTranslatePrintfStmt(s, imports)
+    if (printfLine != "") { out.append(pad + printfLine); return }
+    if (tryTranslateLocalDecl(s, pad, imports, out)) { return }
+    var assign = rewriteIncOrCompound(s, imports)
+    if (assign != "") { out.append(pad + assign); return }
+    out.append(pad + translateExpr(s, imports))
+}

@@ -1,0 +1,115 @@
+package cconvert
+
+// Translates C/C++ I/O statements (`std::cout << ...`, `std::cerr << ...`,
+// `printf(...)`, `puts(...)`) into Novus `println`/`print`/`eprintln`.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+method tryTranslateStreamStmt(string stmt, map<string, bool> imports): string {
+    var s = stmt.trim()
+    var verb = ""
+    var rest = ""
+    if (s.startsWith("std::cout")) { verb = "print"; rest = s.substring(9, s.length()).trim() }
+    else if (s.startsWith("cout")) { verb = "print"; rest = s.substring(4, s.length()).trim() }
+    else if (s.startsWith("std::cerr")) { verb = "eprintln"; rest = s.substring(9, s.length()).trim() }
+    else if (s.startsWith("cerr")) { verb = "eprintln"; rest = s.substring(4, s.length()).trim() }
+    if (verb == "" || rest.startsWith("<<") == false) { return "" }
+    var parts = splitStreamParts(rest)
+    var newline = false
+    if (parts.length() > 0) {
+        var last = parts[parts.length() - 1]
+        if (last == "\"\\n\"" || last == "'\\n'" || last == "std::endl" || last == "endl") {
+            newline = true
+            parts.pop()
+        } else if (last.startsWith("\"") && last.endsWith("\\n\"")) {
+            newline = true
+            parts[parts.length() - 1] = last.substring(0, last.length() - 3) + "\""
+        }
+    }
+    if (verb == "print" && newline) { verb = "println" }
+    var outParts = []
+    for (p in parts) {
+        if (p == "\"\"") { continue }
+        outParts.append(translateExpr(p, imports))
+    }
+    return formatPrintExpr(verb, outParts)
+}
+
+method formatPrintExpr(string verb, array<string> pieces): string {
+    if (pieces.length() == 0) { return verb + " \"\"" }
+    if (pieces.length() == 1) { return verb + " " + pieces[0] }
+    var joined = pieces.join(" + ")
+    if (pieces[0].startsWith("\"") == false) { joined = "\"\" + " + joined }
+    return verb + " " + joined
+}
+
+method splitStreamParts(string text): array<string> {
+    var out = []
+    var cur = []
+    var paren = 0
+    var i = 0
+    var n = text.length()
+    while (i < n) {
+        var ch = text.charAt(i)
+        if (ch == "\"" || ch == "'") {
+            var end = scanStringLit(text, i)
+            cur.append(text.substring(i, end))
+            i = end
+            continue
+        }
+        if (ch == "(") { paren = paren + 1 }
+        else if (ch == ")" && paren > 0) { paren = paren - 1 }
+        if (paren == 0 && ch == "<" && i + 1 < n && text.charAt(i + 1) == "<") {
+            var item = cur.join("").trim()
+            if (item != "") { out.append(item) }
+            cur = []
+            i = i + 2
+            continue
+        }
+        cur.append(ch)
+        i = i + 1
+    }
+    var tail = cur.join("").trim()
+    if (tail != "") { out.append(tail) }
+    return out
+}
+
+method tryTranslatePrintfStmt(string stmt, map<string, bool> imports): string {
+    var s = stmt.trim()
+    if (s.startsWith("puts(") && s.endsWith(")")) {
+        return "println " + translateExpr(s.substring(5, s.length() - 1), imports)
+    }
+    if (s.startsWith("printf(") == false || s.endsWith(")") == false) { return "" }
+    var inner = s.substring(7, s.length() - 1).trim()
+    var args = splitTopLevel(inner, ",")
+    if (args.length() == 0 || args[0].startsWith("\"") == false) { return "" }
+    var fmt = args[0].substring(1, args[0].length() - 1)
+    var verb = "print"
+    if (fmt.endsWith("\\n")) {
+        verb = "println"
+        fmt = fmt.substring(0, fmt.length() - 2)
+    }
+    var argIdx = 1
+    var pieces = []
+    var lit = ""
+    var i = 0
+    while (i < fmt.length()) {
+        if (fmt.charAt(i) == "%" && i + 1 < fmt.length()) {
+            if (fmt.charAt(i + 1) == "%") { lit = lit + "%"; i = i + 2; continue }
+            if (lit != "") { pieces.append("\"" + lit + "\""); lit = "" }
+            var j = i + 1
+            while (j < fmt.length() && "diuoxXfFeEgGcsp".contains(fmt.charAt(j)) == false) { j = j + 1 }
+            if (argIdx < args.length()) {
+                pieces.append(translateExpr(args[argIdx], imports))
+                argIdx = argIdx + 1
+            }
+            i = j + 1
+            continue
+        }
+        lit = lit + fmt.charAt(i)
+        i = i + 1
+    }
+    if (lit != "") { pieces.append("\"" + lit + "\"") }
+    return formatPrintExpr(verb, pieces)
+}

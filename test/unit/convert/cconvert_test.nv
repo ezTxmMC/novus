@@ -1,0 +1,108 @@
+package main
+
+import os
+import path
+import test
+
+// Unit & end-to-end tests for `novusc convert` (C/C++/H/HPP -> .nv converter).
+
+method convertNovuscBin(): string {
+    var envBin = os.env("NOVUSC")
+    if (envBin != "" && os.isFile(envBin)) { return envBin }
+    var ext = ""
+    if (os.platform() == "windows") { ext = ".exe" }
+    var local = path.join(os.cwd(), "build", "novusc" + ext)
+    if (os.isFile(local)) { return local }
+    return "novusc" + ext
+}
+
+method testConvertHelp() {
+    var res = os.spawn(convertNovuscBin(), ["convert", "--help"])
+    test.assertEqual(res["code"], 0, "convert --help exits 0")
+    test.assertContains("" + res["stdout"], "--mode", "help documents --mode")
+    test.assertContains("" + res["stdout"], "--prefix", "help documents --prefix")
+}
+
+method testConvertCSourceAndRun() {
+    var bin = convertNovuscBin()
+    var dir = test.tempDir("nv-conv-c")
+    var cFile = path.join(dir, "algo.c")
+    var nvFile = path.join(dir, "algo.nv")
+    os.writeFile(cFile, "#include <stdio.h>\n#include <math.h>\n#define MULT 3\nint sum_to(int n) {\n    int s = 0;\n    for (int i = 1; i <= n; i++) { s += i * MULT; }\n    return s;\n}\nint main(void) {\n    printf(\"%d %d\\n\", sum_to(5), (int)round(sqrt(49.0)));\n    return 0;\n}\n")
+    var conv = os.spawn(bin, ["convert", cFile, "-o", nvFile])
+    test.assertEqual(conv["code"], 0, "convert .c exits 0")
+    test.assertTrue(os.isFile(nvFile), "output .nv written")
+    var run = os.spawn(bin, ["run", nvFile])
+    test.assertEqual(run["code"], 0, "converted .c runs cleanly")
+    test.assertEqual(("" + run["stdout"]).trim(), "45 7", "converted .c produces exact result")
+}
+
+method testConvertCppSourceAndRun() {
+    var bin = convertNovuscBin()
+    var dir = test.tempDir("nv-conv-cpp")
+    var cppFile = path.join(dir, "vec.cpp")
+    var nvFile = path.join(dir, "vec.nv")
+    os.writeFile(cppFile, "#include <iostream>\n#include <vector>\nint main() {\n    std::vector<int> xs;\n    for (int i = 1; i <= 4; i++) { xs.push_back(i * 10); }\n    int total = 0;\n    for (int v : xs) { total += v; }\n    std::cout << total << \" \" << xs.size() << \"\\n\";\n    return 0;\n}\n")
+    var conv = os.spawn(bin, ["convert", cppFile, "-o", nvFile])
+    test.assertEqual(conv["code"], 0, "convert .cpp exits 0")
+    var run = os.spawn(bin, ["run", nvFile])
+    test.assertEqual(run["code"], 0, "converted .cpp runs cleanly")
+    test.assertEqual(("" + run["stdout"]).trim(), "100 4", "converted .cpp produces exact result")
+}
+
+method testConvertCHeaderBindingAndRun() {
+    var bin = convertNovuscBin()
+    var dir = test.tempDir("nv-conv-h")
+    var hdr = path.join(dir, "ops.h")
+    os.writeFile(hdr, "#pragma once\n#define OPS_BASE 10\nenum OpsMode { OPS_ADD = 1, OPS_MUL = 2 };\nstatic inline int ops_calc(int a, int b, int m) { return m == OPS_ADD ? (a + b) : (a * b); }\n")
+    os.mkdir(path.join(dir, "ops"))
+    var bindOut = path.join(dir, "ops", "ops.nv")
+    var conv = os.spawn(bin, ["convert", hdr, "--package", "ops", "--header", hdr, "--alias", "ops", "--prefix", "ops", "-o", bindOut])
+    test.assertEqual(conv["code"], 0, "convert .h exits 0")
+    var mainFile = path.join(dir, "main.nv")
+    os.writeFile(mainFile, "package main\nimport ops\nmethod main() {\n    println ops.calc(5, 6, ops.OPS_MUL) + ops.OPS_BASE\n}\n")
+    var run = os.spawn(bin, ["run", mainFile])
+    test.assertEqual(run["code"], 0, "generated .h binding runs cleanly")
+    test.assertEqual(("" + run["stdout"]).trim(), "40", "generated .h binding result")
+}
+
+method testConvertHppNamespaceBindingAndDirBatch() {
+    var bin = convertNovuscBin()
+    var dir = test.tempDir("nv-conv-hpp")
+    var srcDir = path.join(dir, "in")
+    var outDir = path.join(dir, "out")
+    os.mkdir(srcDir)
+    var hpp = path.join(srcDir, "geo.hpp")
+    os.writeFile(hpp, "#pragma once\nnamespace geo {\ninline double hypot2(double a, double b) { return a * a + b * b; }\n}\n")
+    os.writeFile(path.join(srcDir, "hello.c"), "#include <stdio.h>\nint main(void) { puts(\"hi\"); return 0; }\n")
+    var conv = os.spawn(bin, ["convert", srcDir, "-o", outDir])
+    test.assertEqual(conv["code"], 0, "directory batch convert exits 0")
+    test.assertTrue(os.isFile(path.join(outDir, "geo.nv")), "geo.hpp converted")
+    test.assertTrue(os.isFile(path.join(outDir, "hello.nv")), "hello.c converted")
+
+    var stdoutRes = os.spawn(bin, ["convert", hpp, "--stdout", "--header", hpp, "--alias", "g"])
+    test.assertEqual(stdoutRes["code"], 0, "--stdout exits 0")
+    test.assertContains("" + stdoutRes["stdout"], "extern cpp g", "hpp emits extern cpp")
+    test.assertContains("" + stdoutRes["stdout"], "geo::hypot2", "hpp preserves namespace symbol")
+}
+
+method testConvertRealRocmHipHeaderWhenAvailable() {
+    var rocm = os.env("ROCM_PATH")
+    if (rocm == "") { rocm = "/opt/rocm" }
+    var hipApi = path.join(rocm, "include", "hip", "hip_runtime_api.h")
+    if (os.isFile(hipApi) == false) {
+        test.skip("ROCm HIP header not installed")
+        return
+    }
+    var bin = convertNovuscBin()
+    var dir = test.tempDir("nv-conv-hip")
+    os.mkdir(path.join(dir, "hipbind"))
+    var bindFile = path.join(dir, "hipbind", "hip.nv")
+    var conv = os.spawn(bin, ["convert", hipApi, "--package", "hipbind", "--header", "<hip/hip_runtime.h>", "--alias", "hip", "--prefix", "hip", "--filter", "hipGetDeviceCount", "--cpp", "-o", bindFile])
+    test.assertEqual(conv["code"], 0, "convert real hip_runtime_api.h exits 0")
+    var mainFile = path.join(dir, "main.nv")
+    os.writeFile(mainFile, "package main\nimport ffi\nimport hipbind\nmethod main() {\n    var c = ffi.int32Box(0)\n    var err = hip.getDeviceCount(c)\n    println \"hip:\" + err + \":\" + c.get()\n    c.free()\n}\n")
+    var run = os.spawn(bin, ["run", mainFile])
+    test.assertEqual(run["code"], 0, "converted HIP binding compiles & runs")
+    test.assertStartsWith(("" + run["stdout"]).trim(), "hip:", "converted HIP binding produced output")
+}

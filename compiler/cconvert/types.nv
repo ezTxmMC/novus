@@ -1,0 +1,195 @@
+package cconvert
+
+// C / C++ type mapping, comment stripping and identifier helpers for `novusc convert`.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+private final NV_RESERVED_WORDS = [
+    "package", "import", "method", "var", "println", "print", "eprintln",
+    "private", "final", "return", "if", "else", "while", "for", "in",
+    "true", "false", "null", "break", "continue", "try", "catch", "throw",
+    "defer", "define", "class", "enum", "interface", "abstract", "annotation",
+    "construct", "based", "this", "async", "await", "thread", "virtual", "sync"
+]
+
+method isAlphaChar(string ch): bool { var c = ord(ch); return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || ch == "_" }
+method isIdentChar(string ch): bool { var c = ord(ch); return isAlphaChar(ch) || (c >= 48 && c <= 57) }
+method isDigitChar(string ch): bool { var c = ord(ch); return c >= 48 && c <= 57 }
+method isSpaceChar(string ch): bool { return ch == " " || ch == "\t" || ch == "\r" || ch == "\n" }
+
+method safeNovusIdent(string name): string {
+    var clean = name.trim()
+    if (clean == "") { return "arg" }
+    if (NV_RESERVED_WORDS.contains(clean)) { return clean + "_" }
+    return clean
+}
+
+method stripSymbolPrefix(string sym, string prefix): string {
+    if (prefix == "" || sym.startsWith(prefix) == false || sym.length() <= prefix.length()) {
+        return safeNovusIdent(sym)
+    }
+    var rest = sym.substring(prefix.length(), sym.length())
+    while (rest.startsWith("_") && rest.length() > 1) {
+        rest = rest.substring(1, rest.length())
+    }
+    if (isAlphaChar(rest.charAt(0)) == false) {
+        return safeNovusIdent(sym)
+    }
+    // Lowercase leading character for camelCase functions (e.g. hipGetDeviceCount -> getDeviceCount)
+    var first = rest.charAt(0)
+    var code = ord(first)
+    if (code >= 65 && code <= 90 && rest.length() > 1) {
+        var secondCode = ord(rest.charAt(1))
+        if (secondCode >= 97 && secondCode <= 122) {
+            rest = first.toLower() + rest.substring(1, rest.length())
+        }
+    }
+    return safeNovusIdent(rest)
+}
+
+method defaultModuleName(string filePath): string {
+    var base = filePath.replace("\\", "/")
+    if (base.contains("/")) {
+        var parts = base.split("/")
+        base = parts[parts.length() - 1]
+    }
+    var dot = base.indexOf(".")
+    if (dot > 0) { base = base.substring(0, dot) }
+    var out = ""
+    var i = 0
+    while (i < base.length()) {
+        var ch = base.charAt(i)
+        if (isIdentChar(ch)) { out = out + ch }
+        else { out = out + "_" }
+        i = i + 1
+    }
+    if (out == "" || isDigitChar(out.charAt(0))) { return "clib_" + out }
+    return safeNovusIdent(out)
+}
+
+method normalizeSpaces(string text): string {
+    var out = []
+    var inSpace = false
+    var i = 0
+    var n = text.length()
+    while (i < n) {
+        var ch = text.charAt(i)
+        if (isSpaceChar(ch)) {
+            if (inSpace == false && out.length() > 0) {
+                out.append(" ")
+                inSpace = true
+            }
+        } else {
+            out.append(ch)
+            inSpace = false
+        }
+        i = i + 1
+    }
+    return out.join("").trim()
+}
+
+// Strips // and /* */ comments while keeping string/char literals and line breaks intact.
+method stripCComments(string src): string {
+    var text = src.replace("\r\n", "\n").replace("\\\n", " ")
+    var out = []
+    var i = 0
+    var n = text.length()
+    while (i < n) {
+        var ch = text.charAt(i)
+        if (ch == "\"" || ch == "'") {
+            var quote = ch
+            out.append(ch)
+            i = i + 1
+            while (i < n) {
+                var c = text.charAt(i)
+                out.append(c)
+                if (c == "\\" && i + 1 < n) {
+                    i = i + 1
+                    out.append(text.charAt(i))
+                } else if (c == quote) {
+                    i = i + 1
+                    break
+                }
+                i = i + 1
+            }
+            continue
+        }
+        if (ch == "/" && i + 1 < n && text.charAt(i + 1) == "/") {
+            i = i + 2
+            while (i < n && text.charAt(i) != "\n") { i = i + 1 }
+            continue
+        }
+        if (ch == "/" && i + 1 < n && text.charAt(i + 1) == "*") {
+            i = i + 2
+            while (i + 1 < n && (text.charAt(i) == "*" && text.charAt(i + 1) == "/") == false) {
+                if (text.charAt(i) == "\n") { out.append("\n") }
+                i = i + 1
+            }
+            i = i + 2
+            out.append(" ")
+            continue
+        }
+        out.append(ch)
+        i = i + 1
+    }
+    return out.join("")
+}
+
+method stripTypeQualifiers(string raw): string {
+    var clean = normalizeSpaces(raw)
+    for (q in ["const ", "volatile ", "restrict ", "__restrict ", "__restrict__ ", "static ", "inline ", "__inline__ ", "__inline ", "extern ", "register ", "constexpr ", "struct ", "enum ", "union ", "typename ", "class "]) {
+        clean = clean.replace(q, "")
+    }
+    clean = clean.replace(" const", "").replace(" volatile", "").trim()
+    return clean
+}
+
+method mapCTypeToNovus(string rawType, bool forBindgen): string {
+    var t = normalizeSpaces(rawType)
+    if (t == "" || t == "void") { return "void" }
+    if (t.contains("std::vector<") || t.startsWith("vector<")) {
+        var open = t.indexOf("<")
+        var close = t.indexOf(">")
+        if (open >= 0 && close > open) {
+            var inner = mapCTypeToNovus(t.substring(open + 1, close), forBindgen)
+            if (inner != "void") { return "array<" + inner + ">" }
+        }
+        return "array"
+    }
+    if (t.contains("unordered_map<") || t.contains("std::map<")) {
+        return "map<string, object>"
+    }
+    if (t.contains("std::string") || t == "string" || t == "string_view") {
+        return "string"
+    }
+    var hasPtr = t.contains("*")
+    var ptrCount = t.split("*").length() - 1
+    var base = stripTypeQualifiers(t.replace("*", "").replace("&", "").trim())
+    if (hasPtr) {
+        if (ptrCount == 1 && base == "char") { return "string" }
+        return "pointer"
+    }
+    if (base == "bool" || base == "_Bool") { return "bool" }
+    if (base == "float" || base == "double" || base == "long double") { return "float" }
+    if (base == "void") { return "void" }
+    if (isIntegerCType(base)) { return "integer" }
+    if (forBindgen) { return "integer" }
+    if (base.contains("::")) {
+        var segs = base.split("::")
+        base = segs[segs.length() - 1]
+    }
+    if (isAlphaChar(base.charAt(0))) { return base }
+    return "object"
+}
+
+method isIntegerCType(string base): bool {
+    var known = [
+        "int", "unsigned", "signed", "short", "long", "char", "long long",
+        "unsigned int", "unsigned long", "unsigned long long", "unsigned short", "unsigned char",
+        "signed int", "signed long", "signed long long", "signed short", "signed char",
+        "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t",
+        "size_t", "ssize_t", "ptrdiff_t", "intptr_t", "uintptr_t", "off_t", "time_t", "pid_t", "wchar_t"
+    ]
+    return known.contains(base) || base.endsWith("_t")
+}

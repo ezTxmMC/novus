@@ -1,0 +1,159 @@
+package cconvert
+
+// C / C++ expression and I/O statement transpiler (`novusc convert --mode translate`).
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+private final C_MATH_FUNCS = {
+    "sqrt": "math.sqrt", "sqrtf": "math.sqrt", "pow": "math.pow", "powf": "math.pow",
+    "sin": "math.sin", "sinf": "math.sin", "cos": "math.cos", "cosf": "math.cos",
+    "tan": "math.tan", "tanf": "math.tan", "tanh": "math.tanh", "tanhf": "math.tanh",
+    "exp": "math.exp", "expf": "math.exp", "log": "math.log", "logf": "math.log",
+    "log2": "math.log2", "log10": "math.log10", "atan2": "math.atan2",
+    "floor": "math.floor", "floorf": "math.floor", "ceil": "math.ceil", "ceilf": "math.ceil",
+    "round": "math.round", "roundf": "math.round", "llround": "math.round", "lround": "math.round",
+    "fabs": "math.fabs", "fabsf": "math.fabs", "abs": "math.abs",
+    "fmin": "math.fmin", "fmax": "math.fmax", "min": "math.min", "max": "math.max", "cbrt": "math.cbrt"
+}
+
+// Rewrites a C/C++ expression to clean Novus expression syntax.
+method translateExpr(string raw, map<string, bool> imports): string {
+    var expr = raw.trim()
+    if (expr == "") { return "" }
+    expr = rewriteCppCasts(expr, imports)
+    expr = rewriteCStyleCasts(expr, imports)
+    var out = []
+    var i = 0
+    var n = expr.length()
+    while (i < n) {
+        var ch = expr.charAt(i)
+        if (ch == "\"" || ch == "'") {
+            var end = scanStringLit(expr, i)
+            out.append(expr.substring(i, end))
+            i = end
+            continue
+        }
+        if (ch == "-" && i + 1 < n && expr.charAt(i + 1) == ">") {
+            out.append(".")
+            i = i + 2
+            continue
+        }
+        if (isDigitChar(ch)) {
+            var end = scanNumLit(expr, i)
+            out.append(cleanNumberLiteral(expr.substring(i, end)))
+            i = end
+            continue
+        }
+        if (isAlphaChar(ch)) {
+            var end = i + 1
+            while (end < n && isIdentChar(expr.charAt(end))) { end = end + 1 }
+            var word = expr.substring(i, end)
+            if (word == "std" && end + 1 < n && expr.charAt(end) == ":" && expr.charAt(end + 1) == ":") {
+                i = end + 2
+                continue
+            }
+            if (word == "nullptr" || word == "NULL") { out.append("null"); i = end; continue }
+            var prevDot = out.length() > 0 && out[out.length() - 1] == "."
+            var nextOpen = skipSpacesIdx(expr, end) < n && expr.charAt(skipSpacesIdx(expr, end)) == "("
+            if (prevDot == false && nextOpen && C_MATH_FUNCS.has(word)) {
+                imports["math"] = true
+                out.append(C_MATH_FUNCS[word])
+                i = end
+                continue
+            }
+            if (prevDot && nextOpen) {
+                if (word == "push_back" || word == "emplace_back") { out.append("append"); i = end; continue }
+                if (word == "size") { out.append("length"); i = end; continue }
+                if (word == "substr") { out.append("substring"); i = end; continue }
+                if (word == "find") { out.append("indexOf"); i = end; continue }
+                if (word == "pop_back") { out.append("pop"); i = end; continue }
+            }
+            out.append(word)
+            i = end
+            continue
+        }
+        out.append(ch)
+        i = i + 1
+    }
+    return out.join("").replace("::", ".").trim()
+}
+
+method skipSpacesIdx(string s, integer pos): integer {
+    var i = pos
+    while (i < s.length() && isSpaceChar(s.charAt(i))) { i = i + 1 }
+    return i
+}
+
+method scanStringLit(string text, integer from): integer {
+    var q = text.charAt(from)
+    var i = from + 1
+    var n = text.length()
+    while (i < n) {
+        var c = text.charAt(i)
+        if (c == "\\" && i + 1 < n) { i = i + 2; continue }
+        if (c == q) { return i + 1 }
+        i = i + 1
+    }
+    return n
+}
+
+method scanNumLit(string text, integer from): integer {
+    var i = from
+    var n = text.length()
+    if (text.substring(from, n).startsWith("0x") || text.substring(from, n).startsWith("0X")) {
+        i = from + 2
+        while (i < n && isIdentChar(text.charAt(i))) { i = i + 1 }
+        return i
+    }
+    while (i < n && (isDigitChar(text.charAt(i)) || text.charAt(i) == ".")) { i = i + 1 }
+    while (i < n && (text.charAt(i) == "f" || text.charAt(i) == "F" || text.charAt(i) == "u" || text.charAt(i) == "U" || text.charAt(i) == "l" || text.charAt(i) == "L")) {
+        i = i + 1
+    }
+    return i
+}
+
+method cleanNumberLiteral(string lit): string {
+    var s = lit
+    while (s.length() > 1 && (s.endsWith("f") || s.endsWith("F") || s.endsWith("u") || s.endsWith("U") || s.endsWith("l") || s.endsWith("L"))) {
+        if (s.startsWith("0x") || s.startsWith("0X")) {
+            if (s.endsWith("f") || s.endsWith("F")) { break }
+        }
+        s = s.substring(0, s.length() - 1)
+    }
+    if (s.endsWith(".")) { s = s + "0" }
+    return s
+}
+
+method rewriteCppCasts(string text, map<string, bool> imports): string {
+    var s = text
+    for (castKw in ["static_cast<", "reinterpret_cast<", "const_cast<"]) {
+        var guard = 0
+        while (s.contains(castKw) && guard < 16) {
+            var idx = s.indexOf(castKw)
+            var closeAngle = s.indexOf(">", idx + castKw.length())
+            if (closeAngle < 0) { break }
+            var typeStr = s.substring(idx + castKw.length(), closeAngle)
+            var open = skipSpacesIdx(s, closeAngle + 1)
+            if (open >= s.length() || s.charAt(open) != "(") { break }
+            var close = findMatchingDelim(s, open, "(", ")")
+            if (close < 0) { break }
+            var inner = s.substring(open + 1, close)
+            var nvT = mapCTypeToNovus(typeStr, false)
+            var repl = "(" + inner + ")"
+            if (nvT == "integer") { imports["math"] = true; repl = "math.toInt(" + inner + ")" }
+            else if (nvT == "float") { imports["math"] = true; repl = "math.toFloat(" + inner + ")" }
+            s = s.substring(0, idx) + repl + s.substring(close + 1, s.length())
+            guard = guard + 1
+        }
+    }
+    return s
+}
+
+method rewriteCStyleCasts(string text, map<string, bool> imports): string {
+    var s = text
+    for (pair in [["(long long)", ""], ["(int)", ""], ["(unsigned int)", ""], ["(size_t)", ""], ["(double)", ""], ["(float)", ""]]) {
+        s = s.replace(pair[0], pair[1])
+    }
+    return s
+}

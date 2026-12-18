@@ -1,0 +1,191 @@
+package cconvert
+
+import os
+import path
+
+// CLI command `novusc convert <file|dir> [options]`:
+// Converts C / C++ headers (.h, .hpp, .hh, .hxx) into idiomatic Novus FFI
+// binding modules (`import c/cpp` + `extern c/cpp`), and transpiles C / C++
+// source files (.c, .cpp, .cc, .cxx) into clean `.nv` source files.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+private final HEADER_EXTS = [".h", ".hpp", ".hh", ".hxx"]
+private final SOURCE_EXTS = [".c", ".cpp", ".cc", ".cxx"]
+
+method printConvertUsage() {
+    println "usage: novusc convert <file|dir> [options]"
+    println ""
+    println "Converts C / C++ / H / HPP files to Novus (.nv):"
+    println "  .h, .hpp, .hh, .hxx   -> Novus FFI bindings (import c/cpp + extern c/cpp)"
+    println "  .c, .cpp, .cc, .cxx   -> Transpiled Novus source code (.nv)"
+    println ""
+    println "options:"
+    println "  -o <path>            output .nv file (or output directory for folder input)"
+    println "  --stdout             print generated .nv to stdout instead of writing a file"
+    println "  --mode <mode>        auto (default) | bind | translate"
+    println "  --package <name>     Novus package name (default: main)"
+    println "  --alias <name>       import alias for bind mode (default: file stem)"
+    println "  --header <path>      override #include path in bind mode (e.g. \"<hip/hip_runtime.h>\")"
+    println "  --namespace <ns>     C++ namespace for bind mode (e.g. \"std\")"
+    println "  --prefix <text>      strip symbol prefix in bind mode (e.g. \"hip\" -> getDeviceCount)"
+    println "  --filter <substr>    only emit symbols containing <substr> in bind mode"
+    println "  --lib, -l <name>     add link \"<name>\" clause in bind mode (repeatable)"
+    println "  --include, -I <dir>  add include \"<dir>\" clause in bind mode (repeatable)"
+    println "  --libpath, -L <dir>  add libpath \"<dir>\" clause in bind mode (repeatable)"
+    println "  --cpp                force C++ mode (import cpp / extern cpp)"
+    println "  -q, --quiet          suppress status output"
+}
+
+method isHeaderFile(string file): bool {
+    var lower = file.toLower()
+    for (ext in HEADER_EXTS) {
+        if (lower.endsWith(ext)) { return true }
+    }
+    return false
+}
+
+method isCSourceFile(string file): bool {
+    var lower = file.toLower()
+    for (ext in SOURCE_EXTS) {
+        if (lower.endsWith(ext)) { return true }
+    }
+    return false
+}
+
+method isConvertibleFile(string file): bool {
+    return isHeaderFile(file) || isCSourceFile(file)
+}
+
+method parseConvertOptions(array<string> arguments): map<string, object> {
+    var opts = {
+        "input": "", "output": "", "stdout": false, "mode": "auto",
+        "package": "", "alias": "", "header": "", "namespace": "",
+        "prefix": "", "filter": "", "cpp": false, "quiet": false,
+        "libs": [], "includes": [], "libpaths": [], "help": false
+    }
+    var i = 1
+    while (i < arguments.length()) {
+        var a = arguments[i]
+        if (a == "-h" || a == "--help") { opts["help"] = true; return opts }
+        if (a == "--stdout") { opts["stdout"] = true; i = i + 1; continue }
+        if (a == "--cpp") { opts["cpp"] = true; i = i + 1; continue }
+        if (a == "-q" || a == "--quiet") { opts["quiet"] = true; i = i + 1; continue }
+        if ((a == "-o" || a == "--mode" || a == "--package" || a == "--alias" || a == "--header" || a == "--namespace" || a == "--prefix" || a == "--filter") && i + 1 < arguments.length()) {
+            var key = a.substring(2, a.length())
+            if (a == "-o") { key = "output" }
+            opts[key] = arguments[i + 1]
+            i = i + 2
+            continue
+        }
+        if ((a == "--lib" || a == "-l" || a == "--include" || a == "-I" || a == "--libpath" || a == "-L") && i + 1 < arguments.length()) {
+            if (a == "--lib" || a == "-l") { opts["libs"].append(arguments[i + 1]) }
+            else if (a == "--include" || a == "-I") { opts["includes"].append(arguments[i + 1]) }
+            else { opts["libpaths"].append(arguments[i + 1]) }
+            i = i + 2
+            continue
+        }
+        if (a.startsWith("-")) {
+            eprintln "novusc convert: unknown option '${a}'"
+            opts["error"] = "1"
+            return opts
+        }
+        if ("" + opts["input"] == "") { opts["input"] = a }
+        i = i + 1
+    }
+    return opts
+}
+
+method convertFileContent(string filePath, string source, map<string, object> opts): string {
+    var mode = "" + opts["mode"]
+    if (mode == "auto") {
+        if (isHeaderFile(filePath)) { mode = "bind" }
+        else { mode = "translate" }
+    }
+    if (mode == "bind") {
+        return generateHeaderBinding(filePath, source, opts)
+    }
+    if (mode == "translate") {
+        return translateSourceToNovus(filePath, source, opts)
+    }
+    eprintln "novusc convert: unknown --mode '${mode}' (expected auto, bind or translate)"
+    exit(1)
+    return ""
+}
+
+method defaultOutputFor(string filePath): string {
+    var dir = path.dirname(filePath)
+    var stem = path.stem(filePath)
+    if (dir == "" || dir == ".") { return stem + ".nv" }
+    return path.join(dir, stem + ".nv")
+}
+
+method collectConvertibleDir(string dir, array<string> out) {
+    for (entry in os.listDir(dir)) {
+        var full = path.join(dir, entry)
+        if (os.isDir(full)) {
+            if (entry.startsWith(".") == false && entry != "build") {
+                collectConvertibleDir(full, out)
+            }
+            continue
+        }
+        if (isConvertibleFile(full)) { out.append(full) }
+    }
+}
+
+method convertCommand(array<string> arguments): integer {
+    var opts = parseConvertOptions(arguments)
+    if (opts["help"]) { printConvertUsage(); return 0 }
+    if (opts.has("error")) { return 1 }
+    var input = "" + opts["input"]
+    if (input == "") {
+        printConvertUsage()
+        return 1
+    }
+    if (os.isDir(input)) {
+        return convertDirectory(input, opts)
+    }
+    if (os.isFile(input) == false) {
+        eprintln "novusc convert: file not found '${input}'"
+        return 1
+    }
+    var source = os.readFile(input)
+    var generated = convertFileContent(input, source, opts)
+    if (opts["stdout"]) {
+        print generated
+        return 0
+    }
+    var outPath = "" + opts["output"]
+    if (outPath == "") { outPath = defaultOutputFor(input) }
+    var outDir = path.dirname(outPath)
+    if (outDir != "" && outDir != ".") { os.mkdir(outDir) }
+    os.writeFile(outPath, generated)
+    if (opts["quiet"] == false) {
+        println "converted ${input} -> ${outPath}"
+    }
+    return 0
+}
+
+method convertDirectory(string inputDir, map<string, object> opts): integer {
+    var files = []
+    collectConvertibleDir(inputDir, files)
+    if (files.length() == 0) {
+        eprintln "novusc convert: no C/C++/H/HPP files found in '${inputDir}'"
+        return 1
+    }
+    var outRoot = "" + opts["output"]
+    if (outRoot == "") { outRoot = inputDir }
+    var absIn = path.absolute(inputDir)
+    for (file in files) {
+        var rel = path.relative(absIn, path.absolute(file))
+        var stemRel = path.join(path.dirname(rel), path.stem(rel) + ".nv")
+        if (path.dirname(rel) == "" || path.dirname(rel) == ".") { stemRel = path.stem(rel) + ".nv" }
+        var dest = path.join(outRoot, stemRel)
+        var destDir = path.dirname(dest)
+        if (destDir != "" && destDir != ".") { os.mkdir(destDir) }
+        os.writeFile(dest, convertFileContent(file, os.readFile(file), opts))
+        if (opts["quiet"] == false) { println "converted ${file} -> ${dest}" }
+    }
+    return 0
+}

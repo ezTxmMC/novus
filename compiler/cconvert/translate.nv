@@ -1,0 +1,199 @@
+package cconvert
+
+import path
+
+// Top-level C / C++ source-to-Novus transpiler (`novusc convert --mode translate`).
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+private final STD_C_HEADERS = [
+    "<stdio.h>", "<cstdio>", "<stdlib.h>", "<cstdlib>", "<stdint.h>", "<cstdint>",
+    "<stdbool.h>", "<string.h>", "<cstring>", "<math.h>", "<cmath>", "<iostream>",
+    "<vector>", "<string>", "<algorithm>", "<map>", "<unordered_map>", "<numeric>",
+    "<iomanip>", "<limits>", "<climits>", "<cfloat>", "<fstream>", "<sstream>", "<utility>"
+]
+
+method translateSourceToNovus(string filePath, string source, map<string, object> opts): string {
+    var clean = stripCComments(source)
+    var includes = []
+    var defines = []
+    var body = extractPreprocessor(clean, includes, defines)
+    var imports = {}
+    var nativeImports = []
+    var declLines = []
+    var isCpp = opts["cpp"] || filePath.endsWith(".cpp") || filePath.endsWith(".cc") || filePath.endsWith(".cxx") || filePath.endsWith(".hpp")
+
+    for (inc in includes) {
+        if (inc == "<cmath>" || inc == "<math.h>") { imports["math"] = true; continue }
+        if (STD_C_HEADERS.contains(inc)) { continue }
+        var lang = "c"
+        if (isCpp) { lang = "cpp" }
+        var hdr = inc
+        if (hdr.startsWith("\"") && hdr.endsWith("\"") && hdr.length() >= 2) { hdr = hdr.substring(1, hdr.length() - 1) }
+        nativeImports.append("import " + lang + " \"" + hdr + "\" as " + defaultModuleName(hdr))
+    }
+
+    for (def in defines) {
+        var name = safeNovusIdent("" + def["name"])
+        var val = translateExpr("" + def["value"], imports)
+        declLines.append("final " + name + " = " + val)
+    }
+    if (defines.length() > 0) { declLines.append("") }
+
+    translateTopDeclList(body, isCpp, imports, declLines)
+
+    var pkg = "" + opts["package"]
+    if (pkg == "") { pkg = "main" }
+    var header = ["package " + pkg, ""]
+    for (modName in imports.keys()) { header.append("import " + modName) }
+    for (nimp in nativeImports) { header.append(nimp) }
+    if (imports.length() > 0 || nativeImports.length() > 0) { header.append("") }
+    header.append("// Converted from " + path.basename(filePath) + " (via novusc convert).")
+    header.append("")
+    return header.join("\n") + "\n" + declLines.join("\n").trim() + "\n"
+}
+
+method translateTopDeclList(string body, bool isCpp, map<string, bool> imports, array<string> out) {
+    for (decl in splitTopDeclarations(body)) {
+        var trimmed = decl.trim()
+        if (trimmed == "" || trimmed.startsWith("using ") || trimmed.startsWith("typedef ")) { continue }
+        if (trimmed.startsWith("namespace ") && trimmed.contains("{")) {
+            var open = trimmed.indexOf("{")
+            var close = findMatchingDelim(trimmed, open, "{", "}")
+            if (close > open) { translateTopDeclList(trimmed.substring(open + 1, close), true, imports, out) }
+            continue
+        }
+        if ((trimmed.startsWith("enum ") || trimmed.startsWith("enum\n")) && trimmed.contains("{")) { translateEnumDecl(trimmed, out); continue }
+        if ((trimmed.startsWith("struct ") || trimmed.startsWith("class ")) && trimmed.contains("{")) { translateStructOrClass(trimmed, imports, out); continue }
+        if (trimmed.contains("__global__") || trimmed.contains("__device__") || trimmed.contains("template<") || trimmed.contains("template <")) {
+            var blockKw = "c"
+            if (isCpp || trimmed.contains("__global__") || trimmed.contains("template")) { blockKw = "cpp" }
+            out.append("// Preserved raw native definition:")
+            out.append(blockKw + " {")
+            for (ln in trimmed.split("\n")) { out.append("    " + ln) }
+            out.append("}")
+            out.append("")
+            continue
+        }
+        if (trimmed.contains("{") && trimmed.contains("(")) { translateFunctionDef(trimmed, imports, out); continue }
+        if (trimmed.endsWith(";")) {
+            var noSemi = trimmed.substring(0, trimmed.length() - 1).trim()
+            if (noSemi.contains("(") == false) {
+                var tmp = []
+                if (tryTranslateLocalDecl(noSemi, "", imports, tmp)) {
+                    for (ln in tmp) { out.append(ln) }
+                }
+            }
+        }
+    }
+}
+
+method translateEnumDecl(string decl, array<string> out) {
+    var open = decl.indexOf("{")
+    var close = findMatchingDelim(decl, open, "{", "}")
+    if (close <= open) { return }
+    var head = normalizeSpaces(decl.substring(0, open)).replace("enum class ", "").replace("enum ", "").trim()
+    var name = safeNovusIdent(head)
+    if (name == "" || name == "arg") { name = "EnumValues" }
+    var items = []
+    for (entry in splitTopLevel(decl.substring(open + 1, close), ",")) {
+        var item = entry.trim()
+        if (item == "") { continue }
+        var eq = item.indexOf("=")
+        if (eq > 0) { item = item.substring(0, eq).trim() }
+        if (item != "") { items.append(safeNovusIdent(item)) }
+    }
+    if (items.length() == 0) { return }
+    out.append("define enum " + name + " {")
+    out.append("    " + items.join(", "))
+    out.append("}")
+    out.append("")
+}
+
+method translateStructOrClass(string decl, map<string, bool> imports, array<string> out) {
+    var open = decl.indexOf("{")
+    var close = findMatchingDelim(decl, open, "{", "}")
+    if (close <= open) { return }
+    var head = normalizeSpaces(decl.substring(0, open))
+    if (head.startsWith("struct ")) { head = head.substring(7, head.length()).trim() }
+    if (head.startsWith("class ")) { head = head.substring(6, head.length()).trim() }
+    var name = head
+    if (name.contains(" ")) { name = name.split(" ")[0] }
+    if (name.contains(":")) { name = name.split(":")[0].trim() }
+    name = safeNovusIdent(name)
+    out.append("define class " + name + " {")
+    var inner = decl.substring(open + 1, close)
+    for (member in splitTopDeclarations(inner)) {
+        var m = member.trim()
+        if (m.startsWith("public:")) { m = m.substring(7, m.length()).trim() }
+        if (m.startsWith("private:")) { m = m.substring(8, m.length()).trim() }
+        if (m.startsWith("protected:")) { m = m.substring(10, m.length()).trim() }
+        if (m == "") { continue }
+        if (m.contains("{") && m.contains("(")) {
+            var fnOut = []
+            translateFunctionDef(m, imports, fnOut)
+            for (ln in fnOut) {
+                if (ln != "") { out.append("    " + ln) }
+            }
+            continue
+        }
+        if (m.endsWith(";")) {
+            var clean = normalizeSpaces(m.substring(0, m.length() - 1))
+            var sp = findDeclTypeEnd(clean)
+            if (sp > 0) {
+                var nvType = mapCTypeToNovus(clean.substring(0, sp), false)
+                var rest = clean.substring(sp, clean.length()).trim()
+                for (f in splitTopLevel(rest, ",")) {
+                    var fname = f.trim()
+                    var eq = fname.indexOf("=")
+                    if (eq > 0) { fname = fname.substring(0, eq).trim() }
+                    while (fname.startsWith("*")) { fname = fname.substring(1, fname.length()).trim() }
+                    if (fname != "") { out.append("    " + nvType + " " + safeNovusIdent(fname)) }
+                }
+            }
+        }
+    }
+    out.append("}")
+    out.append("")
+}
+
+method translateFunctionDef(string decl, map<string, bool> imports, array<string> out) {
+    var openBrace = decl.indexOf("{")
+    var closeBrace = findMatchingDelim(decl, openBrace, "{", "}")
+    if (openBrace < 0 || closeBrace <= openBrace) { return }
+    var sigText = stripHeaderNoise(decl.substring(0, openBrace))
+    var openParen = sigText.indexOf("(")
+    var closeParen = findMatchingDelim(sigText, openParen, "(", ")")
+    if (openParen <= 0 || closeParen < 0) { return }
+    var head = sigText.substring(0, openParen).trim()
+    var paramText = sigText.substring(openParen + 1, closeParen).trim()
+    var bodyText = decl.substring(openBrace + 1, closeBrace)
+
+    var i = head.length() - 1
+    while (i >= 0 && isIdentChar(head.charAt(i))) { i = i - 1 }
+    var fnName = safeNovusIdent(head.substring(i + 1, head.length()))
+    var retRaw = head.substring(0, i + 1).trim()
+    var retType = mapCTypeToNovus(retRaw, false)
+
+    var params = []
+    if (fnName != "main" && paramText != "" && paramText != "void") {
+        for (rawP in splitTopLevel(paramText, ",")) {
+            var p = rawP.trim()
+            if (p == "") { continue }
+            if (p.contains("=")) { p = p.substring(0, p.indexOf("=")).trim() }
+            var pe = p.length() - 1
+            while (pe >= 0 && isIdentChar(p.charAt(pe))) { pe = pe - 1 }
+            var pname = safeNovusIdent(p.substring(pe + 1, p.length()))
+            var ptype = mapCTypeToNovus(p.substring(0, pe + 1), false)
+            if (ptype == "void") { ptype = "object" }
+            params.append(ptype + " " + pname)
+        }
+    }
+    if (fnName == "main") { out.append("method main(): integer {") }
+    else if (retType == "void") { out.append("method " + fnName + "(" + params.join(", ") + ") {") }
+    else { out.append("method " + fnName + "(" + params.join(", ") + "): " + retType + " {") }
+    translateBlockBody(bodyText, 1, imports, out)
+    out.append("}")
+    out.append("")
+}

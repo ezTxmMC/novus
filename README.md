@@ -426,6 +426,21 @@ novusc convert /opt/rocm/include/hip/hip_runtime_api.h --header "<hip/hip_runtim
 novusc convert algo.cpp -o algo.nv && novusc run algo.nv
 ```
 
+- **Call Novus from Rust, Java (JNI) & C/C++ (`novusc lib`):** compile any Novus module, class, or standard library (`std/tensor`, `std/math`, `std/crypto`, …) into a native shared library (`.so` / `.dylib` / `.dll`, plus optional static `.a` via `--static`) with ready-to-use C/C++ (`.h`), safe Rust (`.rs`, plus `--cargo`), and idiomatic Java JNI (`.java`, zero `<jni.h>` required at build time) bindings:
+
+```sh
+novusc lib mathlib.nv -o dist --java-pkg com.example.math --java-class MathLib --cargo --static
+
+# Call directly from Rust (Result<T, String> + Drop handles)
+rustc app.rs -L native=dist -l mathlib -C link-arg=-Wl,-rpath,dist
+
+# Call directly from Java (AutoCloseable handles + RuntimeException on Novus errors)
+javac dist/com/example/math/MathLib.java App.java
+java -Djava.library.path=dist App
+```
+
+  Use `--export-all` to export all user packages or `--export-std` to also expose imported stdlib functions and classes directly; any Novus class referenced in an exported signature (such as `Tensor` from `std/tensor`) is exported automatically as a GC-rooted handle with `Drop` (Rust) and `AutoCloseable` (Java).
+
 `c { ... }` and `cpp { ... }` also provide inline raw C / C++ blocks inside Novus — for a system call, a library, a GPU kernel or a hot
 loop that the language does not offer. The text up to the matching brace is
 copied into the generated C/C++ unchanged (braces in strings, character literals

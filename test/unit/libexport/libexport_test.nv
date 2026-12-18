@@ -1,0 +1,182 @@
+package main
+
+import os
+import path
+import test
+
+// End-to-end tests for `novusc lib` (Rust, Java JNI, and C/C++ bindings).
+
+method libNovuscBin(): string {
+    var envBin = os.env("NOVUSC")
+    if (envBin != "" && os.isFile(envBin)) { return envBin }
+    var ext = ""
+    if (os.platform() == "windows") { ext = ".exe" }
+    var local = path.join(os.cwd(), "build", "novusc" + ext)
+    if (os.isFile(local)) { return local }
+    return "novusc" + ext
+}
+
+method expectedSharedName(string name): string {
+    if (os.platform() == "windows") { return name + ".dll" }
+    if (os.platform() == "macos") { return "lib" + name + ".dylib" }
+    return "lib" + name + ".so"
+}
+
+method writeSampleNovusLib(string filePath) {
+    var src = "import tensor\n" +
+        "define class Counter {\n" +
+        "    integer count\n" +
+        "    construct(integer initial) { this.count = initial }\n" +
+        "    method inc(integer delta): integer { this.count = this.count + delta; return this.count }\n" +
+        "}\n" +
+        "method add(integer a, integer b): integer { return a + b }\n" +
+        "method greet(string name): string { return \"Hi, \" + name + \"!\" }\n" +
+        "method isEven(integer n): bool { return n % 2 == 0 }\n" +
+        "method sumJson(array<integer> xs): map<string, object> {\n" +
+        "    var s = 0\n" +
+        "    for (v in xs) { s = s + v }\n" +
+        "    return {\"total\": s, \"n\": xs.length()}\n" +
+        "}\n" +
+        "method makeMat(integer r, integer c, array<float> vals): Tensor { return tensor.matrix(r, c, vals) }\n" +
+        "method safeDiv(integer a, integer b): integer {\n" +
+        "    if (b == 0) { throw \"divide by zero\" }\n" +
+        "    return a / b\n" +
+        "}\n"
+    os.writeFile(filePath, src)
+}
+
+method testLibHelp() {
+    var res = os.spawn(libNovuscBin(), ["lib", "--help"])
+    test.assertEqual(res["code"], 0, "lib --help exits 0")
+    test.assertContains("" + res["stdout"], "--java-pkg", "help mentions --java-pkg")
+    test.assertContains("" + res["stdout"], "--export-std", "help mentions --export-std")
+}
+
+method testLibBuildBindingsAndCStatic() {
+    var bin = libNovuscBin()
+    var dir = test.tempDir("nv-libexport")
+    var src = path.join(dir, "sample.nv")
+    var outDir = path.join(dir, "out")
+    writeSampleNovusLib(src)
+
+    var build = os.spawn(bin, ["lib", src, "-o", outDir, "--java-pkg", "nv.demo", "--java-class", "SampleLib", "--static", "--cargo"])
+    test.assertEqual(build["code"], 0, "novusc lib exits 0: " + build["stderr"])
+    test.assertTrue(os.isFile(path.join(outDir, expectedSharedName("sample"))), "shared library created")
+    test.assertTrue(os.isFile(path.join(outDir, "libsample.a")), "static archive created")
+    test.assertTrue(os.isFile(path.join(outDir, "sample.h")), "C header created")
+    test.assertTrue(os.isFile(path.join(outDir, "sample.rs")), "Rust binding created")
+    test.assertTrue(os.isFile(path.join(outDir, "Cargo.toml")), "Cargo.toml created")
+    test.assertTrue(os.isFile(path.join(outDir, "build.rs")), "build.rs created")
+    test.assertTrue(os.isFile(path.join(outDir, "nv", "demo", "SampleLib.java")), "Java binding created")
+
+    var hdr = os.readFile(path.join(outDir, "sample.h"))
+    test.assertContains(hdr, "int64_t sample_add(int64_t a, int64_t b);", "header exports sample_add")
+    test.assertContains(hdr, "int64_t sample_Counter_new(int64_t initial);", "header exports Counter ctor")
+    test.assertContains(hdr, "int64_t sample_Tensor_matmul(int64_t self_handle, int64_t other);", "header auto-exports Tensor")
+
+    var rs = os.readFile(path.join(outDir, "sample.rs"))
+    test.assertContains(rs, "pub fn add(a: i64, b: i64) -> Result<i64, String>", "rust exports safe add")
+    test.assertContains(rs, "impl Drop for Counter", "rust emits Drop for Counter")
+    test.assertContains(rs, "pub struct Tensor", "rust auto-exports Tensor")
+
+    var javaSrc = os.readFile(path.join(outDir, "nv", "demo", "SampleLib.java"))
+    test.assertContains(javaSrc, "package nv.demo;", "java package emitted")
+    test.assertContains(javaSrc, "public static final class Counter implements AutoCloseable", "java emits AutoCloseable Counter")
+    test.assertContains(javaSrc, "public static final class Tensor implements AutoCloseable", "java auto-exports Tensor")
+}
+
+method testLibRustEndToEnd() {
+    if (os.hasCommand("rustc") == false) {
+        test.skip("rustc not installed")
+        return
+    }
+    var bin = libNovuscBin()
+    var dir = test.tempDir("nv-lib-rust")
+    var src = path.join(dir, "sample.nv")
+    var outDir = path.join(dir, "out")
+    writeSampleNovusLib(src)
+
+    var build = os.spawn(bin, ["lib", src, "-o", outDir, "--lang", "rust"])
+    test.assertEqual(build["code"], 0, "build rust lib exits 0")
+
+    var mainRs = path.join(dir, "main.rs")
+    var code = "#[path = \"out/sample.rs\"] mod sample;\n" +
+        "fn main() {\n" +
+        "    assert_eq!(sample::add(19, 23).unwrap(), 42);\n" +
+        "    assert_eq!(sample::greet(\"Rust\").unwrap(), \"Hi, Rust!\");\n" +
+        "    assert!(sample::is_even(8).unwrap());\n" +
+        "    let j = sample::sum_json(\"[2,4,6]\").unwrap();\n" +
+        "    assert!(j.contains(\"12\"));\n" +
+        "    let c = sample::Counter::new(5).unwrap();\n" +
+        "    assert_eq!(c.inc(7).unwrap(), 12);\n" +
+        "    assert_eq!(c.get_count().unwrap(), 12);\n" +
+        "    let a = sample::make_mat(2, 2, \"[1,2,3,4]\").unwrap();\n" +
+        "    let b = sample::make_mat(2, 2, \"[5,6,7,8]\").unwrap();\n" +
+        "    let m = a.matmul(&b).unwrap();\n" +
+        "    assert!((m.at(1, 1).unwrap() - 50.0).abs() < 1e-4);\n" +
+        "    let err = sample::safe_div(9, 0).unwrap_err();\n" +
+        "    assert!(err.contains(\"divide by zero\"));\n" +
+        "    println!(\"RUST_OK\");\n" +
+        "}\n"
+    os.writeFile(mainRs, code)
+
+    var exe = path.join(outDir, "rust_test")
+    if (os.platform() == "windows") { exe = exe + ".exe" }
+    var rargs = [mainRs, "-o", exe, "-L", "native=" + outDir, "-l", "sample"]
+    if (os.platform() != "windows") {
+        rargs.append("-C")
+        rargs.append("link-arg=-Wl,-rpath," + outDir)
+    }
+    var compile = os.spawn("rustc", rargs)
+    test.assertEqual(compile["code"], 0, "rustc compiled: " + compile["stderr"])
+    var run = os.spawn(exe, [])
+    test.assertEqual(run["code"], 0, "rust binary ran cleanly: " + run["stderr"])
+    test.assertEqual(("" + run["stdout"]).trim(), "RUST_OK", "rust output verified")
+}
+
+method testLibJavaEndToEnd() {
+    if (os.hasCommand("javac") == false || os.hasCommand("java") == false) {
+        test.skip("JDK (javac/java) not installed")
+        return
+    }
+    var bin = libNovuscBin()
+    var dir = test.tempDir("nv-lib-java")
+    var src = path.join(dir, "sample.nv")
+    var outDir = path.join(dir, "out")
+    writeSampleNovusLib(src)
+
+    var build = os.spawn(bin, ["build", src, "--lib", "-o", outDir, "--java-pkg", "nv.test", "--java-class", "SampleLib"])
+    test.assertEqual(build["code"], 0, "novusc build --lib exits 0: " + build["stderr"])
+
+    var mainJava = path.join(dir, "Main.java")
+    var code = "import nv.test.SampleLib;\n" +
+        "public class Main {\n" +
+        "    public static void main(String[] args) {\n" +
+        "        if (SampleLib.add(20, 22) != 42) throw new AssertionError(\"add\");\n" +
+        "        if (!\"Hi, Java!\".equals(SampleLib.greet(\"Java\"))) throw new AssertionError(\"greet\");\n" +
+        "        if (!SampleLib.isEven(10)) throw new AssertionError(\"isEven\");\n" +
+        "        if (!SampleLib.sumJson(\"[3,4,5]\").contains(\"12\")) throw new AssertionError(\"json\");\n" +
+        "        try (SampleLib.Counter c = new SampleLib.Counter(10)) {\n" +
+        "            if (c.inc(5) != 15 || c.getCount() != 15) throw new AssertionError(\"counter\");\n" +
+        "        }\n" +
+        "        try (SampleLib.Tensor a = SampleLib.makeMat(2, 2, \"[1,2,3,4]\");\n" +
+        "             SampleLib.Tensor b = SampleLib.makeMat(2, 2, \"[5,6,7,8]\");\n" +
+        "             SampleLib.Tensor m = a.matmul(b)) {\n" +
+        "            if (Math.abs(m.at(0, 0) - 19.0) > 1e-4) throw new AssertionError(\"matmul\");\n" +
+        "        }\n" +
+        "        boolean threw = false;\n" +
+        "        try { SampleLib.safeDiv(1, 0); } catch (RuntimeException e) { threw = e.getMessage().contains(\"divide by zero\"); }\n" +
+        "        if (!threw) throw new AssertionError(\"throw\");\n" +
+        "        System.out.println(\"JAVA_OK\");\n" +
+        "    }\n" +
+        "}\n"
+    os.writeFile(mainJava, code)
+
+    var classes = path.join(dir, "classes")
+    os.mkdir(classes)
+    var jc = os.spawn("javac", ["-d", classes, path.join(outDir, "nv", "test", "SampleLib.java"), mainJava])
+    test.assertEqual(jc["code"], 0, "javac compiled: " + jc["stderr"])
+    var jr = os.spawn("java", ["-Djava.library.path=" + outDir, "-cp", classes, "Main"])
+    test.assertEqual(jr["code"], 0, "java ran cleanly: " + jr["stderr"])
+    test.assertEqual(("" + jr["stdout"]).trim(), "JAVA_OK", "java output verified")
+}

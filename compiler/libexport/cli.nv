@@ -1,0 +1,184 @@
+package libexport
+
+import os
+import path
+
+import codegen
+import driver
+import libexport/bindings
+import loader
+import manifest
+import progress
+
+// CLI entry point for `novusc lib <file.nv> [options]` (and `novusc build --lib`).
+// Builds a native shared library (.so/.dylib/.dll) with C-ABI + JNI symbols and
+// emits C/C++ (.h), Rust (.rs), and Java (.java) bindings.
+
+method printLibUsage() {
+    println "usage: novusc lib [file.nv] [options]"
+    println ""
+    println "Compiles Novus code into a native shared library callable from Rust, Java, and C/C++."
+    println ""
+    println "options:"
+    println "  -o <dir>              output directory (default: current directory)"
+    println "  --name <name>         library & C symbol prefix (default: source file stem)"
+    println "  --lang <list>         bindings to emit: all, c, rust, java (comma-separated, default: all)"
+    println "  --java-pkg <pkg>      Java package name for generated class (e.g. com.example.demo)"
+    println "  --java-class <Name>   Java class name (default: PascalCase of library name)"
+    println "  --export-all          export all user packages (not only the entry package)"
+    println "  --export-std          also export imported stdlib functions and classes"
+    println "  --static              also emit a static library archive (lib<name>.a)"
+    println "  --cargo               also generate Cargo.toml and build.rs next to <name>.rs"
+    println "  --cc <compiler>       C/C++ compiler override"
+    println "  --cpp                 compile as C++17"
+    println "  --cflags <flags>      extra compiler flags"
+    println "  --ldflags <flags>     extra linker flags"
+    println "  -I / -L / -l <val>    include dirs, library dirs, and libraries (repeatable)"
+    println "  --target <triple>     cross-compile via 'zig cc -target <triple>'"
+    println "  --keep-c              keep generated C/C++ source file"
+    println "  --offline             do not fetch missing dependencies"
+    println "  --quiet, -q           suppress build progress output"
+}
+
+method libCommand(array<string> arguments): integer {
+    if (arguments.length() >= 2 && (arguments[1] == "-h" || arguments[1] == "--help" || arguments[1] == "help")) {
+        printLibUsage()
+        return 0
+    }
+    var source = sourceFor(arguments)
+    var options = parseLibOptions(arguments, optionStart(arguments))
+    return runLibBuild(source, options)
+}
+
+method parseLibOptions(array<string> arguments, integer start): map<string, string> {
+    var options = {}
+    var i = start
+    while (i < arguments.length()) {
+        var arg = arguments[i]
+        if (arg == "-o" || arg == "--name" || arg == "--lang" || arg == "--java-pkg" || arg == "--java-class" ||
+            arg == "--cc" || arg == "--cflags" || arg == "--ldflags" || arg == "--target") {
+            if (i + 1 >= arguments.length()) {
+                eprintln "novusc lib: option ${arg} needs a value"
+                exit(1)
+            }
+            options[arg] = arguments[i + 1]
+            i = i + 2
+            continue
+        }
+        if (arg == "-I" || arg == "-L" || arg == "-l") {
+            if (i + 1 >= arguments.length()) {
+                eprintln "novusc lib: option ${arg} needs a value"
+                exit(1)
+            }
+            if (options.has(arg)) {
+                options[arg] = options[arg] + "\n" + arguments[i + 1]
+            } else {
+                options[arg] = arguments[i + 1]
+            }
+            i = i + 2
+            continue
+        }
+        if (arg == "--export-all" || arg == "--export-std" || arg == "--static" || arg == "--cargo" ||
+            arg == "--cpp" || arg == "--keep-c" || arg == "--offline" || arg == "--quiet" || arg == "-q" || arg == "--lib") {
+            options[arg] = "true"
+            i = i + 1
+            continue
+        }
+        eprintln "novusc lib: unknown option '${arg}'"
+        exit(1)
+    }
+    return options
+}
+
+method resolveLibConfig(string source, map<string, string> options): map<string, string> {
+    var rawName = path.stem(source)
+    if (options.has("--name") && options["--name"] != "") {
+        rawName = options["--name"]
+    }
+    var libName = sanitizeLibName(rawName)
+    var outDir = "."
+    if (options.has("-o") && options["-o"] != "") {
+        outDir = options["-o"]
+    }
+    var javaPkg = ""
+    if (options.has("--java-pkg")) {
+        javaPkg = options["--java-pkg"].trim()
+    }
+    var javaClass = toPascalCase(libName)
+    if (options.has("--java-class") && options["--java-class"] != "") {
+        javaClass = options["--java-class"].trim()
+    }
+    var langs = parseLangFlags(options)
+    var exportAll = "0"
+    if (options.has("--export-all")) { exportAll = "1" }
+    var exportStd = "0"
+    if (options.has("--export-std")) { exportStd = "1" }
+    return {
+        "name": libName, "outDir": outDir, "javaPkg": javaPkg, "javaClass": javaClass,
+        "langC": langs["c"], "langRust": langs["rust"], "langJava": langs["java"],
+        "exportAll": exportAll, "exportStd": exportStd
+    }
+}
+
+method parseLangFlags(map<string, string> options): map<string, string> {
+    if (options.has("--lang") == false || options["--lang"] == "" || options["--lang"] == "all") {
+        return {"c": "1", "rust": "1", "java": "1"}
+    }
+    var flags = {"c": "0", "rust": "0", "java": "0"}
+    for (part in options["--lang"].toLower().split(",")) {
+        var item = part.trim()
+        if (item == "") { continue }
+        if (item == "all") { return {"c": "1", "rust": "1", "java": "1"} }
+        if (item == "c" || item == "cpp" || item == "h") { flags["c"] = "1"; continue }
+        if (item == "rust" || item == "rs") { flags["rust"] = "1"; continue }
+        if (item == "java" || item == "jni") { flags["java"] = "1"; continue }
+        eprintln "novusc lib: unknown --lang '${item}' (expected all, c, rust, java)"
+        exit(1)
+    }
+    return flags
+}
+
+method runLibBuild(string source, map<string, string> options): integer {
+    if (fileExists(source) == false) {
+        eprintln "novusc lib: cannot open '${source}'"
+        return 1
+    }
+    var cfg = resolveLibConfig(source, options)
+    var outDir = cfg["outDir"]
+    if (outDir != "." && os.isDir(outDir) == false) {
+        os.mkdir(outDir)
+    }
+    options["--source-path"] = source
+    var startedAt = os.monotonic()
+    progressBegin("Building library " + cfg["name"] + " (" + path.basename(source) + ")", 5, false, options)
+    progressStep("Resolving", path.basename(source))
+    var deps = {}
+    var manifestPath = findManifest(manifestSearchDir(source, options))
+    var modules = modulesFor(manifestPath, options.has("--offline"))
+    progressStep("Loading", path.basename(source))
+    var decls = loadProgramApp(source, modules, deps, {})
+    progressUpdateDetail(loadedFilesLabel(deps))
+
+    var model = collectExports(decls, cfg)
+    var bridgeC = emitExportBridgeC(model, cfg)
+    var fullC = generateLibraryProgram(decls, bridgeC)
+    var compiled = compileSharedLibrary(fullC, outDir, cfg["name"], options)
+
+    var emitted = [compiled["shared"]]
+    if (compiled["static"] != "") {
+        emitted.append(compiled["static"])
+    }
+    writeBindingFiles(model, cfg, outDir, options, emitted)
+
+    var elapsed = progressDuration(os.monotonic() - startedAt)
+    var summary = "built library " + cfg["name"] + " (" + model["functions"].length() + " functions, " + model["classes"].length() + " classes) in " + elapsed
+    if (progressFinish(summary) == false) {
+        println summary
+    }
+    if (options.has("--quiet") == false && options.has("-q") == false) {
+        for (file in emitted) {
+            println "  -> ${file}"
+        }
+    }
+    return 0
+}

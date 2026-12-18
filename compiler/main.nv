@@ -3,6 +3,7 @@ package main
 import bundle
 import cconvert
 import driver
+import libexport
 import progress
 import tester
 import updater
@@ -73,6 +74,9 @@ method main(array<string> arguments) {
     if (command == "convert") {
         return convertCommand(arguments)
     }
+    if (command == "lib") {
+        return libCommand(arguments)
+    }
     return runBuildCommand(command, arguments)
 }
 
@@ -103,6 +107,9 @@ method runBuildCommand(string command, array<string> arguments): integer {
         return 0
     }
     if (command == "build") {
+        if (hasSwitch(arguments, 1, "--lib")) {
+            return libCommand(arguments)
+        }
         return buildCommand(sourceFor(arguments), optionsFrom(arguments, optionStart(arguments)))
     }
     if (command == "run") {

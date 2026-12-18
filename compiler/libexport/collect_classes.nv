@@ -1,0 +1,145 @@
+package libexport
+
+import ast
+import codegen/index
+import libexport/bindings
+import parser
+
+// Type classification and class member export collection.
+
+method classifyType(string rawType, map<string, bool> classSet, bool isReturn): map<string, string> {
+    var norm = normType(rawType)
+    if (norm == "integer") { return {"kind": "int", "cls": ""} }
+    if (norm == "float") { return {"kind": "float", "cls": ""} }
+    if (norm == "bool") { return {"kind": "bool", "cls": ""} }
+    if (norm == "string") { return {"kind": "str", "cls": ""} }
+    if (norm == "void" && isReturn) { return {"kind": "void", "cls": ""} }
+    if (classSet.has(norm)) { return {"kind": "handle", "cls": norm} }
+    return {"kind": "json", "cls": ""}
+}
+
+method collectParams(string paramsAst, map<string, bool> classSet): array<object> {
+    var out = []
+    var i = 1
+    while (i < nodeCount(paramsAst)) {
+        var param = nodeChild(paramsAst, i)
+        var tinfo = classifyType(nodeChild(param, 1), classSet, false)
+        out.append({"name": nodeChild(param, 2), "kind": tinfo["kind"], "cls": tinfo["cls"], "rawType": normType(nodeChild(param, 1))})
+        i = i + 1
+    }
+    return out
+}
+
+method buildClassExport(string clsName, map<string, string> prog, map<string, bool> classSet, string prefix, map<string, integer> usedCSyms, map<string, integer> usedJniSyms): map<string, object> {
+    var node = prog["class:" + clsName]
+    var ctorParams = collectCtorParams(clsName, node, prog, classSet)
+    var safeCls = cSafeIdent(clsName)
+    return {
+        "name": clsName,
+        "ctorParams": ctorParams,
+        "ctorCExport": uniqueSymbol(usedCSyms, prefix + "_" + safeCls + "_new"),
+        "ctorJniNative": uniqueSymbol(usedJniSyms, "nvNew_" + safeCls),
+        "fields": collectClassFields(clsName, prog, classSet, prefix, safeCls, usedCSyms, usedJniSyms),
+        "methods": collectClassMethods(clsName, prog, classSet, prefix, safeCls, usedCSyms, usedJniSyms)
+    }
+}
+
+method collectCtorParams(string clsName, string node, map<string, string> prog, map<string, bool> classSet): array<object> {
+    var current = clsName
+    var guard = 0
+    while (current != "" && guard < 64) {
+        var curNode = typeNode(prog, current)
+        if (curNode == "") { break }
+        var ctor = classCtor(curNode)
+        if (nodeHead(ctor) == "ctor") {
+            return collectParams(nodeChild(ctor, 1), classSet)
+        }
+        current = classBase(curNode)
+        guard = guard + 1
+    }
+    return collectFlatFieldsAsParams(clsName, prog, classSet, 0)
+}
+
+method collectFlatFieldsAsParams(string clsName, map<string, string> prog, map<string, bool> classSet, integer depth): array<object> {
+    var out = []
+    if (depth > 64) { return out }
+    var node = typeNode(prog, clsName)
+    if (node == "") { return out }
+    var base = classBase(node)
+    if (base != "" && isClassLike(prog, base)) {
+        for (item in collectFlatFieldsAsParams(base, prog, classSet, depth + 1)) {
+            out.append(item)
+        }
+    }
+    var fields = classFields(node)
+    var i = 1
+    while (i < nodeCount(fields)) {
+        var fld = nodeChild(fields, i)
+        var tinfo = classifyType(nodeChild(fld, 1), classSet, false)
+        out.append({"name": nodeChild(fld, 2), "kind": tinfo["kind"], "cls": tinfo["cls"], "rawType": normType(nodeChild(fld, 1))})
+        i = i + 1
+    }
+    return out
+}
+
+method collectClassFields(string clsName, map<string, string> prog, map<string, bool> classSet, string prefix, string safeCls, map<string, integer> usedCSyms, map<string, integer> usedJniSyms): array<object> {
+    var seen = {}
+    var out = []
+    for (fld in collectFlatFieldsAsParams(clsName, prog, classSet, 0)) {
+        var fname = "" + fld["name"]
+        if (seen.has(fname)) { continue }
+        seen[fname] = true
+        var safeField = cSafeIdent(fname)
+        out.append({
+            "name": fname,
+            "kind": "" + fld["kind"],
+            "cls": "" + fld["cls"],
+            "rawType": "" + fld["rawType"],
+            "getCExport": uniqueSymbol(usedCSyms, prefix + "_" + safeCls + "_get_" + safeField),
+            "setCExport": uniqueSymbol(usedCSyms, prefix + "_" + safeCls + "_set_" + safeField),
+            "getJniNative": uniqueSymbol(usedJniSyms, "nvGet_" + safeCls + "_" + safeField),
+            "setJniNative": uniqueSymbol(usedJniSyms, "nvSet_" + safeCls + "_" + safeField)
+        })
+    }
+    return out
+}
+
+method collectClassMethods(string clsName, map<string, string> prog, map<string, bool> classSet, string prefix, string safeCls, map<string, integer> usedCSyms, map<string, integer> usedJniSyms): array<object> {
+    var out = []
+    var seen = {}
+    var current = clsName
+    var guard = 0
+    while (current != "" && guard < 64) {
+        var node = typeNode(prog, current)
+        if (node == "") { break }
+        var methods = classMethods(node)
+        var i = 1
+        while (i < nodeCount(methods)) {
+            var meth = nodeChild(methods, i)
+            if (isAbstractMethod(meth) == false) {
+                var mname = methodName(meth)
+                var arity = arityOf(meth)
+                var sigKey = mname + "/" + arity
+                if (seen.has(sigKey) == false) {
+                    seen[sigKey] = true
+                    var safeMeth = cSafeIdent(mname)
+                    var retInfo = classifyType(methodRet(meth), classSet, true)
+                    out.append({
+                        "name": mname,
+                        "arity": arity,
+                        "params": collectParams(paramsNode(meth), classSet),
+                        "retKind": retInfo["kind"],
+                        "retCls": retInfo["cls"],
+                        "retRawType": normType(methodRet(meth)),
+                        "cExport": uniqueSymbol(usedCSyms, prefix + "_" + safeCls + "_" + safeMeth),
+                        "jniNative": uniqueSymbol(usedJniSyms, "nvM_" + safeCls + "_" + safeMeth)
+                    })
+                }
+            }
+            i = i + 1
+        }
+        current = classBase(node)
+        guard = guard + 1
+    }
+    return out
+}

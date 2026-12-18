@@ -52,6 +52,31 @@ method generateProgramBuild(array<string> decls, string mode, integer shardCount
     return assembled
 }
 
+// Generates a C/C++ shared-library translation unit (no `main()`, all user
+// functions retained, `exportBridgeC` appended before feature detection so
+// JSON/UTF8/tensor runtime chunks are embedded automatically).
+method generateLibraryProgram(array<string> decls, string exportBridgeC): string {
+    progressStep("Analyzing", "types & semantics")
+    var prog = {}
+    indexProgram(decls, prog)
+    checkClasses(prog, decls)
+    analyseWorkers(decls, prog)
+    progressStep("Codegen", decls.length() + " declarations")
+    var parts = newProgramParts()
+    for (d in decls) {
+        genDeclaration(d, nodeHead(d), prog, parts)
+    }
+    var initCode = genInitFunction(parts["rootsInit"], parts["staticCollInit"], parts["globalUnits"], parts["enumUnits"], parts["sources"])
+    var keptProtos = []
+    var keptBodies = []
+    filterReachableFunctions(parts, true, {}, keptProtos, keptBodies)
+    var userCode = joinUserCode(prog, parts, initCode, keptProtos, keptBodies, exportBridgeC)
+    var wrapped = wrapWithRuntimeSplit(userCode, "embed", parts["cblocks"], formatNativeMetaHeader(prog, parts))
+    var fullCode = wrapped["full"]
+    progressUpdateDetail(progressSize(fullCode.length()) + " C")
+    return fullCode
+}
+
 method newProgramParts(): map<string, object> {
     var nativeMeta = {"links": [], "includes": [], "libpaths": [], "flags": [], "pkgs": []}
     return {"protos": [], "bodies": [], "funcKeys": [], "funcProtos": [], "funcBodies": [],

@@ -1,0 +1,151 @@
+package libexport
+
+import os
+import path
+
+import codegen/emit
+import driver
+import libexport/bindings
+import nativebuild
+import progress
+
+// Shared & static library compilation, binding file output, and Cargo scaffolding.
+
+method sharedLibFileName(string name, map<string, string> options): string {
+    if (isWindows(options)) { return name + ".dll" }
+    if (isMacos(options)) { return "lib" + name + ".dylib" }
+    return "lib" + name + ".so"
+}
+
+method sharedLinkLibs(map<string, string> options): string {
+    if (isWindows(options)) { return " -lm -lws2_32" }
+    if (isAndroid(options)) { return " -Wl,--as-needed -lm -ldl -llog" }
+    if (isLinux(options)) { return " -Wl,--as-needed -lm -lpthread -ldl" }
+    return " -lm -lpthread"
+}
+
+method sharedCompileFlags(string name, string outDir, map<string, string> options): string {
+    if (isWindows(options)) {
+        var impLib = path.join(outDir, "lib" + name + ".dll.a")
+        return "-shared -Wl,--out-implib," + driver.quoted(impLib)
+    }
+    if (isMacos(options)) {
+        return "-dynamiclib -fPIC -install_name @rpath/lib" + name + ".dylib"
+    }
+    return "-shared -fPIC"
+}
+
+method runShellBuild(string command, string label, string keptFile) {
+    var rc = 0
+    var captured = ""
+    if (progressIsActive()) {
+        var res = os.run(command + " 2>&1")
+        rc = res["code"]
+        captured = "" + res["output"]
+    } else {
+        rc = exec(command)
+    }
+    if (rc != 0) {
+        progressAbort()
+        if (captured != "") { progressLog(captured) }
+        eprintln "novusc lib: " + label + " failed (generated file kept at " + keptFile + ")"
+        eprintln "  command: " + command
+        exit(1)
+    }
+    if (captured.trim() != "") { progressLog(captured) }
+}
+
+method compileSharedLibrary(string code, string outDir, string name, map<string, string> options): map<string, string> {
+    var searchDir = ""
+    if (options.has("--source-path")) {
+        searchDir = manifestSearchDir(options["--source-path"], options)
+    }
+    var plan = buildNativePlan(code, options, cCompiler(options), searchDir, isLinux(options) || isMacos(options))
+    var compiler = "" + plan["compiler"]
+    var ext = ".c"
+    if (plan["cpp"] == "1") { ext = ".cpp" }
+    var libFile = path.join(outDir, sharedLibFileName(name, options))
+    progressStep("Compiling", compiler + " -O2 -> " + path.basename(libFile))
+    var cFile = path.join(outDir, name + ".nvlib" + ext)
+    writeFile(cFile, code)
+
+    var flags = cFlags(options) + " " + sharedCompileFlags(name, outDir, options)
+    if (plan["cflags"] != "") { flags = flags + " " + plan["cflags"] }
+    var libs = sharedLinkLibs(options)
+    if (plan["ldflags"] != "") { libs = libs + " " + plan["ldflags"] }
+    var sharedCmd = compiler + " " + flags + " " + driver.quoted(cFile) + " -o " + driver.quoted(libFile) + libs
+    runShellBuild(sharedCmd, "shared library compilation", cFile)
+
+    var staticFile = ""
+    if (options.has("--static")) {
+        staticFile = compileStaticArchive(compiler, cFile, outDir, name, plan, options)
+    }
+    if (options.has("--keep-c") == false) {
+        removeFile(cFile)
+        cFile = ""
+    }
+    return {"shared": libFile, "static": staticFile, "cFile": cFile}
+}
+
+method compileStaticArchive(string compiler, string cFile, string outDir, string name, map<string, string> plan, map<string, string> options): string {
+    var objFile = path.join(outDir, name + ".nvlib.o")
+    var archiveFile = path.join(outDir, "lib" + name + ".a")
+    var picFlag = "-fPIC"
+    if (isWindows(options)) { picFlag = "" }
+    var flags = cFlags(options) + " " + picFlag + " -c"
+    if (plan["cflags"] != "") { flags = flags + " " + plan["cflags"] }
+    runShellBuild(compiler + " " + flags + " " + driver.quoted(cFile) + " -o " + driver.quoted(objFile), "static object compilation", cFile)
+    runShellBuild("ar rcs " + driver.quoted(archiveFile) + " " + driver.quoted(objFile), "static archive creation", cFile)
+    removeFile(objFile)
+    return archiveFile
+}
+
+method writeBindingFiles(map<string, object> model, map<string, string> cfg, string outDir, map<string, string> options, array<string> emitted) {
+    var name = cfg["name"]
+    if (cfg["langC"] == "1") {
+        var hdrFile = path.join(outDir, name + ".h")
+        writeFile(hdrFile, emitHeaderFile(model, cfg))
+        emitted.append(hdrFile)
+    }
+    if (cfg["langRust"] == "1") {
+        var rsFile = path.join(outDir, name + ".rs")
+        writeFile(rsFile, emitRustBinding(model, cfg))
+        emitted.append(rsFile)
+        if (options.has("--cargo")) {
+            var tomlFile = path.join(outDir, "Cargo.toml")
+            var buildFile = path.join(outDir, "build.rs")
+            writeFile(tomlFile, emitCargoToml(name))
+            writeFile(buildFile, emitCargoBuildRs(name))
+            emitted.append(tomlFile)
+            emitted.append(buildFile)
+        }
+    }
+    if (cfg["langJava"] == "1") {
+        var javaDir = outDir
+        if (cfg["javaPkg"] != "") {
+            javaDir = path.join(outDir, cfg["javaPkg"].replace(".", "/"))
+            if (os.isDir(javaDir) == false) {
+                os.mkdir(javaDir)
+            }
+        }
+        var javaFile = path.join(javaDir, cfg["javaClass"] + ".java")
+        writeFile(javaFile, emitJavaBinding(model, cfg))
+        emitted.append(javaFile)
+    }
+}
+
+method emitCargoToml(string name): string {
+    return "[package]" + nl() + "name = \"" + name + "\"" + nl() + "version = \"0.1.0\"" + nl() + "edition = \"2021\"" + nl() + nl() + "[lib]" + nl() + "path = \"" + name + ".rs\"" + nl()
+}
+
+method emitCargoBuildRs(string name): string {
+    var out = []
+    out.append("fn main() {" + nl())
+    out.append("    let dir = std::env::var(\"CARGO_MANIFEST_DIR\").unwrap();" + nl())
+    out.append("    println!(\"cargo:rustc-link-search=native={}\", dir);" + nl())
+    out.append("    println!(\"cargo:rustc-link-lib=dylib=" + name + "\");" + nl())
+    out.append("    #[cfg(any(target_os = \"linux\", target_os = \"macos\"))]" + nl())
+    out.append("    println!(\"cargo:rustc-link-arg=-Wl,-rpath,{}\", dir);" + nl())
+    out.append("}" + nl())
+    return joinParts(out)
+}

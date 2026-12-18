@@ -1,0 +1,194 @@
+package bindings
+
+import codegen/emit
+
+// Shared C/JNI ABI type mapping and JNI wrapper emitters for functions,
+// constructors, fields, and class methods.
+
+method cParamType(string kind): string {
+    if (kind == "int" || kind == "handle") {
+        return "int64_t"
+    }
+    if (kind == "float") {
+        return "double"
+    }
+    if (kind == "bool") {
+        return "int32_t"
+    }
+    return "const char *"
+}
+
+method cReturnType(string kind): string {
+    if (kind == "void") {
+        return "void"
+    }
+    if (kind == "int" || kind == "handle") {
+        return "int64_t"
+    }
+    if (kind == "float") {
+        return "double"
+    }
+    if (kind == "bool") {
+        return "int32_t"
+    }
+    return "char *"
+}
+
+method jniParamType(string kind): string {
+    if (kind == "int" || kind == "handle") {
+        return "int64_t"
+    }
+    if (kind == "float") {
+        return "double"
+    }
+    if (kind == "bool") {
+        return "uint8_t"
+    }
+    return "void *"
+}
+
+method jniReturnType(string kind): string {
+    if (kind == "void") {
+        return "void"
+    }
+    if (kind == "int" || kind == "handle") {
+        return "int64_t"
+    }
+    if (kind == "float") {
+        return "double"
+    }
+    if (kind == "bool") {
+        return "uint8_t"
+    }
+    return "void *"
+}
+
+method cDefaultExpr(string kind): string {
+    if (kind == "float") {
+        return "0.0"
+    }
+    return "0"
+}
+
+method cArgToNv(string expr, string kind): string {
+    if (kind == "int") {
+        return "nv_int((long long)" + expr + ")"
+    }
+    if (kind == "float") {
+        return "nv_float(" + expr + ")"
+    }
+    if (kind == "bool") {
+        return "nv_bool(" + expr + " != 0)"
+    }
+    if (kind == "handle") {
+        return "nv_export_get(" + expr + ")"
+    }
+    if (kind == "str") {
+        return "nv_str(" + expr + " ? " + expr + " : \"\")"
+    }
+    return "nv_json_parse(nv_str(" + expr + " ? " + expr + " : \"null\"))"
+}
+
+method cNvToResult(string expr, string kind): string {
+    if (kind == "int") {
+        return "(int64_t)nv_as_int(" + expr + ")"
+    }
+    if (kind == "float") {
+        return "nv_as_double(" + expr + ")"
+    }
+    if (kind == "bool") {
+        return "(nv_truthy(" + expr + ") ? 1 : 0)"
+    }
+    if (kind == "handle") {
+        return "nv_export_retain(" + expr + ")"
+    }
+    if (kind == "str") {
+        return "nv_export_dup_str(" + expr + ")"
+    }
+    return "nv_export_dup_str(nv_json_stringify(" + expr + "))"
+}
+
+method isStrLikeKind(string kind): bool {
+    return kind == "str" || kind == "json"
+}
+
+method jniStrAcquireCode(array<object> params): string {
+    var out = []
+    var i = 0
+    while (i < params.length()) {
+        if (isStrLikeKind("" + params[i]["kind"])) {
+            out.append("    const char *s" + i + " = nv_jni_from_str(env, p" + i + ");" + nl())
+        }
+        i = i + 1
+    }
+    return joinParts(out)
+}
+
+method jniStrReleaseCode(array<object> params): string {
+    var out = []
+    var i = 0
+    while (i < params.length()) {
+        if (isStrLikeKind("" + params[i]["kind"])) {
+            out.append("    nv_jni_release_str(env, p" + i + ", s" + i + ");" + nl())
+        }
+        i = i + 1
+    }
+    return joinParts(out)
+}
+
+// Emits a single JNI wrapper function that acquires JNI strings outside the
+// runtime lock, calls the Novus C expression inside a setjmp trap, and throws
+// java.lang.RuntimeException on error.
+method emitJniWrapperC(string sym, array<object> params, bool hasSelf, string retKind, string callStmt): string {
+    var sigParams = ["NvJniEnv *env", "void *cls"]
+    if (hasSelf) { sigParams.append("int64_t self_h") }
+    var i = 0
+    while (i < params.length()) {
+        sigParams.append(jniParamType("" + params[i]["kind"]) + " p" + i)
+        i = i + 1
+    }
+    var out = []
+    out.append("NV_EXTERN_C NV_EXPORT " + jniReturnType(retKind) + " NV_JNICALL " + sym + "(" + sigParams.join(", ") + ") {" + nl())
+    out.append("    volatile char nv_sm = 0;" + nl() + "    jmp_buf nv_here;" + nl() + "    jmp_buf *nv_prev = nv_trap;" + nl())
+    if (retKind != "void") {
+        var holderType = cReturnType(retKind)
+        if (retKind == "bool") { holderType = "uint8_t" }
+        out.append("    " + holderType + " nv_out = " + cDefaultExpr(retKind) + ";" + nl())
+    }
+    out.append("    (void)env; (void)cls;" + nl())
+    out.append(jniStrAcquireCode(params))
+    out.append("    nv_export_enter(&nv_sm);" + nl() + "    nv_trap = &nv_here;" + nl())
+    out.append("    if (setjmp(nv_here) == 0) {" + nl() + callStmt + "    } else {" + nl() + "        nv_export_capture_err();" + nl())
+    if (retKind != "void") { out.append("        nv_out = " + cDefaultExpr(retKind) + ";" + nl()) }
+    out.append("    }" + nl() + "    nv_trap = nv_prev;" + nl() + "    nv_export_leave();" + nl())
+    out.append(jniStrReleaseCode(params))
+    out.append(emitJniReturnC(retKind) + "}" + nl() + nl())
+    return joinParts(out)
+}
+
+method emitJniReturnC(string retKind): string {
+    var out = []
+    if (isStrLikeKind(retKind)) {
+        out.append("    if (nv_export_err[0]) {" + nl())
+        out.append("        if (nv_out) { free(nv_out); }" + nl())
+        out.append("        nv_jni_throw(env, nv_export_err);" + nl())
+        out.append("        return 0;" + nl())
+        out.append("    }" + nl())
+        out.append("    {" + nl())
+        out.append("        void *nv_jres = nv_jni_to_str(env, nv_out ? nv_out : \"\");" + nl())
+        out.append("        if (nv_out) { free(nv_out); }" + nl())
+        out.append("        return nv_jres;" + nl())
+        out.append("    }" + nl())
+        return joinParts(out)
+    }
+    if (retKind == "void") {
+        out.append("    if (nv_export_err[0]) { nv_jni_throw(env, nv_export_err); }" + nl())
+        return joinParts(out)
+    }
+    out.append("    if (nv_export_err[0]) {" + nl())
+    out.append("        nv_jni_throw(env, nv_export_err);" + nl())
+    out.append("        return " + cDefaultExpr(retKind) + ";" + nl())
+    out.append("    }" + nl())
+    out.append("    return nv_out;" + nl())
+    return joinParts(out)
+}

@@ -1,0 +1,47 @@
+package bindings
+
+import codegen/emit
+
+// Generates safe Rust struct + impl + Drop bindings for exported Novus classes.
+
+method emitRustClass(map<string, object> cls, string prefix): string {
+    var clsName = "" + cls["name"]
+    var ctorParams = cls["ctorParams"]
+    var used = {"new": 1, "from_raw_handle": 1, "raw_handle": 1}
+    var out = []
+    out.append("pub struct " + clsName + " { handle: i64 }" + nl() + nl())
+    out.append("unsafe impl Send for " + clsName + " {}" + nl())
+    out.append("unsafe impl Sync for " + clsName + " {}" + nl() + nl())
+    out.append("impl " + clsName + " {" + nl())
+    out.append("    pub fn new(" + formatRustSafeParams(ctorParams, false) + ") -> Result<Self, String> {" + nl())
+    out.append(emitRustCallBody("        ", "" + cls["ctorCExport"], ctorParams, false, "handle", clsName))
+    out.append("    }" + nl() + nl())
+    out.append("    pub fn from_raw_handle(handle: i64) -> Self { Self { handle } }" + nl())
+    out.append("    pub fn raw_handle(&self) -> i64 { self.handle }" + nl() + nl())
+    for (fld in cls["fields"]) {
+        var fkind = "" + fld["kind"]
+        var fcls = "" + fld["cls"]
+        var getterName = uniqueSymbol(used, rustSafeIdent("get_" + fld["name"]))
+        out.append("    pub fn " + getterName + "(&self) -> " + rustSafeRetType(fkind, fcls) + " {" + nl())
+        out.append(emitRustCallBody("        ", "" + fld["getCExport"], [], true, fkind, fcls))
+        out.append("    }" + nl() + nl())
+        var setterName = uniqueSymbol(used, rustSafeIdent("set_" + fld["name"]))
+        var setParams = [{"name": "value", "kind": fkind, "cls": fcls}]
+        out.append("    pub fn " + setterName + "(" + formatRustSafeParams(setParams, true) + ") -> Result<(), String> {" + nl())
+        out.append(emitRustCallBody("        ", "" + fld["setCExport"], setParams, true, "void", ""))
+        out.append("    }" + nl() + nl())
+    }
+    for (meth in cls["methods"]) {
+        var mname = uniqueSymbol(used, rustSafeIdent("" + meth["name"]))
+        var mparams = meth["params"]
+        out.append("    pub fn " + mname + "(" + formatRustSafeParams(mparams, true) + ") -> " + rustSafeRetType("" + meth["retKind"], "" + meth["retCls"]) + " {" + nl())
+        out.append(emitRustCallBody("        ", "" + meth["cExport"], mparams, true, "" + meth["retKind"], "" + meth["retCls"]))
+        out.append("    }" + nl() + nl())
+    }
+    out.append("}" + nl() + nl())
+    out.append("impl Drop for " + clsName + " {" + nl())
+    out.append("    fn drop(&mut self) {" + nl())
+    out.append("        if self.handle != 0 { unsafe { " + prefix + "_release(self.handle) }; self.handle = 0; }" + nl())
+    out.append("    }" + nl() + "}" + nl() + nl())
+    return joinParts(out)
+}

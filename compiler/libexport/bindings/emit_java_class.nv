@@ -1,0 +1,54 @@
+package bindings
+
+import codegen/emit
+
+// Generates inner Java AutoCloseable class wrappers for exported Novus classes.
+
+method emitJavaClass(map<string, object> cls): string {
+    var clsName = "" + cls["name"]
+    var ctorParams = cls["ctorParams"]
+    var cpInfo = formatJavaPubParams(ctorParams)
+    var used = {"rawHandle()": 1, "close()": 1}
+    var out = []
+    out.append("    public static final class " + clsName + " implements AutoCloseable {" + nl())
+    out.append("        private long handle;" + nl() + nl())
+    out.append("        public " + clsName + "(" + cpInfo["sig"] + ") {" + nl())
+    out.append("            this.handle = " + cls["ctorJniNative"] + "(" + formatJavaForwardArgs(ctorParams, cpInfo["names"], false) + ");" + nl())
+    out.append("        }" + nl() + nl())
+    out.append("        " + clsName + "(RawHandle raw) { this.handle = raw.id; }" + nl() + nl())
+    out.append("        public long rawHandle() { return this.handle; }" + nl() + nl())
+    for (fld in cls["fields"]) {
+        var fkind = "" + fld["kind"]
+        var fcls = "" + fld["cls"]
+        var pascal = toPascalCase("" + fld["name"])
+        var getName = uniqueJavaName(used, "get" + pascal, [])
+        out.append("        public " + javaPublicType(fkind, fcls) + " " + getName + "() {" + nl())
+        out.append(emitJavaWrapperBody("            ", "" + fld["getJniNative"], [], [], true, fkind, fcls))
+        out.append("        }" + nl() + nl())
+        var setParams = [{"name": "value", "kind": fkind, "cls": fcls}]
+        var spInfo = formatJavaPubParams(setParams)
+        var setName = uniqueJavaName(used, "set" + pascal, setParams)
+        out.append("        public void " + setName + "(" + spInfo["sig"] + ") {" + nl())
+        out.append(emitJavaWrapperBody("            ", "" + fld["setJniNative"], setParams, spInfo["names"], true, "void", ""))
+        out.append("        }" + nl() + nl())
+    }
+    for (meth in cls["methods"]) {
+        var mparams = meth["params"]
+        var mpInfo = formatJavaPubParams(mparams)
+        var jname = uniqueJavaName(used, javaSafeIdent("" + meth["name"]), mparams)
+        var retType = javaPublicType("" + meth["retKind"], "" + meth["retCls"])
+        out.append("        public " + retType + " " + jname + "(" + mpInfo["sig"] + ") {" + nl())
+        out.append(emitJavaWrapperBody("            ", "" + meth["jniNative"], mparams, mpInfo["names"], true, "" + meth["retKind"], "" + meth["retCls"]))
+        out.append("        }" + nl() + nl())
+    }
+    out.append("        @Override" + nl())
+    out.append("        public void close() {" + nl())
+    out.append("            if (this.handle != 0L) {" + nl())
+    out.append("                long h = this.handle;" + nl())
+    out.append("                this.handle = 0L;" + nl())
+    out.append("                nvRelease(h);" + nl())
+    out.append("            }" + nl())
+    out.append("        }" + nl())
+    out.append("    }" + nl() + nl())
+    return joinParts(out)
+}

@@ -1,0 +1,195 @@
+package bindings
+
+// Identifier sanitization and language-specific naming helpers for
+// C-ABI, JNI, Rust, and Java library bindings.
+
+final RUST_KEYWORDS = [
+    "as", "async", "await", "break", "const", "continue", "crate", "dyn",
+    "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in",
+    "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return",
+    "self", "Self", "static", "struct", "super", "trait", "true", "type",
+    "unsafe", "use", "where", "while", "abstract", "become", "box", "do",
+    "final", "macro", "override", "priv", "try", "typeof", "unsized",
+    "virtual", "yield"
+]
+
+final JAVA_KEYWORDS = [
+    "abstract", "assert", "boolean", "break", "byte", "case", "catch",
+    "char", "class", "const", "continue", "default", "do", "double", "else",
+    "enum", "extends", "final", "finally", "float", "for", "goto", "if",
+    "implements", "import", "instanceof", "int", "interface", "long",
+    "native", "new", "package", "private", "protected", "public", "return",
+    "short", "static", "strictfp", "super", "switch", "synchronized",
+    "this", "throw", "throws", "transient", "try", "void", "volatile",
+    "while", "true", "false", "null", "var", "record", "sealed", "permits"
+]
+
+method isAlphaChar(string ch): bool {
+    return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z")
+}
+
+method isUpperChar(string ch): bool {
+    return ch >= "A" && ch <= "Z"
+}
+
+method isDigitChar(string ch): bool {
+    return ch >= "0" && ch <= "9"
+}
+
+method isIdentChar(string ch): bool {
+    return isAlphaChar(ch) || isDigitChar(ch) || ch == "_"
+}
+
+method uniqueSymbol(map<string, integer> used, string base): string {
+    if (used.has(base) == false) {
+        used[base] = 1
+        return base
+    }
+    var count = used[base] + 1
+    used[base] = count
+    return base + "_" + count
+}
+
+// Sanitizes a library name into a lowercase C identifier (e.g. "my-lib" -> "my_lib").
+method sanitizeLibName(string raw): string {
+    var lowered = raw.toLower()
+    var out = ""
+    var i = 0
+    while (i < lowered.length()) {
+        var ch = lowered.charAt(i)
+        if (isIdentChar(ch)) {
+            out = out + ch
+        } else {
+            out = out + "_"
+        }
+        i = i + 1
+    }
+    while (out.startsWith("_")) {
+        out = out.substring(1, out.length())
+    }
+    while (out.endsWith("_")) {
+        out = out.substring(0, out.length() - 1)
+    }
+    if (out == "") {
+        return "novus_lib"
+    }
+    if (isDigitChar(out.charAt(0))) {
+        return "lib_" + out
+    }
+    return out
+}
+
+// Converts snake_case, kebab-case, or dotted names into PascalCase.
+method toPascalCase(string name): string {
+    var out = ""
+    var upperNext = true
+    var i = 0
+    while (i < name.length()) {
+        var ch = name.charAt(i)
+        if (isAlphaChar(ch) == false && isDigitChar(ch) == false) {
+            upperNext = true
+            i = i + 1
+            continue
+        }
+        if (upperNext) {
+            out = out + ch.toUpper()
+            upperNext = false
+        } else {
+            out = out + ch
+        }
+        i = i + 1
+    }
+    if (out == "") {
+        return "NovusLib"
+    }
+    if (isDigitChar(out.charAt(0))) {
+        return "Lib" + out
+    }
+    return out
+}
+
+// Converts camelCase or dotted names into idiomatic Rust snake_case.
+method toSnakeCase(string name): string {
+    var clean = name.replace(".", "_").replace("-", "_")
+    var out = ""
+    var i = 0
+    while (i < clean.length()) {
+        var ch = clean.charAt(i)
+        if (isUpperChar(ch)) {
+            if (i > 0 && clean.charAt(i - 1) != "_" && isUpperChar(clean.charAt(i - 1)) == false) {
+                out = out + "_"
+            }
+            out = out + ch.toLower()
+        } else if (isIdentChar(ch)) {
+            out = out + ch
+        } else {
+            out = out + "_"
+        }
+        i = i + 1
+    }
+    if (out == "") { return "value" }
+    if (isDigitChar(out.charAt(0))) { return "v_" + out }
+    return out
+}
+
+// Converts dotted or snake_case names into idiomatic Java camelCase.
+method toCamelCase(string name): string {
+    var out = ""
+    for (part in name.replace(".", "_").replace("-", "_").split("_")) {
+        if (part == "") { continue }
+        if (out == "") {
+            out = part.charAt(0).toLower() + part.substring(1, part.length())
+        } else {
+            out = out + part.charAt(0).toUpper() + part.substring(1, part.length())
+        }
+    }
+    if (out == "") { return "value" }
+    if (isDigitChar(out.charAt(0))) { return "v" + out }
+    return out
+}
+
+method rustSafeIdent(string name): string {
+    var snake = toSnakeCase(name)
+    if (RUST_KEYWORDS.contains(snake)) { return "nv_" + snake }
+    return snake
+}
+
+method javaSafeIdent(string name): string {
+    var camel = toCamelCase(name)
+    if (JAVA_KEYWORDS.contains(camel)) { return camel + "_" }
+    return camel
+}
+
+method cSafeIdent(string name): string {
+    var out = ""
+    var i = 0
+    while (i < name.length()) {
+        var ch = name.charAt(i)
+        if (isIdentChar(ch)) { out = out + ch } else { out = out + "_" }
+        i = i + 1
+    }
+    if (out == "") { return "fn" }
+    if (isDigitChar(out.charAt(0))) { return "n_" + out }
+    return out
+}
+
+// JNI short symbol mangling: '_' -> '_1', '.' -> '_'.
+method jniMangle(string text): string {
+    var out = ""
+    var i = 0
+    while (i < text.length()) {
+        var ch = text.charAt(i)
+        if (ch == "_") { out = out + "_1" }
+        else if (ch == ".") { out = out + "_" }
+        else { out = out + ch }
+        i = i + 1
+    }
+    return out
+}
+
+// Full JNI C export name: Java_<pkg>_<Class>_<nativeName>.
+method jniMethodSymbol(string javaPkg, string javaClass, string nativeName): string {
+    var fq = javaClass
+    if (javaPkg != "") { fq = javaPkg + "." + javaClass }
+    return "Java_" + jniMangle(fq) + "_" + jniMangle(nativeName)
+}

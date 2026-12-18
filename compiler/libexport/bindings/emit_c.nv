@@ -1,0 +1,172 @@
+package bindings
+
+import codegen/emit
+
+// Generates the C-ABI + JNI wrapper bridge appended to the library's C unit.
+
+method emitExportBridgeC(map<string, object> model, map<string, string> cfg): string {
+    var prefix = cfg["name"]
+    var javaPkg = cfg["javaPkg"]
+    var javaClass = cfg["javaClass"]
+    var includeJni = cfg["langJava"] == "1"
+    var out = [emitExportRuntimeC(prefix, javaPkg, javaClass, includeJni)]
+
+    for (fn in model["functions"]) {
+        out.append(emitFuncBridgeC(fn, javaPkg, javaClass, includeJni))
+    }
+    for (cls in model["classes"]) {
+        out.append(emitClassBridgeC(cls, javaPkg, javaClass, includeJni))
+    }
+    return joinParts(out)
+}
+
+method cParamRef(integer idx, string kind, bool isJni): string {
+    if (isJni && isStrLikeKind(kind)) {
+        return "s" + idx
+    }
+    return "p" + idx
+}
+
+method emitCWrapper(string sym, array<object> params, bool hasSelf, string retKind, string callStmt): string {
+    var sigParams = []
+    if (hasSelf) {
+        sigParams.append("int64_t self_h")
+    }
+    var i = 0
+    while (i < params.length()) {
+        sigParams.append(cParamType("" + params[i]["kind"]) + " p" + i)
+        i = i + 1
+    }
+    var sigList = "void"
+    if (sigParams.length() > 0) {
+        sigList = sigParams.join(", ")
+    }
+    var out = []
+    out.append("NV_EXTERN_C NV_EXPORT " + cReturnType(retKind) + " " + sym + "(" + sigList + ") {" + nl())
+    out.append("    volatile char nv_sm = 0;" + nl())
+    out.append("    jmp_buf nv_here;" + nl())
+    out.append("    jmp_buf *nv_prev = nv_trap;" + nl())
+    if (retKind != "void") {
+        out.append("    " + cReturnType(retKind) + " nv_out = " + cDefaultExpr(retKind) + ";" + nl())
+    }
+    out.append("    nv_export_enter(&nv_sm);" + nl())
+    out.append("    nv_trap = &nv_here;" + nl())
+    out.append("    if (setjmp(nv_here) == 0) {" + nl())
+    out.append(callStmt)
+    out.append("    } else {" + nl())
+    out.append("        nv_export_capture_err();" + nl())
+    if (retKind != "void") {
+        out.append("        nv_out = " + cDefaultExpr(retKind) + ";" + nl())
+    }
+    out.append("    }" + nl())
+    out.append("    nv_trap = nv_prev;" + nl())
+    out.append("    nv_export_leave();" + nl())
+    if (retKind != "void") {
+        out.append("    return nv_out;" + nl())
+    }
+    out.append("}" + nl() + nl())
+    return joinParts(out)
+}
+
+method buildFuncCallBody(map<string, object> fn, bool isJni): string {
+    var params = fn["params"]
+    var target = "" + fn["cTarget"]
+    var retKind = "" + fn["retKind"]
+    var args = []
+    var i = 0
+    while (i < params.length()) {
+        var kind = "" + params[i]["kind"]
+        args.append(cArgToNv(cParamRef(i, kind, isJni), kind))
+        i = i + 1
+    }
+    var callExpr = target + "(" + args.join(", ") + ")"
+    if (retKind == "void") {
+        return "        " + callExpr + ";" + nl()
+    }
+    return "        nv nv_res = " + callExpr + ";" + nl() + "        nv_out = " + cNvToResult("nv_res", retKind) + ";" + nl()
+}
+
+method emitFuncBridgeC(map<string, object> fn, string javaPkg, string javaClass, bool includeJni): string {
+    var params = fn["params"]
+    var retKind = "" + fn["retKind"]
+    var out = emitCWrapper("" + fn["cExport"], params, false, retKind, buildFuncCallBody(fn, false))
+    if (includeJni) {
+        var sym = jniMethodSymbol(javaPkg, javaClass, "" + fn["jniNative"])
+        out = out + emitJniWrapperC(sym, params, false, retKind, buildFuncCallBody(fn, true))
+    }
+    return out
+}
+
+method buildArgsArrayBody(array<object> params, bool isJni): string {
+    if (params.length() == 0) {
+        return ""
+    }
+    var out = "        nv nv_args[" + params.length() + "];" + nl()
+    var i = 0
+    while (i < params.length()) {
+        var kind = "" + params[i]["kind"]
+        out = out + "        nv_args[" + i + "] = " + cArgToNv(cParamRef(i, kind, isJni), kind) + ";" + nl()
+        i = i + 1
+    }
+    return out
+}
+
+method buildCtorCallBody(string clsName, array<object> params, bool isJni): string {
+    var prep = buildArgsArrayBody(params, isJni)
+    var argsPtr = "0"
+    if (params.length() > 0) {
+        argsPtr = "nv_args"
+    }
+    return prep + "        nv nv_res = nv_construct_args(" + cstr(clsName) + ", " + argsPtr + ", " + params.length() + ");" + nl() + "        nv_out = nv_export_retain(nv_res);" + nl()
+}
+
+method buildMethodCallBody(map<string, object> meth, bool isJni): string {
+    var params = meth["params"]
+    var retKind = "" + meth["retKind"]
+    var prep = "        nv nv_self = nv_export_get(self_h);" + nl() + buildArgsArrayBody(params, isJni)
+    var argsPtr = "0"
+    if (params.length() > 0) {
+        argsPtr = "nv_args"
+    }
+    var callExpr = "nv_invoke_args(nv_self, " + cstr("" + meth["name"]) + ", " + argsPtr + ", " + params.length() + ")"
+    if (retKind == "void") {
+        return prep + "        (void)" + callExpr + ";" + nl()
+    }
+    return prep + "        nv nv_res = " + callExpr + ";" + nl() + "        nv_out = " + cNvToResult("nv_res", retKind) + ";" + nl()
+}
+
+method emitClassBridgeC(map<string, object> cls, string javaPkg, string javaClass, bool includeJni): string {
+    var clsName = "" + cls["name"]
+    var ctorParams = cls["ctorParams"]
+    var out = []
+    out.append(emitCWrapper("" + cls["ctorCExport"], ctorParams, false, "handle", buildCtorCallBody(clsName, ctorParams, false)))
+    if (includeJni) {
+        var ctorSym = jniMethodSymbol(javaPkg, javaClass, "" + cls["ctorJniNative"])
+        out.append(emitJniWrapperC(ctorSym, ctorParams, false, "handle", buildCtorCallBody(clsName, ctorParams, true)))
+    }
+    for (fld in cls["fields"]) {
+        var fname = "" + fld["name"]
+        var fkind = "" + fld["kind"]
+        var getBody = "        nv nv_self = nv_export_get(self_h);" + nl() + "        nv nv_res = nv_invoke0(nv_self, " + cstr(fname) + ");" + nl() + "        nv_out = " + cNvToResult("nv_res", fkind) + ";" + nl()
+        out.append(emitCWrapper("" + fld["getCExport"], [], true, fkind, getBody))
+        if (includeJni) {
+            out.append(emitJniWrapperC(jniMethodSymbol(javaPkg, javaClass, "" + fld["getJniNative"]), [], true, fkind, getBody))
+        }
+        var setParams = [{"name": "value", "kind": fkind}]
+        var setBodyC = "        nv nv_self = nv_export_get(self_h);" + nl() + "        (void)nv_invoke1(nv_self, " + cstr(fname) + ", " + cArgToNv("p0", fkind) + ");" + nl()
+        out.append(emitCWrapper("" + fld["setCExport"], setParams, true, "void", setBodyC))
+        if (includeJni) {
+            var setBodyJ = "        nv nv_self = nv_export_get(self_h);" + nl() + "        (void)nv_invoke1(nv_self, " + cstr(fname) + ", " + cArgToNv(cParamRef(0, fkind, true), fkind) + ");" + nl()
+            out.append(emitJniWrapperC(jniMethodSymbol(javaPkg, javaClass, "" + fld["setJniNative"]), setParams, true, "void", setBodyJ))
+        }
+    }
+    for (meth in cls["methods"]) {
+        var mparams = meth["params"]
+        var retKind = "" + meth["retKind"]
+        out.append(emitCWrapper("" + meth["cExport"], mparams, true, retKind, buildMethodCallBody(meth, false)))
+        if (includeJni) {
+            out.append(emitJniWrapperC(jniMethodSymbol(javaPkg, javaClass, "" + meth["jniNative"]), mparams, true, retKind, buildMethodCallBody(meth, true)))
+        }
+    }
+    return joinParts(out)
+}

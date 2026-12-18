@@ -1,0 +1,188 @@
+package libexport
+
+import ast
+import codegen
+import codegen/emit
+import codegen/index
+import libexport/bindings
+import parser
+
+// Inspects parsed program declarations and builds the export table of
+// top-level functions, concrete classes, constructors, fields, and methods.
+
+method collectExports(array<string> decls, map<string, string> cfg): map<string, object> {
+    var prog = {}
+    indexProgram(decls, prog)
+    var exportAll = cfg["exportAll"] == "1"
+    var exportStd = cfg["exportStd"] == "1"
+    var prefix = cfg["name"]
+
+    var classSet = {}
+    var classOrder = []
+    var funcNodes = []
+    var seenVariants = {}
+
+    for (decl in decls) {
+        var head = nodeHead(decl)
+        if (head == "method") {
+            var fnName = methodName(decl)
+            var arity = arityOf(decl)
+            var variant = 0
+            if (isNativeMethod(decl) == false) {
+                variant = nextExportVariant(seenVariants, fnName + "/" + arity)
+            }
+            if (shouldExportMethod(decl, fnName, prog, exportAll, exportStd)) {
+                funcNodes.append({"node": decl, "variant": variant})
+            }
+            continue
+        }
+        if (head == "class") {
+            var clsName = nodeChild(decl, 1)
+            if (shouldExportClass(decl, clsName, prog, exportAll, exportStd)) {
+                noteExportClass(clsName, prog, classSet, classOrder)
+            }
+        }
+    }
+
+    discoverReferencedClasses(funcNodes, prog, classSet, classOrder)
+
+    var usedCSyms = {}
+    var usedJniSyms = {}
+    var functions = []
+    for (entry in funcNodes) {
+        functions.append(buildFuncExport(entry["node"], entry["variant"], prog, classSet, prefix, usedCSyms, usedJniSyms))
+    }
+
+    var classes = []
+    for (clsName in classOrder) {
+        classes.append(buildClassExport(clsName, prog, classSet, prefix, usedCSyms, usedJniSyms))
+    }
+
+    return {"functions": functions, "classes": classes, "classSet": classSet}
+}
+
+method nextExportVariant(map<string, integer> seen, string key): integer {
+    var idx = 0
+    if (seen.has(key)) {
+        idx = seen[key]
+    }
+    seen[key] = idx + 1
+    return idx
+}
+
+method shouldExportMethod(string decl, string fnName, map<string, string> prog, bool exportAll, bool exportStd): bool {
+    if (fnName == "main") {
+        return false
+    }
+    if (isNativeMethod(decl)) {
+        if (exportStd == false || nodeCount(nodeChild(decl, 5)) > 2) {
+            return false
+        }
+    }
+    var pkg = packageOf(fnName)
+    if (pkg == "") {
+        return true
+    }
+    if (prog.has("userpkg:" + pkg)) {
+        return exportAll
+    }
+    return exportStd
+}
+
+method shouldExportClass(string decl, string clsName, map<string, string> prog, bool exportAll, bool exportStd): bool {
+    if (classIsAbstract(decl)) {
+        return false
+    }
+    var pkg = classPackage(prog, clsName)
+    if (pkg == "") {
+        return true
+    }
+    if (prog.has("userpkg:" + pkg)) {
+        return exportAll
+    }
+    return exportStd
+}
+
+method noteExportClass(string clsName, map<string, string> prog, map<string, bool> classSet, array<string> classOrder) {
+    if (clsName == "" || classSet.has(clsName)) {
+        return
+    }
+    if (prog.has("class:" + clsName) == false) {
+        return
+    }
+    if (classIsAbstract(prog["class:" + clsName])) {
+        return
+    }
+    classSet[clsName] = true
+    classOrder.append(clsName)
+}
+
+// Fixed-point discovery: any concrete Novus class referenced in an exported
+// signature (e.g. `Tensor` from `std/tensor`) is exported automatically.
+method discoverReferencedClasses(array<object> funcNodes, map<string, string> prog, map<string, bool> classSet, array<string> classOrder) {
+    for (entry in funcNodes) {
+        noteMethodClasses(entry["node"], prog, classSet, classOrder)
+    }
+    var idx = 0
+    while (idx < classOrder.length()) {
+        var node = prog["class:" + classOrder[idx]]
+        var ctor = classCtor(node)
+        if (nodeHead(ctor) == "ctor") {
+            noteParamsClasses(nodeChild(ctor, 1), prog, classSet, classOrder)
+        }
+        var fields = classFields(node)
+        var i = 1
+        while (i < nodeCount(fields)) {
+            noteExportClass(normType(nodeChild(nodeChild(fields, i), 1)), prog, classSet, classOrder)
+            i = i + 1
+        }
+        var methods = classMethods(node)
+        i = 1
+        while (i < nodeCount(methods)) {
+            var meth = nodeChild(methods, i)
+            if (isAbstractMethod(meth) == false) {
+                noteMethodClasses(meth, prog, classSet, classOrder)
+            }
+            i = i + 1
+        }
+        idx = idx + 1
+    }
+}
+
+method noteMethodClasses(string meth, map<string, string> prog, map<string, bool> classSet, array<string> classOrder) {
+    noteExportClass(normType(methodRet(meth)), prog, classSet, classOrder)
+    noteParamsClasses(paramsNode(meth), prog, classSet, classOrder)
+}
+
+method noteParamsClasses(string params, map<string, string> prog, map<string, bool> classSet, array<string> classOrder) {
+    var i = 1
+    while (i < nodeCount(params)) {
+        noteExportClass(normType(nodeChild(nodeChild(params, i), 1)), prog, classSet, classOrder)
+        i = i + 1
+    }
+}
+
+method buildFuncExport(string decl, integer variant, map<string, string> prog, map<string, bool> classSet, string prefix, map<string, integer> usedCSyms, map<string, integer> usedJniSyms): map<string, object> {
+    var fnName = methodName(decl)
+    var arity = arityOf(decl)
+    var variants = parseInt(prog["func:" + fnName + "/" + arity])
+    var isNative = isNativeMethod(decl)
+    var cTarget = funcCName(fnName, arity, variant, variants)
+    if (isNative) {
+        cTarget = sexpUnescape(nodeChild(nodeChild(decl, 5), 1))
+    }
+    var baseName = cSafeIdent(fnName)
+    var retInfo = classifyType(methodRet(decl), classSet, true)
+    return {
+        "name": fnName,
+        "cExport": uniqueSymbol(usedCSyms, prefix + "_" + baseName),
+        "jniNative": uniqueSymbol(usedJniSyms, "nvFn_" + baseName),
+        "cTarget": cTarget,
+        "isNative": isNative,
+        "arity": arity,
+        "params": collectParams(paramsNode(decl), classSet),
+        "retKind": retInfo["kind"],
+        "retCls": retInfo["cls"],
+        "retRawType": normType(methodRet(decl))
+    }
+}

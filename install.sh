@@ -179,22 +179,31 @@ detect_target() {
     esac
 }
 
-resolve_latest_tag() {
-    if [ -n "$VERSION" ]; then
-        printf '%s' "$VERSION"
-        return
-    fi
-    # Releases API returns newest release including pre-releases.
-    body="$(http_get "https://api.github.com/repos/$REPO/releases?per_page=1" 2>/dev/null || true)"
-    tag="$(printf '%s' "$body" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+resolve_latest_tag_with_prefix() {
+    prefix="$1"
+    # Releases API returns newest releases including pre-releases; split fields so sed matches the first entry.
+    body="$(http_get "https://api.github.com/repos/$REPO/releases?per_page=30" 2>/dev/null || true)"
+    tag="$(printf '%s' "$body" | tr ',' '\n' | sed -n "s/.*\"tag_name\"[[:space:]]*:[[:space:]]*\"\(${prefix}[^\"]*\)\".*/\1/p" | head -n 1)"
     if [ -n "$tag" ]; then
         printf '%s' "$tag"
         return
     fi
     # Fallback: parse tags API if releases API returned nothing.
-    body="$(http_get "https://api.github.com/repos/$REPO/tags?per_page=1" 2>/dev/null || true)"
-    tag="$(printf '%s' "$body" | sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+    body="$(http_get "https://api.github.com/repos/$REPO/tags?per_page=30" 2>/dev/null || true)"
+    tag="$(printf '%s' "$body" | tr ',' '\n' | sed -n "s/.*\"name\"[[:space:]]*:[[:space:]]*\"\(${prefix}[^\"]*\)\".*/\1/p" | head -n 1)"
     printf '%s' "$tag"
+}
+
+resolve_latest_tag() {
+    if [ -n "$VERSION" ]; then
+        printf '%s' "$VERSION"
+        return
+    fi
+    resolve_latest_tag_with_prefix "v"
+}
+
+resolve_latest_lsp_tag() {
+    resolve_latest_tag_with_prefix "lsp-v"
 }
 
 install_binary() {
@@ -248,7 +257,6 @@ install_from_release() {
     esac
     base_url="https://github.com/$REPO/releases/download/$tag"
     novusc_url="$base_url/novusc-$target"
-    lsp_url="$base_url/novus-lsp-$target"
 
     say "Downloading novusc ($tag, $target) ..."
     if ! http_download "$novusc_url" "$TMP_DIR/novusc$ext" 2>/dev/null; then
@@ -267,11 +275,18 @@ install_from_release() {
     install_binary "$TMP_DIR/novusc$ext" "novusc$ext"
 
     if [ "$NO_LSP" != "1" ]; then
-        say "Downloading novus-lsp ($tag, $target) ..."
+        lsp_tag="$(resolve_latest_lsp_tag)"
+        if [ -z "$lsp_tag" ]; then
+            lsp_tag="$tag"
+        fi
+        lsp_url="https://github.com/$REPO/releases/download/$lsp_tag/novus-lsp-$target"
+        say "Downloading novus-lsp ($lsp_tag, $target) ..."
         if http_download "$lsp_url" "$TMP_DIR/novus-lsp$ext" 2>/dev/null; then
             install_binary "$TMP_DIR/novus-lsp$ext" "novus-lsp$ext"
+        elif [ "$lsp_tag" != "$tag" ] && http_download "$base_url/novus-lsp-$target" "$TMP_DIR/novus-lsp$ext" 2>/dev/null; then
+            install_binary "$TMP_DIR/novus-lsp$ext" "novus-lsp$ext"
         else
-            warn "novus-lsp-$target was not attached to release $tag (skipped)"
+            warn "novus-lsp-$target was not attached to release $lsp_tag (skipped)"
         fi
     fi
 }

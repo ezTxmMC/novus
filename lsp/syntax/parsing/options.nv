@@ -162,8 +162,10 @@ method parsingStartsExternBlock(ParsingCursor cursor, integer at, Token token): 
 
 method parsingSkipExternBlock(ParsingCursor cursor, SourceFile file) {
     cursor.pos = cursor.pos + 2
+    var alias = ""
     if (cursor.current().kind == TokenKind.Ident) {
-        parsingRecordNativeAlias(file, cursor.current().text)
+        alias = cursor.current().text
+        parsingRecordNativeAlias(file, alias)
         cursor.advance()
     }
     if (cursor.punctAt(cursor.pos, "{") == false) {
@@ -171,6 +173,9 @@ method parsingSkipExternBlock(ParsingCursor cursor, SourceFile file) {
     }
     var depth = 0
     while (cursor.atEnd() == false) {
+        if (depth == 1) {
+            parsingCollectExternMember(cursor, file, alias)
+        }
         if (cursor.punctAt(cursor.pos, "{")) {
             depth = depth + 1
         }

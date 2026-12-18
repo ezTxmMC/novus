@@ -1,0 +1,131 @@
+package native
+
+import base/maybe
+import base/platform
+import os
+import path
+import syntax/outline
+
+// Cached BFS header loader and query entry points for Completion,
+// Hover, and Signature Help on native C/C++/HIP import aliases.
+
+private final NATIVE_MAX_DEPTH = 2
+private final NATIVE_MAX_HEADERS = 48
+private final NATIVE_MAX_FILE_BYTES = 1200000
+
+method nativeLoadHeaderFile(string filePath): NativeParsedHeader {
+    if (filePath == "" || os.isFile(filePath) == false) {
+        return nothing()
+    }
+    var size = os.fileSize(filePath)
+    if (size <= 0 || size > NATIVE_MAX_FILE_BYTES) {
+        return nothing()
+    }
+    var modified = os.modifiedMillis(filePath)
+    var cached = nativeCacheGet(filePath, modified)
+    if (isSome(cached)) {
+        return cached
+    }
+    var parsed = nativeScanHeaderText(readTextFile(filePath), filePath, modified)
+    nativeCachePut(filePath, parsed)
+    return parsed
+}
+
+method nativeShouldFollow(string resolved, string rootDir): bool {
+    if (resolved == "" || resolved.contains("/nvidia_detail/")) {
+        return false
+    }
+    if (rootDir == "") {
+        return true
+    }
+    return resolved.startsWith(rootDir + "/")
+}
+
+method nativeCollectBfs(string rootHeader, array<string> searchDirs, array<NativeSymbol> out, map<string, bool> seen) {
+    var rootDir = path.dirname(rootHeader)
+    var queuePaths = [rootHeader]
+    var queueDepths = [0]
+    var visited = {}
+    var head = 0
+    while (head < queuePaths.length() && visited.length() < NATIVE_MAX_HEADERS) {
+        var currentPath = queuePaths[head]
+        var depth = queueDepths[head]
+        head = head + 1
+        if (visited.has(currentPath)) {
+            continue
+        }
+        visited[currentPath] = true
+        var parsed = nativeLoadHeaderFile(currentPath)
+        if (isNone(parsed)) {
+            continue
+        }
+        for (sym in parsed.symbols) {
+            if (seen.has(sym.name) == false) {
+                seen[sym.name] = true
+                out.append(sym)
+            }
+        }
+        if (depth >= NATIVE_MAX_DEPTH) {
+            continue
+        }
+        var currentDir = path.dirname(currentPath)
+        var deferred = []
+        for (inc in parsed.includes) {
+            var resolved = nativeResolveHeader(inc, currentDir, searchDirs)
+            if (nativeShouldFollow(resolved, rootDir) && visited.has(resolved) == false) {
+                if (resolved.contains("_detail/")) {
+                    deferred.append(resolved)
+                    continue
+                }
+                queuePaths.append(resolved)
+                queueDepths.append(depth + 1)
+            }
+        }
+        for (detailPath in deferred) {
+            queuePaths.append(detailPath)
+            queueDepths.append(depth + 1)
+        }
+    }
+}
+
+method nativeImportNamed(SourceFile syntax, string alias): OutlineNativeImport {
+    for (imp in syntax.nativeImports) {
+        if (imp.alias == alias) {
+            return imp
+        }
+    }
+    return nothing()
+}
+
+method nativeSymbolsForAlias(SourceFile syntax, string sourceFile, string alias): array<NativeSymbol> {
+    var out = []
+    var seen = {}
+    for (member in syntax.nativeMembers) {
+        if ((member.alias == alias || member.alias == "") && seen.has(member.name) == false) {
+            seen[member.name] = true
+            out.append(NativeSymbol(member.name, member.kind, member.signature, member.params, member.returnType, sourceFile))
+        }
+    }
+    for (imp in syntax.nativeImports) {
+        if (imp.alias != alias) {
+            continue
+        }
+        var searchDirs = nativeSearchDirs(imp, sourceFile)
+        var sourceDir = ""
+        if (sourceFile != "") { sourceDir = path.dirname(sourceFile) }
+        var resolved = nativeResolveHeader(imp.header, sourceDir, searchDirs)
+        if (resolved != "") {
+            nativeCollectBfs(resolved, searchDirs, out, seen)
+        }
+    }
+    return out
+}
+
+method nativeFindSymbol(SourceFile syntax, string sourceFile, string alias, string name): NativeSymbol {
+    for (sym in nativeSymbolsForAlias(syntax, sourceFile, alias)) {
+        if (sym.name == name) {
+            return sym
+        }
+    }
+    return nothing()
+}

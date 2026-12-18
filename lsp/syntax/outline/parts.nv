@@ -43,3 +43,39 @@ define class Local {
         this.scope = scope
     }
 }
+
+define class OutlineNativeImport {
+    string lang
+    string header
+    string alias
+    string ns
+    array<string> includes
+    Span span
+
+    construct(string lang, string header, string alias, string ns, array<string> includes, Span span) {
+        this.lang = lang
+        this.header = header
+        this.alias = alias
+        this.ns = ns
+        this.includes = includes
+        this.span = span
+    }
+}
+
+define class OutlineNativeMember {
+    string alias
+    string name
+    string kind
+    string signature
+    array<string> params
+    string returnType
+
+    construct(string alias, string name, string kind, string signature, array<string> params, string returnType) {
+        this.alias = alias
+        this.name = name
+        this.kind = kind
+        this.signature = signature
+        this.params = params
+        this.returnType = returnType
+    }
+}

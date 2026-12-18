@@ -1,0 +1,64 @@
+package native
+
+import base/maybe
+
+// Data types and in-memory mtime cache for scanned C/C++/HIP header symbols.
+
+private final NATIVE_KIND_FUNCTION = "function"
+private final NATIVE_KIND_ENUM = "enum"
+private final NATIVE_KIND_CONSTANT = "constant"
+
+define class NativeSymbol {
+    string name
+    string kind
+    string signature
+    array<string> params
+    string returnType
+    string headerPath
+
+    construct(string name, string kind, string signature, array<string> params, string returnType, string headerPath) {
+        this.name = name
+        this.kind = kind
+        this.signature = signature
+        this.params = params
+        this.returnType = returnType
+        this.headerPath = headerPath
+    }
+
+    method isFunction(): bool {
+        return this.kind == NATIVE_KIND_FUNCTION
+    }
+
+    method isEnumMember(): bool {
+        return this.kind == NATIVE_KIND_ENUM
+    }
+}
+
+define class NativeParsedHeader {
+    integer modified
+    array<string> includes
+    array<NativeSymbol> symbols
+
+    construct(integer modified, array<string> includes, array<NativeSymbol> symbols) {
+        this.modified = modified
+        this.includes = includes
+        this.symbols = symbols
+    }
+}
+
+var nativeParsedCache = {}
+
+method nativeCacheGet(string filePath, integer modified): NativeParsedHeader {
+    if (nativeParsedCache.has(filePath) == false) {
+        return nothing()
+    }
+    var entry = nativeParsedCache[filePath]
+    if (entry.modified != modified) {
+        return nothing()
+    }
+    return entry
+}
+
+method nativeCachePut(string filePath, NativeParsedHeader entry) {
+    nativeParsedCache[filePath] = entry
+}

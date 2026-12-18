@@ -1,0 +1,10 @@
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":"@ROOTURI@","capabilities":{"textDocument":{"hover":{"contentFormat":["markdown","plaintext"]},"signatureHelp":{"signatureInformation":{"documentationFormat":["markdown"]}}}}}}
+{"jsonrpc":"2.0","method":"initialized","params":{}}
+{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"@ROOTURI@/main.nv","languageId":"novus","version":1,"text":"package main\n\nimport c \"demo_api.h\" as demo\n\nmethod main() {\n    var st = demo.demoInit(0)\n    var kind = demo.demoHostToDevice\n    var cp = demo.demoCopy(0, 0, 8, kind)\n    var ver = demo.DEMO_VERSION\n    println(st)\n    println(cp)\n    println(ver)\n}\n"}}}
+{"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":"@ROOTURI@/main.nv"},"position":{"line":5,"character":18}}}
+{"jsonrpc":"2.0","id":3,"method":"textDocument/hover","params":{"textDocument":{"uri":"@ROOTURI@/main.nv"},"position":{"line":7,"character":20}}}
+{"jsonrpc":"2.0","id":4,"method":"textDocument/hover","params":{"textDocument":{"uri":"@ROOTURI@/main.nv"},"position":{"line":6,"character":24}}}
+{"jsonrpc":"2.0","id":5,"method":"textDocument/hover","params":{"textDocument":{"uri":"@ROOTURI@/main.nv"},"position":{"line":2,"character":12}}}
+{"jsonrpc":"2.0","id":6,"method":"textDocument/signatureHelp","params":{"textDocument":{"uri":"@ROOTURI@/main.nv"},"position":{"line":7,"character":30}}}
+{"jsonrpc":"2.0","id":99,"method":"shutdown"}
+{"jsonrpc":"2.0","method":"exit"}

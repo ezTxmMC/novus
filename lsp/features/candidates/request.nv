@@ -2,8 +2,10 @@ package candidates
 
 import path
 import strings
+import base/model
 import base/text
 import projects/closure
+import projects/native
 import projects/workspace
 import semantics/semantic
 import syntax/outline
@@ -172,4 +174,18 @@ method candidatesSnippetScope(CompletionContext request): string {
         return ""
     }
     return CANDIDATES_SNIPPET_SCOPES.get(request.kind, "")
+}
+
+method candidatesNativeMembers(FileContext context, string alias): array<CompletionItem> {
+    var items = []
+    for (sym in nativeSymbolsForAlias(context.syntax, context.closureFile.filePath, alias)) {
+        var kind = CompletionKind.Constant
+        if (sym.isFunction()) { kind = CompletionKind.Function }
+        if (sym.isEnumMember()) { kind = CompletionKind.EnumMember }
+        var item = candidatesItem(sym.name, kind, sym.signature, CANDIDATES_BUCKET_MEMBER)
+        item.labelDescription = alias
+        if (sym.isFunction()) { candidatesApplyCall(item, sym.params.length(), sym.name) }
+        items.append(item)
+    }
+    return items
 }

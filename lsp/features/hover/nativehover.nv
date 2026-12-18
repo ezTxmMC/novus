@@ -1,0 +1,83 @@
+package hover
+
+import base/maybe
+import base/model
+import projects/native
+import projects/workspace
+import syntax/lexing
+import syntax/outline
+
+// Hover and Signature Help for native C/C++/HIP imports (`import c/cpp`),
+// native aliases (`hip`), and native symbols (`hip.hipMalloc`, `hip.hipSuccess`).
+
+method hoverNative(FileContext context, integer offset): HoverInfo {
+    var impInfo = hoverNativeImportLine(context, offset)
+    if (isSome(impInfo)) {
+        return impInfo
+    }
+    var tokens = context.syntax.tokens
+    var index = hoverWordIndex(tokens, offset)
+    if (index < 0) {
+        return nothing()
+    }
+    var word = tokens[index]
+    if (index >= 2 && (tokens[index - 1].isPunct(".") || tokens[index - 1].isPunct("?."))) {
+        var head = tokens[index - 2]
+        if (head.kind == TokenKind.Ident && context.syntax.nativeAliases.contains(head.text)) {
+            return hoverNativeMember(context, head.text, word)
+        }
+    }
+    if (context.syntax.nativeAliases.contains(word.text)) {
+        return hoverNativeAlias(context, word)
+    }
+    return nothing()
+}
+
+method hoverNativeImportLine(FileContext context, integer offset): HoverInfo {
+    for (imp in context.syntax.nativeImports) {
+        if (imp.span.touches(offset)) {
+            var count = nativeSymbolsForAlias(context.syntax, context.closureFile.filePath, imp.alias).length()
+            var head = hoverFence([context.document.text.substring(imp.span.start, imp.span.end)])
+            var body = "Native `" + imp.lang + "` header `" + imp.header + "` bound as `" + imp.alias + "` (" + count + " symbols)."
+            return HoverInfo(head + "\n\n" + body, imp.span)
+        }
+    }
+    return nothing()
+}
+
+method hoverNativeAlias(FileContext context, Token token): HoverInfo {
+    var imp = nativeImportNamed(context.syntax, token.text)
+    var count = nativeSymbolsForAlias(context.syntax, context.closureFile.filePath, token.text).length()
+    var title = "native alias " + token.text
+    if (isSome(imp)) {
+        title = "import " + imp.lang + " " + imp.header + " as " + imp.alias
+    }
+    return HoverInfo(hoverFence([title]) + "\n\nNative C/C++ binding namespace (`" + count + "` symbols discovered).", token.span())
+}
+
+method hoverNativeMember(FileContext context, string alias, Token token): HoverInfo {
+    var sym = nativeFindSymbol(context.syntax, context.closureFile.filePath, alias, token.text)
+    if (isNone(sym)) {
+        return nothing()
+    }
+    var sourceNote = "Native `" + alias + "` symbol."
+    if (sym.headerPath != "") {
+        sourceNote = "Native `" + alias + "` symbol from `" + hoverBaseName(sym.headerPath) + "`."
+    }
+    return HoverInfo("```c\n" + sym.signature + "\n```\n\n" + sourceNote, token.span())
+}
+
+method hoverNativeSignatures(FileContext context, string alias, string name): array<SignatureInfo> {
+    if (context.syntax.nativeAliases.contains(alias) == false) {
+        return []
+    }
+    var sym = nativeFindSymbol(context.syntax, context.closureFile.filePath, alias, name)
+    if (isNone(sym) || sym.isFunction() == false) {
+        return []
+    }
+    var doc = "Native `" + alias + "` function"
+    if (sym.headerPath != "") {
+        doc = doc + " from `" + hoverBaseName(sym.headerPath) + "`"
+    }
+    return [SignatureInfo(sym.signature, sym.params, doc)]
+}

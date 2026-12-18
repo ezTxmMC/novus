@@ -8,4 +8,5 @@ method main() {
     println("version exit code: " + runCommandLine(["--version"]))
     println("help exit code: " + runCommandLine(["--stdio", "--help"]))
     println("version wins over other arguments: " + runCommandLine(["--clientProcessId=1", "--version", "--help"]))
+    println("upgrade help exit code: " + runCommandLine(["upgrade", "--help"]))
 }

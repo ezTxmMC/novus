@@ -3,6 +3,7 @@ package wiring
 import base/platform
 import log
 import server/protocol
+import server/upgrade
 
 private final WIRING_LOG_VARIABLE = "NOVUS_LSP_LOG"
 private final WIRING_DEFAULT_LOG_LEVEL = "warn"
@@ -13,18 +14,23 @@ private final WIRING_OPTION_STDIO = "--stdio"
 private final WIRING_OPTION_PROCESS_ID = "--clientProcessId="
 private final WIRING_HELP_LINES = [
     "usage: novus-lsp [--stdio] [--clientProcessId=<pid>] [--version] [--help]",
+    "       novus-lsp upgrade [options] [tag]",
     "",
     "The Novus language server: LSP 3.17 over stdin and stdout.",
     "  --stdio                  accepted and ignored (stdio is the only transport)",
     "  --clientProcessId=<pid>  accepted and ignored",
+    "  upgrade [options]        self-update novus-lsp from lsp-v* GitHub releases",
     "  --version                print the version and exit",
     "  --help                   print this text and exit",
     "",
     "environment: NOVUS_LSP_LOG=debug|info|warn|error (default warn, written to stderr)"
 ]
 
-// The binary: --version and --help print through platform.stdoutWriteText and exit, anything else starts the server.
+// The binary: subcommands (upgrade) and --version / --help print through platform.stdoutWriteText and exit.
 method runCommandLine(array<string> arguments): integer {
+    if (upgradeIsCommand(arguments)) {
+        return upgradeRunCommand(arguments)
+    }
     if (arguments.contains(WIRING_OPTION_VERSION)) {
         stdoutWriteText(serverVersionText() + "\n")
         return 0

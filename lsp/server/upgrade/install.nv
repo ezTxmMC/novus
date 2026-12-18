@@ -1,0 +1,52 @@
+package upgrade
+
+import base/platform
+import os
+import path
+
+private final UPGRADE_INSTALL_MODE_0755 = 493
+
+method upgradeDefaultInstallDir(): string {
+    var selfExe = os.exePath()
+    if (selfExe != "") {
+        var dirPath = path.dirname(selfExe)
+        if (dirPath != "" && os.isDir(dirPath)) {
+            return dirPath
+        }
+    }
+    return path.join(homeDirectory(), ".local", "bin")
+}
+
+method upgradeIsDirWritable(string dirPath): bool {
+    if (os.isDir(dirPath) == false && makeDirectories(dirPath) == false) {
+        return false
+    }
+    var probe = path.join(dirPath, ".novus-lsp-probe-" + os.pid())
+    var ok = writeTextFile(probe, "")
+    os.remove(probe)
+    return ok
+}
+
+method upgradeInstallBinaryAtomically(string stagedSrc, string destDir, string binaryName): bool {
+    var destPath = path.join(destDir, binaryName)
+    var tempDest = path.join(destDir, "." + binaryName + ".new." + os.pid())
+    if (os.copy(stagedSrc, tempDest) == false) {
+        return false
+    }
+    if (operatingSystem() != "windows") {
+        os.chmod(tempDest, UPGRADE_INSTALL_MODE_0755)
+    }
+    if (operatingSystem() == "windows" && os.isFile(destPath)) {
+        var backup = destPath + ".old"
+        os.remove(backup)
+        os.rename(destPath, backup)
+    }
+    if (os.rename(tempDest, destPath) == false) {
+        os.remove(tempDest)
+        return false
+    }
+    if (operatingSystem() == "macos" && commandExists("xattr")) {
+        runCommand("xattr -d com.apple.quarantine " + shellQuote(destPath) + " 2>&1", 10)
+    }
+    return true
+}

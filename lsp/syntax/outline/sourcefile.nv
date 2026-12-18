@@ -52,6 +52,8 @@ define class SourceFile {
     Span packageSpan
     array<ImportDecl> imports
     array<string> nativeAliases
+    array<OutlineNativeImport> nativeImports
+    array<OutlineNativeMember> nativeMembers
     array<Decl> decls
     array<SyntaxIssue> issues
     array<Token> tokens
@@ -67,6 +69,8 @@ define class SourceFile {
         this.packageSpan = Span(-1, -1)
         this.imports = []
         this.nativeAliases = []
+        this.nativeImports = []
+        this.nativeMembers = []
         this.decls = []
         this.issues = []
         this.tokens = []

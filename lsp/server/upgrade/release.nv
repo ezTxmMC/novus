@@ -1,0 +1,157 @@
+package upgrade
+
+import base/platform
+import http
+import json
+import os
+
+private final UPGRADE_DEFAULT_REPO = "ezTxmMC/novus"
+private final UPGRADE_LSP_TAG_PREFIX = "lsp-v"
+private final UPGRADE_EXEC_MODE_0755 = 493
+private final UPGRADE_API_RELEASES_LIMIT = 30
+private final UPGRADE_USER_AGENT = "novus-lsp"
+private final UPGRADE_ACCEPT_HEADER = "application/vnd.github+json"
+
+method upgradeRepo(string overrideRepo): string {
+    if (overrideRepo != "") {
+        return overrideRepo
+    }
+    return environmentValue("NOVUS_REPO", UPGRADE_DEFAULT_REPO)
+}
+
+method upgradeExecutableSuffix(): string {
+    if (operatingSystem() == "windows") {
+        return ".exe"
+    }
+    return ""
+}
+
+method upgradeIsMuslLinux(): bool {
+    if (operatingSystem() != "linux") {
+        return false
+    }
+    var check = runCommand("ldd --version 2>&1", 10)
+    if (check.output.toLower().contains("musl")) {
+        return true
+    }
+    return os.isFile("/lib/ld-musl-x86_64.so.1") && os.isFile("/lib64/ld-linux-x86-64.so.2") == false
+}
+
+method upgradeTargetTriple(): string {
+    var plat = operatingSystem()
+    var cpu = os.arch()
+    var archName = upgradeArchName(cpu)
+    if (archName == "") {
+        return ""
+    }
+    if (plat == "linux") {
+        if (archName == "x86_64" && upgradeIsMuslLinux()) {
+            return "x86_64-linux-musl"
+        }
+        return archName + "-linux-gnu"
+    }
+    if (plat == "macos") {
+        return archName + "-macos"
+    }
+    if (plat == "windows") {
+        return archName + "-windows-gnu.exe"
+    }
+    return ""
+}
+
+method upgradeArchName(string cpu): string {
+    if (cpu == "x86_64") {
+        return "x86_64"
+    }
+    if (cpu == "arm64") {
+        return "aarch64"
+    }
+    return ""
+}
+
+method upgradeNormalizeVersion(string raw): string {
+    var cleaned = raw.trim()
+    var lowered = cleaned.toLower()
+    if (lowered.startsWith(UPGRADE_LSP_TAG_PREFIX)) {
+        return cleaned.substring(UPGRADE_LSP_TAG_PREFIX.length(), cleaned.length())
+    }
+    if (lowered.startsWith("v")) {
+        return cleaned.substring(1, cleaned.length())
+    }
+    return cleaned
+}
+
+method upgradeNormalizeTag(string raw): string {
+    var cleaned = raw.trim()
+    if (cleaned == "") {
+        return ""
+    }
+    if (cleaned.startsWith(UPGRADE_LSP_TAG_PREFIX) || cleaned.startsWith("v")) {
+        return cleaned
+    }
+    return UPGRADE_LSP_TAG_PREFIX + cleaned
+}
+
+method upgradeResolveLatestTag(string repo): string {
+    var headers = {"User-Agent": UPGRADE_USER_AGENT, "Accept": UPGRADE_ACCEPT_HEADER}
+    var relUrl = "https://api.github.com/repos/" + repo + "/releases?per_page=" + UPGRADE_API_RELEASES_LIMIT
+    var relTag = upgradeFindReleaseTag(relUrl, headers, UPGRADE_LSP_TAG_PREFIX)
+    if (relTag != "") {
+        return relTag
+    }
+    var fallbackRel = upgradeFindReleaseTag(relUrl, headers, "v")
+    if (fallbackRel != "") {
+        return fallbackRel
+    }
+    var tagsUrl = "https://api.github.com/repos/" + repo + "/tags?per_page=" + UPGRADE_API_RELEASES_LIMIT
+    var lspTag = upgradeFindGitTag(tagsUrl, headers, UPGRADE_LSP_TAG_PREFIX)
+    if (lspTag != "") {
+        return lspTag
+    }
+    return upgradeFindGitTag(tagsUrl, headers, "v")
+}
+
+method upgradeFindReleaseTag(string url, map<string, string> headers, string prefix): string {
+    var response = http.request("GET", url, "", headers)
+    if (response["ok"] == false) {
+        return ""
+    }
+    var parsed = json.tryParse("" + response["body"])
+    if (typeOf(parsed) != "array") {
+        return ""
+    }
+    for (entry in parsed) {
+        if (typeOf(entry) != "map" || entry.has("tag_name") == false) {
+            continue
+        }
+        if (entry.has("draft") && entry["draft"] == true) {
+            continue
+        }
+        var candidate = "" + entry["tag_name"]
+        if (candidate.startsWith(prefix)) {
+            return candidate
+        }
+    }
+    return ""
+}
+
+method upgradeFindGitTag(string url, map<string, string> headers, string prefix): string {
+    var response = http.request("GET", url, "", headers)
+    if (response["ok"] == false) {
+        return ""
+    }
+    var parsed = json.tryParse("" + response["body"])
+    if (typeOf(parsed) != "array") {
+        return ""
+    }
+    for (entry in parsed) {
+        if (typeOf(entry) != "map" || entry.has("name") == false) {
+            continue
+        }
+        var candidate = "" + entry["name"]
+        if (candidate.startsWith(prefix)) {
+            return candidate
+        }
+    }
+    return ""
+}

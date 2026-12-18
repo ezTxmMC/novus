@@ -1,0 +1,183 @@
+package upgrade
+
+import base/platform
+import http
+import os
+import path
+import server/protocol
+
+private final UPGRADE_COMMAND_NAME = "upgrade"
+private final UPGRADE_COMMAND_FLAG = "--upgrade"
+private final UPGRADE_VERIFY_TIMEOUT = 15
+private final UPGRADE_HELP_LINES = [
+    "usage: novus-lsp upgrade [options] [tag]",
+    "",
+    "Upgrades novus-lsp to the latest lsp-v* GitHub release or a specific tag.",
+    "",
+    "options:",
+    "  --check           check whether a newer novus-lsp release is available",
+    "  --version <tag>   install a specific release tag (e.g. lsp-v0.1.0-beta.1)",
+    "  --from-source     clone and build novus-lsp from git source",
+    "  --ref <branch>    git branch or tag to use with --from-source (default: master)",
+    "  --dir <path>      target bin directory (default: directory of current novus-lsp)",
+    "  --repo <o/r>      GitHub repository (default: ezTxmMC/novus)",
+    "  --force           reinstall even if already on the requested version",
+    "  -h, --help        show this help"
+]
+
+method upgradeIsCommand(array<string> arguments): bool {
+    if (arguments.length() == 0) {
+        return false
+    }
+    return arguments[0] == UPGRADE_COMMAND_NAME || arguments[0] == UPGRADE_COMMAND_FLAG
+}
+
+method upgradeRunCommand(array<string> arguments): integer {
+    var options = upgradeParseArgs(arguments)
+    if (options.has("error")) {
+        upgradePrintUsage()
+        return 1
+    }
+    if (options["help"] == "1") {
+        upgradePrintUsage()
+        return 0
+    }
+    var repo = upgradeRepo(options["repo"])
+    if (options["check"] == "1") {
+        return upgradeCheckRelease(repo)
+    }
+    var installDir = options["dir"]
+    if (installDir == "") {
+        installDir = upgradeDefaultInstallDir()
+    }
+    if (upgradeIsDirWritable(installDir) == false) {
+        stderrWriteLine("novus-lsp upgrade: cannot write to '" + installDir + "'")
+        stderrWriteLine("  run with elevated permissions or pass --dir ~/.local/bin")
+        return 1
+    }
+    if (options["fromSource"] == "1") {
+        return upgradeFromSource(repo, options["ref"], installDir)
+    }
+    return upgradeFromRelease(repo, options["version"], installDir, options["force"] == "1")
+}
+
+method upgradePrintUsage() {
+    stdoutWriteText(UPGRADE_HELP_LINES.join("\n") + "\n")
+}
+
+method upgradeParseArgs(array<string> arguments): map<string, string> {
+    var options = {"check": "0", "fromSource": "0", "force": "0", "help": "0", "version": "", "ref": "", "dir": "", "repo": ""}
+    var i = 1
+    while (i < arguments.length()) {
+        var arg = arguments[i]
+        if (arg == "-h" || arg == "--help") {
+            options["help"] = "1"
+            return options
+        }
+        var consumed = upgradeApplyOption(options, arguments, i)
+        if (consumed <= 0) {
+            stderrWriteLine("novus-lsp upgrade: unknown or incomplete option '" + arg + "'")
+            options["error"] = "1"
+            return options
+        }
+        i = i + consumed
+    }
+    return options
+}
+
+method upgradeApplyOption(map<string, string> options, array<string> arguments, integer index): integer {
+    var arg = arguments[index]
+    if (arg == "--check") {
+        options["check"] = "1"
+        return 1
+    }
+    if (arg == "--from-source") {
+        options["fromSource"] = "1"
+        return 1
+    }
+    if (arg == "--force") {
+        options["force"] = "1"
+        return 1
+    }
+    if ((arg == "--version" || arg == "--ref" || arg == "--dir" || arg == "--repo") && index + 1 < arguments.length()) {
+        options[arg.substring(2, arg.length())] = arguments[index + 1]
+        return 2
+    }
+    if (arg.startsWith("-") == false && options["version"] == "") {
+        options["version"] = arg
+        return 1
+    }
+    return 0
+}
+
+method upgradeCheckRelease(string repo): integer {
+    var latest = upgradeResolveLatestTag(repo)
+    if (latest == "") {
+        stderrWriteLine("novus-lsp upgrade: could not reach GitHub Releases for " + repo)
+        return 1
+    }
+    if (upgradeNormalizeVersion(latest) == upgradeNormalizeVersion(SERVER_VERSION)) {
+        stdoutWriteText("novus-lsp is up to date (" + SERVER_VERSION + ")\n")
+        return 0
+    }
+    stdoutWriteText("update available: lsp-v" + SERVER_VERSION + " -> " + latest + "\n")
+    stdoutWriteText("run 'novus-lsp upgrade' to install\n")
+    return 0
+}
+
+method upgradeFromRelease(string repo, string requestedTag, string installDir, bool force): integer {
+    var target = upgradeTargetTriple()
+    if (target == "") {
+        stderrWriteLine("novus-lsp upgrade: no prebuilt binaries for " + operatingSystem() + "/" + os.arch() + " - run 'novus-lsp upgrade --from-source'")
+        return 1
+    }
+    var tag = upgradeNormalizeTag(requestedTag)
+    if (tag == "") {
+        tag = upgradeResolveLatestTag(repo)
+        if (tag == "") {
+            stderrWriteLine("novus-lsp upgrade: could not resolve latest release for " + repo + " (try --version <tag> or --from-source)")
+            return 1
+        }
+    }
+    if (force == false && upgradeNormalizeVersion(tag) == upgradeNormalizeVersion(SERVER_VERSION)) {
+        stdoutWriteText("novus-lsp is already up to date (" + tag + ") - pass --force to reinstall\n")
+        return 0
+    }
+    var workDir = createTempDirectory("novus-lsp-upgrade-")
+    if (workDir == "") {
+        stderrWriteLine("novus-lsp upgrade: failed to create temporary directory")
+        return 1
+    }
+    var exitCode = upgradeDownloadAndInstall(repo, tag, target, workDir, installDir)
+    removeTree(workDir)
+    return exitCode
+}
+
+method upgradeDownloadAndInstall(string repo, string tag, string target, string workDir, string installDir): integer {
+    var ext = upgradeExecutableSuffix()
+    var binaryName = "novus-lsp" + ext
+    var assetUrl = "https://github.com/" + repo + "/releases/download/" + tag + "/novus-lsp-" + target
+    var stagedBinary = path.join(workDir, binaryName)
+    stdoutWriteText("downloading novus-lsp " + tag + " (" + target + ")...\n")
+    if (http.download(assetUrl, stagedBinary) == false) {
+        stderrWriteLine("novus-lsp upgrade: download failed (" + assetUrl + ")")
+        stderrWriteLine("  hint: run 'novus-lsp upgrade --from-source' to build from source")
+        return 1
+    }
+    if (operatingSystem() != "windows") {
+        os.chmod(stagedBinary, UPGRADE_EXEC_MODE_0755)
+    }
+    var verify = runCommand(shellQuote(stagedBinary) + " --version 2>&1", UPGRADE_VERIFY_TIMEOUT)
+    if (verify.exitCode != 0) {
+        stderrWriteLine("novus-lsp upgrade: downloaded binary failed verification")
+        return 1
+    }
+    var destBinary = path.join(installDir, binaryName)
+    if (upgradeInstallBinaryAtomically(stagedBinary, installDir, binaryName) == false) {
+        stderrWriteLine("novus-lsp upgrade: failed to install novus-lsp into " + installDir)
+        return 1
+    }
+    var installedVer = verify.output.trim()
+    stdoutWriteText("upgraded " + installedVer + " -> " + destBinary + "\n")
+    return 0
+}

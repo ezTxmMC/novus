@@ -1,0 +1,149 @@
+name: novus-lsp
+
+on:
+  push:
+    branches: [master, main]
+    paths:
+      - 'lsp/**'
+      - 'compiler/std/**'
+      - 'scripts/cross.sh'
+      - 'scripts/lsp_lint.sh'
+      - 'scripts/lsp_snippets.sh'
+      - 'test/lsp/**'
+      - 'test/cases/lsp_*/**'
+      - '.github/workflows/lsp.yml'
+    tags: ['lsp-v*']
+  pull_request:
+    paths:
+      - 'lsp/**'
+      - 'compiler/std/**'
+      - 'scripts/cross.sh'
+      - 'scripts/lsp_lint.sh'
+      - 'scripts/lsp_snippets.sh'
+      - 'test/lsp/**'
+      - 'test/cases/lsp_*/**'
+      - '.github/workflows/lsp.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: lsp-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  test:
+    name: novus-lsp (linux-x86_64)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: novus
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: novus
+
+      - name: Cache Novus deps & runtime cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.novus/deps
+            ~/.cache/novus
+          key: novus-lsp-linux-${{ hashFiles('novus/website/project.nv', 'novus/runtime/**') }}
+          restore-keys: |
+            novus-lsp-linux-
+
+      - name: Bootstrap
+        run: scripts/bootstrap.sh
+
+      # the corpus counts the generated website/content/**/*.nvh as well (fetches the website's two dependencies)
+      - name: Generate website content
+        run: make -C website content NOVUSC=../build/novusc
+
+      - name: Build novus-lsp
+        run: make lsp
+
+      - name: CLI smoke test
+        run: |
+          build/novus-lsp --version
+          build/novus-lsp --help
+          build/novus-lsp upgrade --help
+
+      - name: Structure lint
+        run: scripts/lsp_lint.sh
+
+      - name: Golden cases
+        run: test/run_tests.sh lsp_
+
+      - name: Protocol scenarios
+        run: test/run_lsp.sh
+
+      # the golden counters expect the whole corpus to be fuzzed, which a CI runner needs more time for
+      - name: Corpus
+        env:
+          FUZZ_TOOL_CAP_SECONDS: 900
+          CORPUS_FUZZ_TIMEOUT: 1200
+        run: test/run_lsp_corpus.sh
+
+      - name: Snippets
+        run: scripts/lsp_snippets.sh
+
+  cross:
+    name: novus-lsp cross (zig)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+      - name: Cache Zig & Novus caches
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/zig
+            ~/.cache/novus
+          key: novus-lsp-cross-zig-0.14.1-${{ hashFiles('runtime/**', 'scripts/cross.sh') }}
+          restore-keys: |
+            novus-lsp-cross-zig-0.14.1-
+      - name: Bootstrap
+        run: scripts/bootstrap.sh
+      - name: Cross compile novus-lsp
+        env:
+          NOVUS_SRC: lsp/main.nv
+          NOVUS_NAME: novus-lsp
+          NOVUS_LSP_SRC: ""
+          CROSS_JOBS: 4
+        run: scripts/cross.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: novus-lsp-cross
+          path: dist/novus-lsp-*
+
+  release:
+    name: release novus-lsp
+    if: startsWith(github.ref, 'refs/tags/lsp-v')
+    needs: [test, cross]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: novus-lsp-cross
+          path: release
+      - name: Verify release assets
+        run: |
+          ls -la release
+          test -f release/novus-lsp-x86_64-linux-gnu
+          test -f release/novus-lsp-aarch64-linux-gnu
+          test -f release/novus-lsp-x86_64-linux-musl
+          test -f release/novus-lsp-x86_64-macos
+          test -f release/novus-lsp-aarch64-macos
+          test -f release/novus-lsp-x86_64-windows-gnu.exe
+          test -f release/novus-lsp-aarch64-windows-gnu.exe
+          ! ls release/novusc-* >/dev/null 2>&1
+      - uses: softprops/action-gh-release@v3
+        with:
+          name: novus-lsp ${{ github.ref_name }}
+          files: release/novus-lsp-*
+          # tags like lsp-v0.1.0-beta.1 become GitHub pre-releases
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true

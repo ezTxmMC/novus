@@ -1,4 +1,4 @@
-{"id":1,"jsonrpc":"2.0","result":{"capabilities":"@CAPABILITIES@","serverInfo":{"name":"novus-lsp","version":"0.1.0"}}}
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":"@CAPABILITIES@","serverInfo":{"name":"novus-lsp","version":"0.1.0-beta.1"}}}
 {"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"diagnostics":[],"uri":"@ROOTURI@/main.nv","version":1}}
 {"id":2,"jsonrpc":"2.0","result":{"isIncomplete":false,"items":[{"detail":"package folder","kind":19,"label":"geo","sortText":"21_geo","textEdit":{"newText":"geo","range":{"end":{"character":10,"line":2},"start":{"character":7,"line":2}}}}]}}
 {"id":3,"jsonrpc":"2.0","result":{"isIncomplete":false,"items":[{"detail":"package folder","kind":19,"label":"geo","sortText":"21_geo","textEdit":{"newText":"geo","range":{"end":{"character":8,"line":3},"start":{"character":8,"line":3}}}},{"detail":"file","kind":17,"label":"util","sortText":"21_util","textEdit":{"newText":"util","range":{"end":{"character":8,"line":3},"start":{"character":8,"line":3}}}}]}}

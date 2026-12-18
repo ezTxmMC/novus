@@ -34,41 +34,32 @@ method parseUpgradeArgs(array<string> arguments): map<string, string> {
             opts["help"] = "1"
             return opts
         }
-        if (arg == "--check") {
-            opts["check"] = "1"
-            i = i + 1
-            continue
+        var consumed = applyUpgradeOption(opts, arguments, i)
+        if (consumed <= 0) {
+            eprintln "novusc upgrade: unknown or incomplete option '${arg}'"
+            opts["error"] = "1"
+            return opts
         }
-        if (arg == "--from-source") {
-            opts["fromSource"] = "1"
-            i = i + 1
-            continue
-        }
-        if (arg == "--no-lsp") {
-            opts["noLsp"] = "1"
-            i = i + 1
-            continue
-        }
-        if (arg == "--force") {
-            opts["force"] = "1"
-            i = i + 1
-            continue
-        }
-        if ((arg == "--version" || arg == "--ref" || arg == "--dir") && i + 1 < arguments.length()) {
-            opts[arg.substring(2, arg.length())] = arguments[i + 1]
-            i = i + 2
-            continue
-        }
-        if (arg.startsWith("-") == false && opts["version"] == "") {
-            opts["version"] = arg
-            i = i + 1
-            continue
-        }
-        eprintln "novusc upgrade: unknown or incomplete option '${arg}'"
-        opts["error"] = "1"
-        return opts
+        i = i + consumed
     }
     return opts
+}
+
+method applyUpgradeOption(map<string, string> opts, array<string> arguments, integer idx): integer {
+    var arg = arguments[idx]
+    if (arg == "--check") { opts["check"] = "1"; return 1 }
+    if (arg == "--from-source") { opts["fromSource"] = "1"; return 1 }
+    if (arg == "--no-lsp") { opts["noLsp"] = "1"; return 1 }
+    if (arg == "--force") { opts["force"] = "1"; return 1 }
+    if ((arg == "--version" || arg == "--ref" || arg == "--dir") && idx + 1 < arguments.length()) {
+        opts[arg.substring(2, arg.length())] = arguments[idx + 1]
+        return 2
+    }
+    if (arg.startsWith("-") == false && opts["version"] == "") {
+        opts["version"] = arg
+        return 1
+    }
+    return 0
 }
 
 method upgradeCommand(array<string> arguments): integer {
@@ -169,19 +160,35 @@ method downloadAndInstallRelease(string repo, string tag, string target, string 
     if (noLsp) {
         return 0
     }
-    downloadReleaseLsp(baseUrl, tag, target, work, installDir, ext)
+    downloadReleaseLsp(repo, tag, target, work, installDir, ext)
     return 0
 }
 
-method downloadReleaseLsp(string baseUrl, string tag, string target, string work, string installDir, string ext) {
+method downloadReleaseLsp(string repo, string compilerTag, string target, string work, string installDir, string ext) {
+    var lspTag = resolveLatestLspReleaseTag(repo)
+    if (lspTag == "") {
+        lspTag = compilerTag
+    }
+    if (tryDownloadReleaseLsp(repo, lspTag, target, work, installDir, ext)) {
+        return
+    }
+    if (lspTag != compilerTag && tryDownloadReleaseLsp(repo, compilerTag, target, work, installDir, ext)) {
+        return
+    }
+    eprintln "novusc upgrade: novus-lsp-${target} not found in release ${lspTag} (skipped)"
+}
+
+method tryDownloadReleaseLsp(string repo, string tag, string target, string work, string installDir, string ext): bool {
+    var url = "https://github.com/" + repo + "/releases/download/" + tag + "/novus-lsp-" + target
     var stagedLsp = path.join(work, "novus-lsp" + ext)
     var destLsp = path.join(installDir, "novus-lsp" + ext)
     println "downloading novus-lsp ${tag} (${target})..."
-    if (http.download(baseUrl + "/novus-lsp-" + target, stagedLsp) == false) {
-        eprintln "novusc upgrade: novus-lsp-${target} not found in release ${tag} (skipped)"
-        return
+    if (http.download(url, stagedLsp) == false) {
+        return false
     }
     if (installBinaryAtomically(stagedLsp, installDir, "novus-lsp" + ext)) {
         println "upgraded novus-lsp -> ${destLsp}"
+        return true
     }
+    return false
 }

@@ -1,0 +1,133 @@
+package native
+
+import base/platform
+import os
+import path
+import syntax/outline
+
+// Resolves C/C++/HIP header files across local dirs, import clauses, project.nv,
+// ROCm/HIP SDK paths, and standard system include directories.
+
+private final NATIVE_SYSTEM_INCLUDES = [
+    "/usr/local/include",
+    "/usr/include",
+    "/usr/include/x86_64-linux-gnu",
+    "/usr/include/aarch64-linux-gnu",
+    "/opt/homebrew/include"
+]
+
+method nativeAppendDir(array<string> dirs, string candidate) {
+    if (candidate == "" || dirs.contains(candidate)) {
+        return
+    }
+    if (os.isDir(candidate)) {
+        dirs.append(candidate)
+    }
+}
+
+method nativeStripHeaderQuotes(string rawHeader): string {
+    var trimmed = rawHeader.trim()
+    if (trimmed.startsWith("<") && trimmed.endsWith(">")) {
+        return trimmed.substring(1, trimmed.length() - 1)
+    }
+    if (trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+        return trimmed.substring(1, trimmed.length() - 1)
+    }
+    return trimmed
+}
+
+method nativeManifestIncludes(string sourceDir): array<string> {
+    var found = []
+    if (sourceDir == "") {
+        return found
+    }
+    var current = sourceDir
+    var guard = 0
+    while (current != "" && guard < 16) {
+        var manifestFile = path.join(current, "project.nv")
+        if (os.isFile(manifestFile)) {
+            nativeReadManifestIncludes(manifestFile, current, found)
+            return found
+        }
+        var parent = path.dirname(current)
+        if (parent == current) {
+            return found
+        }
+        current = parent
+        guard = guard + 1
+    }
+    return found
+}
+
+method nativeReadManifestIncludes(string manifestFile, string baseDir, array<string> out) {
+    var content = readTextFile(manifestFile)
+    for (rawLine in content.split("\n")) {
+        var line = rawLine.trim()
+        if (line.startsWith("include ") == false) {
+            continue
+        }
+        var open = line.indexOf("\"")
+        var close = line.indexOf("\"", open + 1)
+        if (open < 0 || close <= open + 1) {
+            continue
+        }
+        var incDir = line.substring(open + 1, close)
+        if (path.isAbsolute(incDir) == false) {
+            incDir = path.join(baseDir, incDir)
+        }
+        nativeAppendDir(out, incDir)
+    }
+}
+
+method nativeSearchDirs(OutlineNativeImport imp, string sourceFile): array<string> {
+    var dirs = []
+    var sourceDir = ""
+    if (sourceFile != "") {
+        sourceDir = path.dirname(sourceFile)
+        nativeAppendDir(dirs, sourceDir)
+    }
+    for (incDir in imp.includes) {
+        var resolved = incDir
+        if (sourceDir != "" && path.isAbsolute(resolved) == false) {
+            resolved = path.join(sourceDir, resolved)
+        }
+        nativeAppendDir(dirs, resolved)
+    }
+    for (manifestDir in nativeManifestIncludes(sourceDir)) {
+        nativeAppendDir(dirs, manifestDir)
+    }
+    var rocmRoot = environmentValue("ROCM_PATH", "")
+    if (rocmRoot == "") {
+        rocmRoot = "/opt/rocm"
+    }
+    if (imp.header.contains("hip/") || imp.header.contains("rocm") || os.isDir(path.join(rocmRoot, "include"))) {
+        nativeAppendDir(dirs, path.join(rocmRoot, "include"))
+    }
+    for (sysDir in NATIVE_SYSTEM_INCLUDES) {
+        nativeAppendDir(dirs, sysDir)
+    }
+    return dirs
+}
+
+method nativeResolveHeader(string rawHeader, string currentDir, array<string> searchDirs): string {
+    var rel = nativeStripHeaderQuotes(rawHeader)
+    if (rel == "") {
+        return ""
+    }
+    if (path.isAbsolute(rel) && os.isFile(rel)) {
+        return rel
+    }
+    if (currentDir != "") {
+        var local = path.join(currentDir, rel)
+        if (os.isFile(local)) {
+            return local
+        }
+    }
+    for (dir in searchDirs) {
+        var candidate = path.join(dir, rel)
+        if (os.isFile(candidate)) {
+            return candidate
+        }
+    }
+    return ""
+}

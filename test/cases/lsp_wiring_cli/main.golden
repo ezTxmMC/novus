@@ -1,10 +1,12 @@
 novus-lsp 0.1.0
 version exit code: 0
 usage: novus-lsp [--stdio] [--clientProcessId=<pid>] [--version] [--help]
+       novus-lsp upgrade [options] [tag]
 
 The Novus language server: LSP 3.17 over stdin and stdout.
   --stdio                  accepted and ignored (stdio is the only transport)
   --clientProcessId=<pid>  accepted and ignored
+  upgrade [options]        self-update novus-lsp from lsp-v* GitHub releases
   --version                print the version and exit
   --help                   print this text and exit
 
@@ -12,3 +14,17 @@ environment: NOVUS_LSP_LOG=debug|info|warn|error (default warn, written to stder
 help exit code: 0
 novus-lsp 0.1.0
 version wins over other arguments: 0
+usage: novus-lsp upgrade [options] [tag]
+
+Upgrades novus-lsp to the latest lsp-v* GitHub release or a specific tag.
+
+options:
+  --check           check whether a newer novus-lsp release is available
+  --version <tag>   install a specific release tag (e.g. lsp-v0.1.0-beta.1)
+  --from-source     clone and build novus-lsp from git source
+  --ref <branch>    git branch or tag to use with --from-source (default: master)
+  --dir <path>      target bin directory (default: directory of current novus-lsp)
+  --repo <o/r>      GitHub repository (default: ezTxmMC/novus)
+  --force           reinstall even if already on the requested version
+  -h, --help        show this help
+upgrade help exit code: 0

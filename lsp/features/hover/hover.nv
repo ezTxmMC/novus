@@ -19,6 +19,10 @@ define class HoverEngine {
         if (isNone(context.closureFile)) {
             return nothing()
         }
+        var nativeInfo = hoverNative(context, offset)
+        if (isSome(nativeInfo)) {
+            return nativeInfo
+        }
         var info = this.symbols.hover(context, offset)
         if (isSome(info)) {
             return info

@@ -1,0 +1,156 @@
+package native
+
+// Parses one C/C++ header file into nested `#include` paths and NativeSymbol items
+// (functions, enum constants, and object-like `#define` constants).
+
+private final NATIVE_SKIP_NAMES = {
+    "if": true, "for": true, "while": true, "switch": true, "return": true, "sizeof": true,
+    "typedef": true, "struct": true, "union": true, "class": true, "enum": true, "namespace": true,
+    "define": true, "include": true, "operator": true, "static_assert": true
+}
+
+method nativeScanHeaderText(string content, string headerPath, integer modified): NativeParsedHeader {
+    var noComments = nativeStripComments(content).replace("\\\r\n", " ").replace("\\\n", " ")
+    var includes = []
+    var symbols = []
+    var seen = {}
+    var bodyLines = []
+
+    for (rawLine in noComments.split("\n")) {
+        var trimmed = rawLine.trim()
+        if (trimmed.startsWith("#")) {
+            nativeScanDirective(trimmed, headerPath, includes, symbols, seen)
+            continue
+        }
+        bodyLines.append(rawLine)
+    }
+
+    var body = bodyLines.join("\n")
+    nativeScanEnums(body, headerPath, symbols, seen)
+    nativeScanDecls(body, headerPath, symbols, seen)
+    return NativeParsedHeader(modified, includes, symbols)
+}
+
+method nativeScanDirective(string line, string headerPath, array<string> includes, array<NativeSymbol> symbols, map<string, bool> seen) {
+    var rest = line.substring(1, line.length()).trim()
+    if (rest.startsWith("include")) {
+        var target = rest.substring(7, rest.length()).trim()
+        if (target.startsWith("<") || target.startsWith("\"")) {
+            var closeCh = "\""
+            if (target.startsWith("<")) { closeCh = ">" }
+            var end = target.indexOf(closeCh, 1)
+            if (end > 1) { includes.append(target.substring(0, end + 1)) }
+        }
+        return
+    }
+    if (rest.startsWith("define ") == false) {
+        return
+    }
+    var after = rest.substring(7, rest.length()).trim()
+    var endName = 0
+    while (endName < after.length() && nativeIsWordChar(after.charAt(endName))) {
+        endName = endName + 1
+    }
+    if (endName <= 0 || endName >= after.length()) { return }
+    if (after.charAt(endName) == "(") { return }
+    var macroName = after.substring(0, endName)
+    var valText = after.substring(endName, after.length()).trim()
+    if (valText == "" || nativeAllowName(macroName, seen) == false) { return }
+    if (macroName.endsWith("_H") || macroName.endsWith("_HPP") || macroName.endsWith("_H_")) { return }
+    seen[macroName] = true
+    symbols.append(NativeSymbol(macroName, NATIVE_KIND_CONSTANT, "#define " + macroName + " " + nativeCompactSpaces(valText), [], "macro", headerPath))
+}
+
+method nativeAllowName(string name, map<string, bool> seen): bool {
+    if (name.length() < 2 || name.startsWith("_") || seen.has(name)) { return false }
+    if (NATIVE_SKIP_NAMES.has(name) || nativeIsIdent(name) == false) { return false }
+    return true
+}
+
+method nativeScanEnums(string body, string headerPath, array<NativeSymbol> symbols, map<string, bool> seen) {
+    var cursor = 0
+    var total = body.length()
+    while (cursor < total) {
+        var found = body.indexOf("enum", cursor)
+        if (found < 0) { return }
+        cursor = found + 4
+        var prevOk = found == 0 || nativeIsWordChar(body.charAt(found - 1)) == false
+        var nextOk = cursor < total && nativeIsWordChar(body.charAt(cursor)) == false
+        if (prevOk == false || nextOk == false) { continue }
+        var open = body.indexOf("{", cursor)
+        var semi = body.indexOf(";", cursor)
+        if (open < 0 || (semi >= 0 && semi < open)) { continue }
+        var close = nativeFindMatch(body, open, "{", "}")
+        if (close < 0) { return }
+        nativeParseEnumEntries(body.substring(open + 1, close), headerPath, symbols, seen)
+        cursor = close + 1
+    }
+}
+
+method nativeParseEnumEntries(string inner, string headerPath, array<NativeSymbol> symbols, map<string, bool> seen) {
+    for (entry in nativeSplitCommaTop(inner)) {
+        var clean = entry.trim()
+        var eq = clean.indexOf("=")
+        var namePart = clean
+        if (eq > 0) { namePart = clean.substring(0, eq).trim() }
+        if (nativeAllowName(namePart, seen) == false) { continue }
+        seen[namePart] = true
+        symbols.append(NativeSymbol(namePart, NATIVE_KIND_ENUM, "enum " + nativeCompactSpaces(clean), [], "enum", headerPath))
+    }
+}
+
+method nativeScanDecls(string body, string headerPath, array<NativeSymbol> symbols, map<string, bool> seen) {
+    var start = 0
+    var depth = 0
+    var i = 0
+    var total = body.length()
+    while (i < total) {
+        var ch = body.charAt(i)
+        if (ch == "\"" || ch == "'") { i = nativeSkipQuoted(body, i); continue }
+        if (ch == "{") {
+            if (depth == 0) {
+                var headerHead = body.substring(start, i).trim()
+                if (headerHead.contains("extern") && headerHead.contains("\"C\"")) { start = i + 1; i = i + 1; continue }
+                nativeTryFunction(headerHead, headerPath, symbols, seen)
+            }
+            depth = depth + 1
+            i = i + 1
+            continue
+        }
+        if (ch == "}") {
+            if (depth > 0) { depth = depth - 1 }
+            if (depth == 0) { start = i + 1 }
+            i = i + 1
+            continue
+        }
+        if (ch == ";" && depth == 0) {
+            nativeTryFunction(body.substring(start, i), headerPath, symbols, seen)
+            start = i + 1
+        }
+        i = i + 1
+    }
+}
+
+method nativeTryFunction(string rawDecl, string headerPath, array<NativeSymbol> symbols, map<string, bool> seen) {
+    var clean = nativeStripNoise(rawDecl)
+    if (clean == "" || clean.startsWith("typedef ") || clean.startsWith("using ") || clean.startsWith("enum ")) { return }
+    if (clean.startsWith("struct ") || clean.startsWith("class ") || clean.startsWith("union ") || clean.startsWith("namespace ")) { return }
+    var open = clean.indexOf("(")
+    if (open <= 1) { return }
+    var close = nativeFindMatch(clean, open, "(", ")")
+    if (close < 0) { return }
+    var before = clean.substring(0, open).trim()
+    var nameStart = before.length()
+    while (nameStart > 0 && nativeIsWordChar(before.charAt(nameStart - 1))) {
+        nameStart = nameStart - 1
+    }
+    var fnName = before.substring(nameStart, before.length())
+    var retType = before.substring(0, nameStart).trim()
+    if (retType == "" || retType.contains("=") || nativeAllowName(fnName, seen) == false) { return }
+    var paramText = clean.substring(open + 1, close).trim()
+    var params = []
+    if (paramText != "" && paramText != "void") { params = nativeSplitCommaTop(paramText) }
+    var sig = retType + " " + fnName + "(" + params.join(", ") + ")"
+    seen[fnName] = true
+    symbols.append(NativeSymbol(fnName, NATIVE_KIND_FUNCTION, sig, params, retType, headerPath))
+}

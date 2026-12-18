@@ -75,6 +75,9 @@ define class HoverSignatureCandidates {
     method forMember(array<ChainStep> callee, string name): array<SignatureInfo> {
         var resolver = this.context.resolver()
         var receiver = hoverReceiverSteps(callee)
+        if (receiver.length() == 1 && receiver[0].kind == TARGETS_STEP_NAME && this.context.syntax.nativeAliases.contains(receiver[0].text)) {
+            return hoverNativeSignatures(this.context, receiver[0].text, name)
+        }
         if (receiver.length() == 1 && receiver[0].kind == TARGETS_STEP_NAME && resolver.lookupName(this.scope, receiver[0].text).status == TARGETS_STATUS_UNKNOWN && resolver.isModuleQualifier(receiver[0].text)) {
             return this.fromSymbols(resolver.lookupQualified(receiver[0].text, name, -1).candidates)
         }

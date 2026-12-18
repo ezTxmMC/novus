@@ -75,21 +75,64 @@ method normalizeVersion(string raw): string {
 }
 
 method resolveLatestReleaseTag(string repo): string {
+    return resolveLatestTagWithPrefix(repo, "v")
+}
+
+method resolveLatestLspReleaseTag(string repo): string {
+    return resolveLatestTagWithPrefix(repo, "lsp-v")
+}
+
+method resolveLatestTagWithPrefix(string repo, string prefix): string {
     var headers = {"User-Agent": "novusc", "Accept": "application/vnd.github+json"}
-    var url = "https://api.github.com/repos/" + repo + "/releases?per_page=1"
+    var relUrl = "https://api.github.com/repos/" + repo + "/releases?per_page=30"
+    var relTag = findMatchingReleaseTag(relUrl, headers, prefix)
+    if (relTag != "") {
+        return relTag
+    }
+    var tagsUrl = "https://api.github.com/repos/" + repo + "/tags?per_page=30"
+    return findMatchingGitTag(tagsUrl, headers, prefix)
+}
+
+method findMatchingReleaseTag(string url, map<string, string> headers, string prefix): string {
     var res = http.request("GET", url, "", headers)
-    if (res["ok"]) {
-        var parsed = json.tryParse("" + res["body"])
-        if (typeOf(parsed) == "array" && parsed.length() > 0 && typeOf(parsed[0]) == "map" && parsed[0].has("tag_name")) {
-            return "" + parsed[0]["tag_name"]
+    if (res["ok"] == false) {
+        return ""
+    }
+    var parsed = json.tryParse("" + res["body"])
+    if (typeOf(parsed) != "array") {
+        return ""
+    }
+    for (entry in parsed) {
+        if (typeOf(entry) != "map" || entry.has("tag_name") == false) {
+            continue
+        }
+        if (entry.has("draft") && entry["draft"] == true) {
+            continue
+        }
+        var candidate = "" + entry["tag_name"]
+        if (candidate.startsWith(prefix)) {
+            return candidate
         }
     }
-    var tagsUrl = "https://api.github.com/repos/" + repo + "/tags?per_page=1"
-    var tagRes = http.request("GET", tagsUrl, "", headers)
-    if (tagRes["ok"]) {
-        var tags = json.tryParse("" + tagRes["body"])
-        if (typeOf(tags) == "array" && tags.length() > 0 && typeOf(tags[0]) == "map" && tags[0].has("name")) {
-            return "" + tags[0]["name"]
+    return ""
+}
+
+method findMatchingGitTag(string url, map<string, string> headers, string prefix): string {
+    var res = http.request("GET", url, "", headers)
+    if (res["ok"] == false) {
+        return ""
+    }
+    var parsed = json.tryParse("" + res["body"])
+    if (typeOf(parsed) != "array") {
+        return ""
+    }
+    for (entry in parsed) {
+        if (typeOf(entry) != "map" || entry.has("name") == false) {
+            continue
+        }
+        var candidate = "" + entry["name"]
+        if (candidate.startsWith(prefix)) {
+            return candidate
         }
     }
     return ""

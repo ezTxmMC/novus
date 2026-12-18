@@ -176,3 +176,23 @@ method parsingJoinDoc(array<string> lines): string {
     }
     return kept.join("\n")
 }
+
+method parsingDefaultNativeAlias(string header): string {
+    var clean = header.trim()
+    if (clean.startsWith("<") && clean.endsWith(">")) { clean = clean.substring(1, clean.length() - 1) }
+    if (clean.contains("/")) { var parts = clean.split("/"); clean = parts[parts.length() - 1] }
+    var dot = clean.indexOf(".")
+    if (dot > 0) { clean = clean.substring(0, dot) }
+    var out = ""
+    var i = 0
+    while (i < clean.length()) {
+        var ch = clean.charAt(i)
+        var code = ord(ch)
+        var piece = "_"
+        if ((code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57) || ch == "_") { piece = ch }
+        out = out + piece
+        i = i + 1
+    }
+    if (out == "" || (ord(out.charAt(0)) >= 48 && ord(out.charAt(0)) <= 57)) { return "clib_" + out }
+    return out
+}

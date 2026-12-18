@@ -36,7 +36,7 @@ define class ParsingImports {
         this.cursor.advance()
         var target = this.cursor.current()
         if (this.isNativeImportStart(target)) {
-            this.skipNativeImport()
+            this.skipNativeImport(keyword, target)
             return
         }
         if (target.kind == TokenKind.String) {
@@ -57,25 +57,28 @@ define class ParsingImports {
         return this.cursor.tokenAt(this.cursor.pos + 1).kind == TokenKind.String
     }
 
-    method skipNativeImport() {
+    method skipNativeImport(Token keyword, Token langToken) {
         var header = this.cursor.tokenAt(this.cursor.pos + 1).value
-        var state = { "alias": parsingDefaultNativeAlias(header) }
+        var state = { "alias": parsingDefaultNativeAlias(header), "ns": "" }
+        var includes = []
         this.cursor.pos = this.cursor.pos + 2
-        while (this.cursor.atEnd() == false && this.skipNativeClause(state)) {
-        }
+        while (this.cursor.atEnd() == false && this.skipNativeClause(state, includes)) { }
         parsingRecordNativeAlias(this.file, state["alias"])
+        this.file.nativeImports.append(OutlineNativeImport(langToken.text, header, state["alias"], state["ns"], includes, Span(keyword.start, this.cursor.lastEnd())))
     }
 
-    method skipNativeClause(map<string, string> state): bool {
+    method skipNativeClause(map<string, string> state, array<string> includes): bool {
         var word = this.cursor.current()
         if (word.isIdent("as") && this.cursor.identAt(this.cursor.pos + 1)) {
             state["alias"] = this.cursor.tokenAt(this.cursor.pos + 1).text
             this.cursor.pos = this.cursor.pos + 2
             return true
         }
-        var isStrClause = word.isIdent("namespace") || word.isIdent("link") || word.isIdent("include") ||
-            word.isIdent("libpath") || word.isIdent("flag") || word.isIdent("pkgconfig")
-        if (isStrClause && this.cursor.tokenAt(this.cursor.pos + 1).kind == TokenKind.String) {
+        var next = this.cursor.tokenAt(this.cursor.pos + 1)
+        if (next.kind != TokenKind.String) { return false }
+        if (word.isIdent("namespace")) { state["ns"] = next.value; this.cursor.pos = this.cursor.pos + 2; return true }
+        if (word.isIdent("include")) { includes.append(next.value); this.cursor.pos = this.cursor.pos + 2; return true }
+        if (word.isIdent("link") || word.isIdent("libpath") || word.isIdent("flag") || word.isIdent("pkgconfig")) {
             this.cursor.pos = this.cursor.pos + 2
             return true
         }

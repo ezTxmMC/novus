@@ -42,6 +42,11 @@ define class ModuleSources {
         }
         if (isTarget == false) {
             this.addPackageQualifiers(context, items)
+            for (alias in context.syntax.nativeAliases) {
+                var item = candidatesItem(alias, CompletionKind.Module, "native " + alias, CANDIDATES_BUCKET_PROJECT)
+                item.labelDescription = "native"
+                items.append(item)
+            }
         }
         return items
     }

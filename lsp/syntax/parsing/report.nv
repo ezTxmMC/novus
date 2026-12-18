@@ -119,38 +119,42 @@ method parsingRecordNativeAlias(SourceFile file, string alias) {
     }
 }
 
-method parsingDefaultNativeAlias(string header): string {
-    var clean = header.trim()
-    if (clean.startsWith("<") && clean.endsWith(">")) {
-        clean = clean.substring(1, clean.length() - 1)
+method parsingCollectExternMember(ParsingCursor cursor, SourceFile file, string alias) {
+    if (cursor.keywordAt(cursor.pos, "method") && cursor.identAt(cursor.pos + 1)) {
+        parsingReadExternMethod(cursor, file, alias)
+        return
     }
-    if (clean.contains("/")) {
-        var slashParts = clean.split("/")
-        clean = slashParts[slashParts.length() - 1]
+    if (cursor.keywordAt(cursor.pos, "final") && cursor.identAt(cursor.pos + 1)) {
+        var constName = cursor.tokenAt(cursor.pos + 1).text
+        var constType = "object"
+        if (cursor.punctAt(cursor.pos + 2, ":") && cursor.identAt(cursor.pos + 3)) { constType = cursor.tokenAt(cursor.pos + 3).text }
+        file.nativeMembers.append(OutlineNativeMember(alias, constName, "constant", "final " + constName + ": " + constType, [], constType))
     }
-    var dot = clean.indexOf(".")
-    if (dot > 0) {
-        clean = clean.substring(0, dot)
-    }
-    return parsingSanitizeAlias(clean)
 }
 
-method parsingSanitizeAlias(string clean): string {
-    var out = ""
-    var i = 0
-    while (i < clean.length()) {
-        var ch = clean.charAt(i)
-        var code = ord(ch)
-        var ok = (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57) || ch == "_"
-        var piece = "_"
-        if (ok) {
-            piece = ch
+method parsingReadExternMethod(ParsingCursor cursor, SourceFile file, string alias) {
+    var fnName = cursor.tokenAt(cursor.pos + 1).text
+    var at = cursor.pos + 2
+    var params = []
+    if (cursor.punctAt(at, "(")) { at = parsingScanExternParams(cursor, at + 1, params) }
+    var retType = "void"
+    if (cursor.punctAt(at, ":") && cursor.identAt(at + 1)) { retType = cursor.tokenAt(at + 1).text }
+    file.nativeMembers.append(OutlineNativeMember(alias, fnName, "function", fnName + "(" + params.join(", ") + "): " + retType, params, retType))
+}
+
+method parsingScanExternParams(ParsingCursor cursor, integer start, array<string> params): integer {
+    var at = start
+    var piece = []
+    while (at < cursor.tokens.length() && cursor.punctAt(at, ")") == false && cursor.punctAt(at, "}") == false) {
+        if (cursor.punctAt(at, ",")) {
+            if (piece.length() > 0) { params.append(piece.join(" ")); piece = [] }
+            at = at + 1
+            continue
         }
-        out = out + piece
-        i = i + 1
+        piece.append(cursor.tokenAt(at).text)
+        at = at + 1
     }
-    if (out == "" || (ord(out.charAt(0)) >= 48 && ord(out.charAt(0)) <= 57)) {
-        return "clib_" + out
-    }
-    return out
+    if (piece.length() > 0) { params.append(piece.join(" ")) }
+    if (cursor.punctAt(at, ")")) { return at + 1 }
+    return at
 }

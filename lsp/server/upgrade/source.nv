@@ -1,0 +1,87 @@
+package upgrade
+
+import base/platform
+import os
+import path
+
+private final UPGRADE_SOURCE_TIMEOUT = 600
+
+method upgradeFromSource(string repo, string gitRef, string installDir): integer {
+    if (commandExists("git") == false) {
+        stderrWriteLine("novus-lsp upgrade: git is required for --from-source")
+        return 1
+    }
+    if (gitRef != "" && gitRef.startsWith("-")) {
+        stderrWriteLine("novus-lsp upgrade: invalid git ref '" + gitRef + "'")
+        return 1
+    }
+    var workDir = createTempDirectory("novus-lsp-src-")
+    if (workDir == "") {
+        stderrWriteLine("novus-lsp upgrade: failed to create temporary directory")
+        return 1
+    }
+    var srcDir = path.join(workDir, "novus")
+    if (upgradeCloneSourceRepo(repo, gitRef, srcDir) == false) {
+        removeTree(workDir)
+        return 1
+    }
+    var exitCode = upgradeBuildAndInstallSource(srcDir, installDir)
+    removeTree(workDir)
+    return exitCode
+}
+
+method upgradeCloneSourceRepo(string repo, string gitRef, string srcDir): bool {
+    var repoUrl = "https://github.com/" + repo + ".git"
+    var command = "git clone --quiet --depth 1"
+    if (gitRef != "") {
+        command = command + " --branch " + shellQuote(gitRef)
+    }
+    command = command + " -- " + shellQuote(repoUrl) + " " + shellQuote(srcDir) + " 2>&1"
+    stdoutWriteText("cloning " + repoUrl + "...\n")
+    var result = runCommand(command, UPGRADE_SOURCE_TIMEOUT)
+    if (result.exitCode != 0) {
+        stderrWriteLine("novus-lsp upgrade: git clone failed")
+        upgradeReportCommandOutput(result.output)
+        return false
+    }
+    return true
+}
+
+method upgradeBuildAndInstallSource(string srcDir, string installDir): integer {
+    var ext = upgradeExecutableSuffix()
+    var bootCmd = "sh scripts/bootstrap.sh 2>&1"
+    if (operatingSystem() == "windows") {
+        bootCmd = "scripts\\bootstrap.cmd 2>&1"
+    }
+    stdoutWriteText("bootstrapping novusc to compile novus-lsp from source...\n")
+    var bootResult = runCommandIn(srcDir, bootCmd, UPGRADE_SOURCE_TIMEOUT)
+    if (bootResult.exitCode != 0) {
+        stderrWriteLine("novus-lsp upgrade: source bootstrap failed")
+        upgradeReportCommandOutput(bootResult.output)
+        return 1
+    }
+    var builtCompiler = path.join(srcDir, "build", "novusc" + ext)
+    var lspCmd = shellQuote(builtCompiler) + " build lsp/main.nv -o build/novus-lsp" + ext + " 2>&1"
+    stdoutWriteText("building novus-lsp from source...\n")
+    var lspResult = runCommandIn(srcDir, lspCmd, UPGRADE_SOURCE_TIMEOUT)
+    if (lspResult.exitCode != 0) {
+        stderrWriteLine("novus-lsp upgrade: building novus-lsp from source failed")
+        upgradeReportCommandOutput(lspResult.output)
+        return 1
+    }
+    var builtLsp = path.join(srcDir, "build", "novus-lsp" + ext)
+    var destLsp = path.join(installDir, "novus-lsp" + ext)
+    if (upgradeInstallBinaryAtomically(builtLsp, installDir, "novus-lsp" + ext) == false) {
+        stderrWriteLine("novus-lsp upgrade: failed to install novus-lsp into " + installDir)
+        return 1
+    }
+    stdoutWriteText("upgraded novus-lsp (from source) -> " + destLsp + "\n")
+    return 0
+}
+
+method upgradeReportCommandOutput(string text) {
+    var trimmed = text.trim()
+    if (trimmed != "") {
+        stderrWriteLine(trimmed)
+    }
+}

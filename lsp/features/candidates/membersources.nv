@@ -71,6 +71,9 @@ define class MemberSources {
         if (resolver.isModuleQualifier(name)) {
             return this.qualifierMembers(context, resolver, name)
         }
+        if (context.syntax.nativeAliases.contains(name)) {
+            return candidatesNativeMembers(context, name)
+        }
         return nothing()
     }
 

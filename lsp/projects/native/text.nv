@@ -1,0 +1,166 @@
+package native
+
+// C/C++ header text utilities: comment removal, whitespace cleanup,
+// balanced delimiter matching, and API macro stripping.
+
+private final NATIVE_API_MARKERS = [
+    "extern \"C\" ", "HIP_PUBLIC_API ", "HIP_API ", "ZEXPORT ", "__host__ ", "__device__ ",
+    "__global__ ", "noexcept", "throw()", "virtual ", "inline ", "__inline__ ", "static ",
+    "extern ", "constexpr ", "[[nodiscard]] ", "[[deprecated]] ", "CUDARTAPI ", "CUDAAPI "
+]
+
+method nativeIsWordStart(string ch): bool {
+    if (ch == "") { return false }
+    var code = ord(ch)
+    return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || ch == "_"
+}
+
+method nativeIsWordChar(string ch): bool {
+    if (ch == "") { return false }
+    var code = ord(ch)
+    return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57) || ch == "_"
+}
+
+method nativeIsIdent(string word): bool {
+    if (word == "" || nativeIsWordStart(word.charAt(0)) == false) {
+        return false
+    }
+    var i = 1
+    while (i < word.length()) {
+        if (nativeIsWordChar(word.charAt(i)) == false) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+method nativeSkipQuoted(string text, integer from): integer {
+    var quote = text.charAt(from)
+    var i = from + 1
+    while (i < text.length()) {
+        var ch = text.charAt(i)
+        if (ch == "\\") { i = i + 2; continue }
+        if (ch == quote || ch == "\n") { return i + 1 }
+        i = i + 1
+    }
+    return text.length()
+}
+
+method nativeStripComments(string text): string {
+    var parts = []
+    var i = 0
+    var total = text.length()
+    while (i < total) {
+        var ch = text.charAt(i)
+        if (ch == "\"" || ch == "'") {
+            var end = nativeSkipQuoted(text, i)
+            parts.append(text.substring(i, end))
+            i = end
+            continue
+        }
+        if (ch == "/" && i + 1 < total && text.charAt(i + 1) == "/") {
+            var nlAt = text.indexOf("\n", i + 2)
+            if (nlAt < 0) { return parts.join("") }
+            parts.append("\n")
+            i = nlAt + 1
+            continue
+        }
+        if (ch == "/" && i + 1 < total && text.charAt(i + 1) == "*") {
+            var close = text.indexOf("*/", i + 2)
+            if (close < 0) { return parts.join("") }
+            parts.append(" ")
+            i = close + 2
+            continue
+        }
+        parts.append(ch)
+        i = i + 1
+    }
+    return parts.join("")
+}
+
+method nativeFindMatch(string text, integer openAt, string openCh, string closeCh): integer {
+    var depth = 0
+    var i = openAt
+    var total = text.length()
+    while (i < total) {
+        var ch = text.charAt(i)
+        if (ch == "\"" || ch == "'") {
+            i = nativeSkipQuoted(text, i)
+            continue
+        }
+        if (ch == openCh) { depth = depth + 1 }
+        if (ch == closeCh) {
+            depth = depth - 1
+            if (depth == 0) { return i }
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+method nativeCompactSpaces(string text): string {
+    var cleaned = text.replace("\t", " ").replace("\r", " ").replace("\n", " ")
+    var out = []
+    var prevSpace = true
+    var i = 0
+    while (i < cleaned.length()) {
+        var ch = cleaned.charAt(i)
+        if (ch == " ") {
+            if (prevSpace == false) { out.append(" "); prevSpace = true }
+            i = i + 1
+            continue
+        }
+        out.append(ch)
+        prevSpace = false
+        i = i + 1
+    }
+    return out.join("").trim()
+}
+
+method nativeStripAttrCalls(string text, string marker): string {
+    var out = text
+    var guard = 0
+    while (out.contains(marker) && guard < 24) {
+        var idx = out.indexOf(marker)
+        var open = out.indexOf("(", idx + marker.length())
+        if (open < 0) { break }
+        var close = nativeFindMatch(out, open, "(", ")")
+        if (close < 0) { break }
+        out = out.substring(0, idx) + " " + out.substring(close + 1, out.length())
+        guard = guard + 1
+    }
+    return out
+}
+
+method nativeStripNoise(string raw): string {
+    var text = nativeStripAttrCalls(nativeStripAttrCalls(nativeStripAttrCalls(nativeStripAttrCalls(raw, "__attribute__"), "__declspec"), "DEPRECATED"), "__DEPRECATED")
+    for (marker in NATIVE_API_MARKERS) {
+        text = text.replace(marker, " ")
+    }
+    return nativeCompactSpaces(text)
+}
+
+method nativeSplitCommaTop(string text): array<string> {
+    var out = []
+    var start = 0
+    var paren = 0
+    var angle = 0
+    var i = 0
+    while (i < text.length()) {
+        var ch = text.charAt(i)
+        if (ch == "(") { paren = paren + 1 }
+        if (ch == ")" && paren > 0) { paren = paren - 1 }
+        if (ch == "<") { angle = angle + 1 }
+        if (ch == ">" && angle > 0) { angle = angle - 1 }
+        if (ch == "," && paren == 0 && angle == 0) {
+            var piece = text.substring(start, i).trim()
+            if (piece != "") { out.append(piece) }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    var tail = text.substring(start, text.length()).trim()
+    if (tail != "") { out.append(tail) }
+    return out
+}

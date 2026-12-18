@@ -3,15 +3,16 @@ base/model: text
 base/platform: 
 base/text: 
 features/actions: candidates closure lexing model modules outline semantic text workspace
-features/candidates: builtins closure lexing model modules outline parsing platform scanning semantic snippets stdlib text workspace
+features/candidates: builtins closure lexing model modules native outline parsing platform scanning semantic snippets stdlib text workspace
 features/completion: candidates closure lexing markup model outline parsing scanning semantic snippets text workspace
-features/hover: builtins closure lexing model outline parsing scanning semantic targets text workspace
+features/hover: builtins closure lexing model native outline parsing scanning semantic targets text workspace
 features/navigation: closure lexing markup model outline parsing scanning semantic targets text workspace
 features/semtok: lexing model outline semantic text workspace
 features/structure: closure lexing model outline semantic text workspace
 projects/closure: manifest markup modules outline parsing platform stdlib text
 projects/manifest: lexing platform text
 projects/modules: manifest platform text
+projects/native: manifest outline platform text
 projects/stdlib: outline parsing text
 projects/workspace: closure manifest markup modules outline parsing platform semantic stdlib text
 semantics/builtins: 
@@ -24,7 +25,8 @@ server/protocol: model text
 server/queries: completion hover model navigation protocol rpc semtok session structure text workspace
 server/rpc: maybe model platform text
 server/session: model protocol text workspace
-server/wiring: actions candidates checker completion diagnostics edits format hover jobs lexing lifecycle model navigation parsing platform protocol pureline queries rpc semtok session snippets stdlib structure text workspace
+server/upgrade: platform protocol
+server/wiring: actions candidates checker completion diagnostics edits format hover jobs lexing lifecycle model navigation parsing platform protocol pureline queries rpc semtok session snippets stdlib structure text upgrade workspace
 services/checker: model platform text
 services/diagnostics: closure lexing model modules outline platform scanning semantic text workspace
 services/format: lexing model text

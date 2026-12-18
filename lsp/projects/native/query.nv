@@ -100,6 +100,7 @@ method nativeImportNamed(SourceFile syntax, string alias): OutlineNativeImport {
 method nativeSymbolsForAlias(SourceFile syntax, string sourceFile, string alias): array<NativeSymbol> {
     var out = []
     var seen = {}
+    nativeAppendIntrinsics(out, seen)
     for (member in syntax.nativeMembers) {
         if ((member.alias == alias || member.alias == "") && seen.has(member.name) == false) {
             seen[member.name] = true
@@ -128,4 +129,20 @@ method nativeFindSymbol(SourceFile syntax, string sourceFile, string alias, stri
         }
     }
     return nothing()
+}
+
+method nativeAppendIntrinsics(array<NativeSymbol> out, map<string, bool> seen) {
+    var rows = [
+        ["sizeof", "sizeof(string typeName): integer", ["string typeName"], "integer"],
+        ["offsetof", "offsetof(string typeName, string fieldName): integer", ["string typeName", "string fieldName"], "integer"],
+        ["allocStruct", "allocStruct(string typeName, integer count): integer", ["string typeName", "integer count"], "integer"],
+        ["field", "field(integer ptr, string typeName, string fieldName): object", ["integer ptr", "string typeName", "string fieldName"], "object"],
+        ["fieldPtr", "fieldPtr(integer ptr, string typeName, string fieldName): integer", ["integer ptr", "string typeName", "string fieldName"], "integer"],
+        ["setField", "setField(integer ptr, string typeName, string fieldName, object value): void", ["integer ptr", "string typeName", "string fieldName", "object value"], "void"],
+        ["elemPtr", "elemPtr(integer ptr, string typeName, integer index): integer", ["integer ptr", "string typeName", "integer index"], "integer"]
+    ]
+    for (row in rows) {
+        seen[row[0]] = true
+        out.append(NativeSymbol(row[0], NATIVE_KIND_FUNCTION, row[1], row[2], row[3], ""))
+    }
 }

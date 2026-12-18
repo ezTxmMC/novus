@@ -50,6 +50,22 @@ method indexDeclaration(string d, string head, string name, map<string, string> 
 
 // Overloads are told apart by their number of parameters: fnode:name/arity/n.
 method indexMethod(string d, string name, map<string, string> prog) {
+    if (isKernelMethod(d)) {
+        prog["kernel:" + name] = d
+        prog["clib:hip"] = "1"
+        prog["clib:hipkernel"] = "1"
+        prog["clib:needcpp"] = "1"
+        notePackage(name, prog)
+        return
+    }
+    if (isDeviceMethod(d)) {
+        prog["devicefn:" + name] = d
+        prog["clib:hip"] = "1"
+        prog["clib:hipkernel"] = "1"
+        prog["clib:needcpp"] = "1"
+        notePackage(name, prog)
+        return
+    }
     var key = name + "/" + arityOf(d)
     var count = 0
     if (prog.has("func:" + key)) {
@@ -114,6 +130,9 @@ method indexUnqualified(array<string> decls, map<string, string> prog): integer 
     for (d in decls) {
         var head = nodeHead(d)
         if (head != "method" && head != "global") {
+            continue
+        }
+        if (head == "method" && isGpuMethod(d)) {
             continue
         }
         var name = nodeChild(d, 1)

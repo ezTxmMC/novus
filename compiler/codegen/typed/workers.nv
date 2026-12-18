@@ -31,7 +31,7 @@ final MAX_WORKER_ROUNDS = 24
 
 // Can the method have a worker: a plain method of its own, with numbers in its signature?
 method isWorkerCandidate(string m, map<string, string> prog): bool {
-    if (isNativeMethod(m) || isAbstractMethod(m) || isAsyncMethod(m) || hasCBlock(m) || hasTryOrDefer(m)) {
+    if (isNativeMethod(m) || isAbstractMethod(m) || isAsyncMethod(m) || isGpuMethod(m) || hasCBlock(m) || hasTryOrDefer(m)) {
         return false
     }
     if (prog["func:" + methodName(m) + "/" + arityOf(m)] != "1") {

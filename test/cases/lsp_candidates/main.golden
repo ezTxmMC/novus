@@ -287,11 +287,13 @@ expression: 20 items: true false await thread virtual readFile writeFile fileExi
   5 readFile (Function) method readFile(string path): string => readFile($1)
 its documentation: Reads a whole file; the empty string when it cannot be opened.
 a keyword: 5 while (Keyword) keyword | `while (condition) { ... }` re
-== annotations (4)
+== annotations (6)
   5 Deprecated (Struct) @Deprecated{text="...", since="..."} => Deprecated{text="$1"}
   5 Interface (Struct) @Interface
   5 Abstract (Struct) @Abstract
   5 Warning (Struct) @Warning
+  5 Kernel (Struct) @Kernel
+  5 Device (Struct) @Device
 == the keywords of an nvh header (6)
   5 prop (Keyword) keyword
   5 ref (Keyword) keyword

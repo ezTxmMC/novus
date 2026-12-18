@@ -77,7 +77,7 @@ define class DiagnosticsNameJudge {
     // A function of that name with another arity, a built-in, a type or a variable: the compiler says something else.
     method isDeclaredSomewhere(Scope scope, string name): bool {
         var index = this.context.index()
-        if (this.context.resolver().isBuiltinCall(name) || index.functionsNamed(name).length() > 0 || isSome(index.typeNamed(name))) {
+        if (this.context.resolver().isBuiltinCall(name) || diagnosticsIsGpuCast(name) || index.functionsNamed(name).length() > 0 || isSome(index.typeNamed(name))) {
             return true
         }
         return this.lookups.isKnownName(scope, name)
@@ -105,7 +105,7 @@ define class DiagnosticsNameJudge {
     }
 
     method isTypeOrModule(string name): bool {
-        return isSome(this.context.index().typeNamed(name)) || this.context.index().hasQualifier(name) || this.context.syntax.nativeAliases.contains(name)
+        return isSome(this.context.index().typeNamed(name)) || this.context.index().hasQualifier(name) || this.context.syntax.nativeAliases.contains(name) || diagnosticsIsKernelRef(this.context, name)
     }
 
     method isConstantOfOwnEnum(Scope scope, string name): bool {

@@ -67,5 +67,7 @@ private final BUILTINS_ANNOTATION_ROWS = [
     "Deprecated|string text, string since|void|0|2|Marks a method as deprecated: the first call prints a runtime warning with `text` and `since` (the version).",
     "Interface||void|0|0|Marks a method as implementing an interface member. Accepted by novusc, no effect.",
     "Abstract||void|0|0|Marks a method as implementing an abstract member. Accepted by novusc, no effect.",
-    "Warning||void|0|0|Marks a member as one to be careful with. Accepted by novusc, no effect."
+    "Warning||void|0|0|Marks a member as one to be careful with. Accepted by novusc, no effect.",
+    "Kernel||void|0|0|Marks a top-level method as a GPU kernel (`__global__`), launched via `gpu.launch` / `gpu.launchSync` / `gpu.launchStream`.",
+    "Device||void|0|0|Marks a top-level method as a GPU device helper (`__device__`), callable from `@Kernel` and `@Device` methods."
 ]

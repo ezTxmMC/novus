@@ -2,6 +2,7 @@ package expr
 
 import ast
 import codegen/emit
+import codegen/gpu
 import parser
 import std
 
@@ -75,6 +76,20 @@ method genWorkerExprCall(string target, string node, integer from, integer nargs
 // module.function(args): functions of imported modules are namespaced.
 method genQualifiedCall(string module, string fname, string node, integer from, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
     var nargs = nodeCount(node) - from
+    if (isGpuLaunchCall(module, fname) && prog.has("pkg:gpu")) {
+        if (nargs < 3) {
+            fail("gpu." + fname + "() requires kernel, grid and block arguments", ctx["pos"])
+        }
+        var kernelNode = nodeChild(node, from)
+        var launchExprs = []
+        var j = from + 1
+        var total = nodeCount(node)
+        while (j < total) {
+            launchExprs.append(genExpr(nodeChild(node, j), prog, ctx, locals))
+            j = j + 1
+        }
+        return emitGpuLaunch(fname, kernelNode, launchExprs, prog, ctx["pkg"], ctx["pos"])
+    }
     var name = module + "." + fname
     if (prog.has("func:" + name + "/" + nargs) || prog.has("func:" + name + "/*")) {
         if (isTypedContext(ctx) && prog.has("func:" + name + "/" + nargs)) {
@@ -105,8 +120,30 @@ method genQualifiedCall(string module, string fname, string node, integer from, 
     return ""
 }
 
-// Direct zero-boilerplate call on an `import c` / `import cpp` alias (`hip.hipGetDeviceCount(...)`).
+// Direct zero-boilerplate call on an `import c` / `import cpp` alias (`hip.hipGetDeviceCount(...)`),
+// plus compile-time struct/sizeof/field intrinsics (`lt.sizeof("T")`, `lt.allocStruct("T")`, `lt.field(...)`).
 method genNativeLibCall(string module, string fname, string node, integer from, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    if (isNativeIntrinsicName(fname)) {
+        var argNodes = []
+        var argExprs = []
+        var j = from
+        var total = nodeCount(node)
+        while (j < total) {
+            var child = nodeChild(node, j)
+            var idx = j - from
+            var isMeta = (idx == 0 && (fname == "sizeof" || fname == "offsetof" || fname == "allocStruct")) ||
+                (idx == 1 && (fname == "offsetof" || fname == "field" || fname == "fieldPtr" || fname == "setField" || fname == "elemPtr")) ||
+                (idx == 2 && (fname == "field" || fname == "fieldPtr" || fname == "setField"))
+            argNodes.append(child)
+            if (isMeta) {
+                argExprs.append("")
+            } else {
+                argExprs.append(genExpr(child, prog, ctx, locals))
+            }
+            j = j + 1
+        }
+        return emitNativeIntrinsic(fname, argNodes, argExprs, prog, ctx["pos"])
+    }
     prog["clib:needcpp"] = "1"
     var sym = resolveNativeSym(module, fname, prog)
     var wrappedArgs = []

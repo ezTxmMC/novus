@@ -91,6 +91,16 @@ method computesWithNumbers(string node, map<string, string> prog, map<string, st
 // evaluate them in order - or an empty array when the node's operands need no
 // ordering.
 method sequenceOperands(string node, map<string, string> prog, map<string, string> ctx, map<string, string> locals): array<string> {
+    if (isList(node) && nodeHead(node) == "mcall") {
+        var mod = nodeChild(node, 1)
+        var fn = nodeChild(node, 2)
+        if (mod == "gpu" && (fn == "launch" || fn == "launchSync" || fn == "launchStream")) {
+            return []
+        }
+        if (prog.has("clib:" + mod) && isNativeIntrinsicName(fn)) {
+            return []
+        }
+    }
     if (hasEffects(node, prog, ctx, locals) == false) {
         return []
     }

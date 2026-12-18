@@ -55,6 +55,8 @@ method exit(integer code) | method fileExists(string path): bool
 @Interface (0..0)
 @Abstract (0..0)
 @Warning (0..0)
+@Kernel (0..0)
+@Device (0..0)
 lexer keywords: 24, undocumented: []
 types: string integer float bool array map object, undocumented: []
 contextual: true true true

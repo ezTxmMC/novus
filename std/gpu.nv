@@ -1,0 +1,47 @@
+package gpu
+
+// Native GPU kernel intrinsics and host launch helpers (`@Kernel` / `@Device`).
+// Inside `@Kernel` / `@Device` methods, these calls compile directly to HIP/CUDA
+// device built-ins; from host code, `launch`, `launchSync` and `launchStream`
+// compile directly to `hipLaunchKernelGGL(...)`.
+
+// Computes 1D grid block count covering `length` elements with `threads` per block.
+method grid1D(integer length, integer threads): integer {
+    if (length <= 0 || threads <= 0) {
+        return 0
+    }
+    return 1 + (length - 1) / threads
+}
+
+// Device thread/block/grid intrinsics (compiled inline inside @Kernel / @Device).
+method threadIdxX(): integer { return 0 }
+method threadIdxY(): integer { return 0 }
+method threadIdxZ(): integer { return 0 }
+method blockIdxX(): integer { return 0 }
+method blockIdxY(): integer { return 0 }
+method blockIdxZ(): integer { return 0 }
+method blockDimX(): integer { return 1 }
+method blockDimY(): integer { return 1 }
+method blockDimZ(): integer { return 1 }
+method gridDimX(): integer { return 1 }
+method gridDimY(): integer { return 1 }
+method gridDimZ(): integer { return 1 }
+method globalIdX(): integer { return 0 }
+method globalIdY(): integer { return 0 }
+method globalIdZ(): integer { return 0 }
+method syncThreads() {}
+
+// Block-shared memory declarations inside @Kernel methods.
+method sharedFloat32(integer count): object { return null }
+method sharedFloat64(integer count): object { return null }
+method sharedInt32(integer count): object { return null }
+method sharedUint8(integer count): object { return null }
+method sharedBf16(integer count): object { return null }
+
+// Device atomic add (`atomicAdd(&ptr[index], value)`).
+method atomicAdd(object ptr, integer index, object value): object { return value }
+
+// Host kernel launchers (intercepted by compiler codegen).
+method launch(): integer native "nv_gpu_launch_stub" variadic
+method launchSync(): integer native "nv_gpu_launch_sync_stub" variadic
+method launchStream(): integer native "nv_gpu_launch_stream_stub" variadic

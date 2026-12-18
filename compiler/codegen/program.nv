@@ -3,6 +3,7 @@ package codegen
 import ast
 import codegen/emit
 import codegen/expr
+import codegen/gpu
 import codegen/index
 import codegen/order
 import codegen/typed
@@ -86,6 +87,10 @@ method newProgramParts(): map<string, object> {
 }
 
 method genDeclaration(string d, string head, map<string, string> prog, map<string, object> parts) {
+    if (head == "method" && isGpuMethod(d)) {
+        parts["cblocks"].append(genGpuMethodUnit(d, prog))
+        return
+    }
     if (head == "method" && isNativeMethod(d) == false) {
         genFunctionUnit(d, prog, parts)
         return

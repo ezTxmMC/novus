@@ -50,3 +50,15 @@ method isAsyncMethod(string m): bool {
 method isNativeMethod(string m): bool {
     return nodeHead(nodeChild(m, 5)) == "native"
 }
+
+method isKernelMethod(string m): bool {
+    return hasAnnotation(m, "Kernel") || hasAnnotation(m, "kernel")
+}
+
+method isDeviceMethod(string m): bool {
+    return hasAnnotation(m, "Device") || hasAnnotation(m, "device")
+}
+
+method isGpuMethod(string m): bool {
+    return isKernelMethod(m) || isDeviceMethod(m)
+}

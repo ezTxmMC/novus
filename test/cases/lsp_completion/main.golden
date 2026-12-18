@@ -73,7 +73,7 @@ context: importTarget prefix=[] replace=[]
   21_lib lib (Folder) package folder
   21_other other (Folder) package folder
   41_arrays arrays (Module) std module
-items: 42 incomplete=false
+items: 43 incomplete=false
 == importTarget with a prefix
 context: importTarget prefix=[ge] replace=[ge]
   21_geo geo (Folder) package folder
@@ -131,9 +131,11 @@ items: 0 incomplete=false
 context: annotation prefix=[] replace=[]
   51_abstract Abstract (Struct) @Abstract
   51_deprecated Deprecated (Struct) @Deprecated{text="...", since="..."} => Deprecated{text="$1"}
+  51_device Device (Struct) @Device
   51_interface Interface (Struct) @Interface
+  51_kernel Kernel (Struct) @Kernel
   51_warning Warning (Struct) @Warning
-items: 4 incomplete=false
+items: 6 incomplete=false
 == annotation with a prefix
 context: annotation prefix=[Dep] replace=[Dep]
   51_deprecated Deprecated (Struct) @Deprecated{text="...", since="..."} => Deprecated{text="$1"}
@@ -142,9 +144,9 @@ items: 1 incomplete=false
 context: annotation prefix=[] replace=[]
   51_abstract Abstract (Struct) @Abstract
   51_deprecated Deprecated (Struct) @Deprecated{text="...", since="..."} => Deprecated{text="$1"}
+  51_device Device (Struct) @Device
   51_interface Interface (Struct) @Interface
-  51_warning Warning (Struct) @Warning
-items: 4 incomplete=false
+items: 6 incomplete=false
 == annotation arguments
 context: fieldName prefix=[] replace=[] type=[Deprecated] detail=[annotation|]
   11_since since (Field) string since => since=
@@ -168,7 +170,7 @@ context: expression prefix=[] replace=[]
   21_color Color (Enum) define enum Color
   21_describe describe (Function) method describe(Shape shape): string => describe($1)
   21_geo geo (Module) package
-items: 75 incomplete=false
+items: 76 incomplete=false
 == the brace of a body is no object literal
 context: statement prefix=[] replace=[]
   21_a A (Class) define class A => A($1)

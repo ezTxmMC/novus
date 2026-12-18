@@ -1,0 +1,198 @@
+package main
+
+import ffi
+import gpu
+import os
+import path
+import test
+
+// Tests for unsigned/bulk FFI, BF16/FP8, native struct intrinsics, and @Kernel/@Device GPU codegen.
+
+method gpuTestNovuscBin(): string {
+    var envBin = os.env("NOVUSC")
+    if (envBin != "" && os.isFile(envBin)) { return envBin }
+    var ext = ""
+    if (os.platform() == "windows") { ext = ".exe" }
+    var local = path.join(os.cwd(), "build", "novusc" + ext)
+    if (os.isFile(local)) { return local }
+    return "novusc" + ext
+}
+
+method testFfiUnsignedAndBulkOps() {
+    var u8 = ffi.uint8Box(200); var u16 = ffi.uint16Box(50000)
+    var u32 = ffi.uint32Box(3000000000); var u64 = ffi.uint64Box(9000000000)
+    defer { u8.free(); u16.free(); u32.free(); u64.free() }
+    test.assertEqual(u8.get(), 200, "uint8Box initial")
+    test.assertEqual(u16.get(), 50000, "uint16Box initial")
+    test.assertEqual(u32.get(), 3000000000, "uint32Box initial")
+    test.assertEqual(u64.get(), 9000000000, "uint64Box initial")
+    u8.set(255)
+    u16.set(65535)
+    test.assertEqual(u8.get(), 255, "uint8Box updated")
+    test.assertEqual(u16.get(), 65535, "uint16Box updated")
+
+    var a = ffi.float32Array(4)
+    var b = ffi.float32Array(4)
+    defer { a.free(); b.free() }
+    a.fromArray([1.5, 2.5, 3.5, 4.5])
+    var arr = a.toArray()
+    test.assertEqual(arr.length(), 4, "toArray length")
+    test.assertNear(arr[2], 3.5, 0.001, "fromArray/toArray roundtrip")
+    test.assertTrue(a.allFinite(), "allFinite on normal values")
+    test.assertNear(a.maxAbsDiff(3.0), 1.5, 0.001, "maxAbsDiff vs scalar")
+    b.fill(3.0)
+    test.assertTrue(b.allEqual(3.0), "fill + allEqual")
+    b.zero()
+    test.assertTrue(b.allEqual(0.0), "zero clears buffer")
+
+    var bytes = ffi.uint8Array(8)
+    defer { bytes.free() }
+    bytes.fill(0x5a)
+    test.assertEqual(bytes.get(7), 0x5a, "uint8Array fill")
+    ffi.memset(bytes.ptr(), 0x11, 8)
+    test.assertEqual(bytes.get(0), 0x11, "ffi.memset updates buffer")
+}
+
+method testFfiBf16AndFp8Conversions() {
+    test.assertEqual(ffi.float32ToBits(1.0), 0x3f800000, "1.0f IEEE754 bits")
+    test.assertNear(ffi.float32FromBits(0x40400000), 3.0, 0.0001, "bits to 3.0f")
+
+    var bfOne = ffi.bf16FromFloat(1.0)
+    test.assertEqual(bfOne, 0x3f80, "bf16 1.0 bits")
+    test.assertNear(ffi.bf16ToFloat(bfOne), 1.0, 0.0001, "bf16 1.0 roundtrip")
+
+    var src = ffi.float32Array(4)
+    var bfBuf = ffi.uint16Array(4)
+    var dst = ffi.float32Array(4)
+    defer { src.free(); bfBuf.free(); dst.free() }
+    src.fromArray([1.0, -2.5, 4.0, 128.0])
+    ffi.float32ToBf16(src.ptr(), bfBuf.ptr(), 4)
+    ffi.bf16ToFloat32(bfBuf.ptr(), dst.ptr(), 4)
+    test.assertNear(dst.get(0), 1.0, 0.01, "bulk bf16[0]")
+    test.assertNear(dst.get(1), -2.5, 0.01, "bulk bf16[1]")
+    test.assertNear(dst.get(3), 128.0, 0.01, "bulk bf16[3]")
+    var dst2 = ffi.float32Array(4)
+    defer { dst2.free() }
+    bfBuf.toFloat32Bf16(dst2)
+    test.assertNear(dst2.get(2), 4.0, 0.01, "uint16Array.toFloat32Bf16")
+
+    var fp8One = ffi.fp8e4m3FromFloat(1.0)
+    test.assertEqual(fp8One, 0x38, "fp8 e4m3 1.0 bits")
+    test.assertNear(ffi.fp8e4m3ToFloat(fp8One), 1.0, 0.0001, "fp8 e4m3 1.0 roundtrip")
+
+    var fp8Buf = ffi.uint8Array(4)
+    var fp8Out = ffi.float32Array(4)
+    defer { fp8Buf.free(); fp8Out.free() }
+    src.fromArray([0.5, 1.0, -2.0, 4.0])
+    ffi.float32ToFp8e4m3(src.ptr(), fp8Buf.ptr(), 4)
+    fp8Buf.toFloat32Fp8(fp8Out)
+    test.assertNear(fp8Out.get(0), 0.5, 0.01, "uint8Array.toFloat32Fp8[0]")
+    test.assertNear(fp8Out.get(2), -2.0, 0.01, "uint8Array.toFloat32Fp8[2]")
+    test.assertNear(fp8Out.get(3), 4.0, 0.01, "uint8Array.toFloat32Fp8[3]")
+}
+
+method testNativeStructIntrinsics() {
+    var bin = gpuTestNovuscBin()
+    var dir = test.tempDir("nv-struct-intr")
+    var hdr = "#pragma once\n#include <stdint.h>\n#include <string.h>\n" +
+        "typedef struct { int32_t x; float y; } Inner;\n" +
+        "typedef struct { char name[32]; int32_t dims[3]; Inner inner; } DemoInfo;\n" +
+        "static inline void fill_demo(DemoInfo *p, int32_t idx) {\n" +
+        "    strcpy(p->name, \"rx-test\");\n" +
+        "    p->dims[0] = 64 + idx; p->dims[1] = 128; p->dims[2] = 256;\n" +
+        "    p->inner.x = 7 + idx; p->inner.y = 2.5f;\n" +
+        "}\n" +
+        "static inline int32_t read_inner_x(const Inner *in) { return in->x; }\n"
+    os.writeFile(path.join(dir, "demo_struct.h"), hdr)
+    var prog = "import ffi\nimport c \"demo_struct.h\" as ds\n" +
+        "var arr = ds.allocStruct(\"DemoInfo\", 2)\n" +
+        "var p0 = ds.elemPtr(arr, \"DemoInfo\", 0)\n" +
+        "var p1 = ds.elemPtr(arr, \"DemoInfo\", 1)\n" +
+        "ds.fill_demo(p0, 0)\nds.fill_demo(p1, 10)\n" +
+        "ds.setField(p0, \"DemoInfo\", \"dims[1]\", 512)\n" +
+        "var inPtr = ds.fieldPtr(p1, \"DemoInfo\", \"inner\")\n" +
+        "var okSize = ds.sizeof(\"DemoInfo\") >= 44 && ds.offsetof(\"DemoInfo\", \"dims\") >= 32\n" +
+        "println \"\" + okSize + \"|\" + ds.field(p0, \"DemoInfo\", \"name\") + \"|\" + " +
+        "ds.field(p0, \"DemoInfo\", \"dims[1]\") + \"|\" + ds.field(p1, \"DemoInfo\", \"inner.x\") + \"|\" + " +
+        "ds.read_inner_x(inPtr)\n" +
+        "ffi.free(arr)\n"
+    var src = path.join(dir, "main.nv")
+    os.writeFile(src, prog)
+    var res = os.spawn(bin, ["run", src])
+    test.assertEqual(res["code"], 0, "struct intrinsics run exits 0")
+    test.assertEqual(("" + res["stdout"]).trim(), "true|rx-test|512|17|17", "struct intrinsics output")
+}
+
+method testGpuKernelCodegenEmit() {
+    test.assertEqual(gpu.grid1D(1000, 256), 4, "gpu.grid1D ceil div")
+    test.assertEqual(gpu.grid1D(256, 256), 1, "gpu.grid1D exact div")
+    test.assertEqual(gpu.grid1D(0, 256), 0, "gpu.grid1D zero length")
+
+    var bin = gpuTestNovuscBin()
+    var dir = test.tempDir("nv-gpu-emit")
+    var src = path.join(dir, "kern.nv")
+    var outC = path.join(dir, "kern.cpp")
+    var prog = "import ffi\nimport gpu\n" +
+        "@Device method helper(float32 x, float32 s): float32 { return x * s }\n" +
+        "@Kernel method tileKernel(ptr<bf16> a, ptr<fp8> b, ptr<float32> out, integer n) {\n" +
+        "    var tile = gpu.sharedFloat32(64)\n" +
+        "    var i = gpu.globalIdX()\n" +
+        "    gpu.syncThreads()\n" +
+        "    if (i < n) {\n" +
+        "        tile[gpu.threadIdxX()] = helper(float32(a[i]), float32(b[i]))\n" +
+        "        gpu.syncThreads()\n" +
+        "        out[i] = tile[gpu.threadIdxX()]\n" +
+        "    }\n}\n" +
+        "method main() {\n" +
+        "    var p = ffi.NULL\n" +
+        "    gpu.launchSync(tileKernel, gpu.grid1D(64, 64), [64], p, p, p, 64)\n" +
+        "    gpu.launchStream(tileKernel, [1, 1, 1], [64, 1, 1], 0, p, p, p, p, 64)\n}\n"
+    os.writeFile(src, prog)
+    var em = os.spawn(bin, ["emit", src, "-o", outC])
+    test.assertEqual(em["code"], 0, "emit @Kernel exits 0")
+    var code = os.readFile(outC)
+    test.assertContains(code, "hipkernel=1", "native metadata marks hipkernel=1")
+    test.assertContains(code, "#include <hip/hip_runtime.h>", "auto hip_runtime header")
+    test.assertContains(code, "#include <hip/hip_bfloat16.h>", "auto hip_bfloat16 header")
+    test.assertContains(code, "#include <hip/hip_fp8.h>", "auto hip_fp8 header")
+    test.assertContains(code, "__device__ static float nv_dev_helper", "emits unboxed @Device fn")
+    test.assertContains(code, "__global__ void nv_kern_tileKernel", "emits unboxed @Kernel fn")
+    test.assertContains(code, "__shared__ float tile[64];", "emits __shared__ tile")
+    test.assertContains(code, "__syncthreads();", "emits __syncthreads")
+    test.assertContains(code, "hipLaunchKernelGGL(nv_kern_tileKernel", "emits hipLaunchKernelGGL")
+}
+
+method testGpuKernelLiveHipWhenAvailable() {
+    var rocm = os.env("ROCM_PATH")
+    if (rocm == "") { rocm = "/opt/rocm" }
+    if (os.isFile(path.join(rocm, "include", "hip", "hip_runtime.h")) == false || os.hasCommand("hipcc") == false) {
+        test.skip("ROCm hipcc not installed")
+        return
+    }
+    var bin = gpuTestNovuscBin()
+    var dir = test.tempDir("nv-gpu-live")
+    var src = path.join(dir, "live.nv")
+    var prog = "import ffi\nimport gpu\nimport cpp \"<hip/hip_runtime.h>\" as hip link \"amdhip64\"\n" +
+        "@Device method scaleVal(float32 x, float32 f): float32 { return x * f }\n" +
+        "@Kernel method scaleKernel(ptr<float32> data, integer n, float32 factor) {\n" +
+        "    var i = gpu.globalIdX()\n    if (i < n) { data[i] = scaleVal(data[i], factor) }\n}\n" +
+        "method main() {\n" +
+        "    var cnt = ffi.int32Box(0)\n    defer { cnt.free() }\n" +
+        "    if (hip.hipGetDeviceCount(cnt) != hip.hipSuccess || cnt.get() <= 0) { println \"skip\"; return }\n" +
+        "    var prop = hip.allocStruct(\"hipDeviceProp_t\")\n    defer { ffi.free(prop) }\n" +
+        "    hip.hipGetDeviceProperties(prop, 0)\n" +
+        "    var maxX = hip.field(prop, \"hipDeviceProp_t\", \"maxThreadsDim[0]\")\n" +
+        "    var host = ffi.float32Array(4)\n    var out = ffi.float32Array(4)\n" +
+        "    var dev = ffi.ptrBox()\n    defer { host.free(); out.free(); dev.free() }\n" +
+        "    host.fromArray([1.0, 2.0, 3.0, 4.0])\n" +
+        "    hip.hipMalloc(dev, host.byteLength())\n    defer { hip.hipFree(dev.get()) }\n" +
+        "    hip.hipMemcpy(dev.get(), host, host.byteLength(), hip.hipMemcpyHostToDevice)\n" +
+        "    gpu.launchSync(scaleKernel, gpu.grid1D(4, 64), [64], dev.get(), 4, 3.0)\n" +
+        "    hip.hipMemcpy(out, dev.get(), host.byteLength(), hip.hipMemcpyDeviceToHost)\n" +
+        "    println \"ok:\" + (maxX > 0) + \":\" + out.get(0) + \",\" + out.get(3)\n}\n"
+    os.writeFile(src, prog)
+    var res = os.spawn(bin, ["run", src])
+    test.assertEqual(res["code"], 0, "live GPU @Kernel run exits 0")
+    var out = ("" + res["stdout"]).trim()
+    test.assertTrue(out == "skip" || out.startsWith("ok:true:3.000000,12.000000"), "live GPU result: " + out)
+}

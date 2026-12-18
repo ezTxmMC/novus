@@ -177,14 +177,23 @@ method diagnosticsReportLine(Document document, Diagnostic finding): string {
 }
 
 method diagnosticsSeverityName(Severity severity): string {
-    if (severity == Severity.Error) {
-        return "error"
-    }
-    if (severity == Severity.Warning) {
-        return "warning"
-    }
-    if (severity == Severity.Information) {
-        return "information"
-    }
+    if (severity == Severity.Error) { return "error" }
+    if (severity == Severity.Warning) { return "warning" }
+    if (severity == Severity.Information) { return "information" }
     return "hint"
+}
+
+private final DIAGNOSTICS_GPU_CASTS = ["float32", "f32", "float64", "f64", "int32", "i32", "int64", "i64", "uint8", "u8", "uint16", "u16", "uint32", "u32", "uint64", "u64", "usize", "bf16", "fp8", "fp8e4m3"]
+
+method diagnosticsIsGpuCast(string name): bool {
+    return DIAGNOSTICS_GPU_CASTS.contains(name)
+}
+
+method diagnosticsIsKernelRef(FileContext context, string name): bool {
+    for (symbol in context.index().functionsNamed(name)) {
+        for (anno in symbol.decl.annotations) {
+            if (anno.name == "Kernel" || anno.name == "kernel") { return true }
+        }
+    }
+    return false
 }

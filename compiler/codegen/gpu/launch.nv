@@ -1,0 +1,75 @@
+package gpu
+
+import ast
+import codegen/index
+
+// Host-side launch codegen for `gpu.launch(...)`, `gpu.launchSync(...)`, and
+// `gpu.launchStream(...)` targeting `@Kernel` methods.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+method isGpuLaunchCall(string module, string fname): bool {
+    return module == "gpu" && (fname == "launch" || fname == "launchSync" || fname == "launchStream")
+}
+
+method resolveKernelName(string kernelNode, map<string, string> prog, string pkg, string pos): string {
+    var name = kernelNode
+    if (isList(kernelNode) && nodeHead(kernelNode) == "mget") {
+        name = nodeChild(kernelNode, 1) + "." + nodeChild(kernelNode, 2)
+    }
+    if (prog.has("kernel:" + name)) {
+        return name
+    }
+    if (pkg != "" && prog.has("kernel:" + pkg + "." + name)) {
+        return pkg + "." + name
+    }
+    fail("'" + name + "' is not a @Kernel method", pos)
+    return ""
+}
+
+method emitGpuLaunch(string fname, string kernelNode, array<string> argExprs, map<string, string> prog, string pkg, string pos): string {
+    var isStream = fname == "launchStream"
+    var minMeta = 2
+    if (isStream) { minMeta = 4 }
+    if (argExprs.length() < minMeta) {
+        fail("gpu." + fname + "() requires kernel, grid and block arguments", pos)
+    }
+    var kname = resolveKernelName(kernelNode, prog, pkg, pos)
+    var kdecl = prog["kernel:" + kname]
+    var params = paramsNode(kdecl)
+    var expectedArgs = nodeCount(params) - 1
+    var providedArgs = argExprs.length() - minMeta
+    if (providedArgs != expectedArgs) {
+        fail("@Kernel '" + kname + "' expects " + expectedArgs + " argument(s), got " + providedArgs, pos)
+    }
+    var gridExpr = argExprs[0]
+    var blockExpr = argExprs[1]
+    var shmemExpr = "0"
+    var streamExpr = "nullptr"
+    if (isStream) {
+        shmemExpr = "(size_t)nv_as_int(" + argExprs[2] + ")"
+        streamExpr = "static_cast<hipStream_t>(nv_ffi_to_ptr(" + argExprs[3] + "))"
+    }
+    var launchArgs = []
+    var i = 0
+    while (i < expectedArgs) {
+        var ptype = nodeChild(nodeChild(params, i + 1), 1)
+        launchArgs.append(gpuUnboxLaunchArg(ptype, argExprs[minMeta + i]))
+        i = i + 1
+    }
+    var argsSuffix = ""
+    if (launchArgs.length() > 0) {
+        argsSuffix = ", " + launchArgs.join(", ")
+    }
+    var tail = "return nv_int((long long)_nv_st);"
+    if (fname == "launchSync") {
+        tail = "if (_nv_st != hipSuccess) { return nv_int((long long)_nv_st); } return nv_int((long long)hipDeviceSynchronize());"
+    }
+    return "([&]() -> nv { unsigned int _nv_gx, _nv_gy, _nv_gz, _nv_bx, _nv_by, _nv_bz; " +
+        "nv_ffi_dim3_xyz(" + gridExpr + ", &_nv_gx, &_nv_gy, &_nv_gz); " +
+        "nv_ffi_dim3_xyz(" + blockExpr + ", &_nv_bx, &_nv_by, &_nv_bz); " +
+        "hipLaunchKernelGGL(" + gpuKernelCName(kname) + ", dim3(_nv_gx, _nv_gy, _nv_gz), dim3(_nv_bx, _nv_by, _nv_bz), " +
+        shmemExpr + ", " + streamExpr + argsSuffix + "); " +
+        "hipError_t _nv_st = hipGetLastError(); " + tail + " })()"
+}

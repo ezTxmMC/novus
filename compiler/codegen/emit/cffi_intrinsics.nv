@@ -1,0 +1,138 @@
+package emit
+
+import ast
+
+// Compile-time C/C++ type, struct allocation and field intrinsics exposed on
+// every `import c` / `import cpp` alias (`alias.sizeof("T")`,
+// `alias.offsetof("T", "f")`, `alias.allocStruct("T" [, n])`,
+// `alias.field(p, "T", "f")`, `alias.fieldPtr(p, "T", "f")`,
+// `alias.setField(p, "T", "f", v)`, `alias.elemPtr(p, "T", idx)`).
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+method isNativeIntrinsicName(string fname): bool {
+    return fname == "sizeof" || fname == "offsetof" || fname == "allocStruct" ||
+        fname == "field" || fname == "fieldPtr" || fname == "setField" || fname == "elemPtr"
+}
+
+method isValidNativeTypeText(string text): bool {
+    if (text == "") {
+        return false
+    }
+    var i = 0
+    while (i < text.length()) {
+        var ch = text.charAt(i)
+        var ok = (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9") ||
+            ch == "_" || ch == ":" || ch == "*" || ch == " " || ch == "<" || ch == ">" || ch == ","
+        if (ok == false) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+method isValidNativeFieldText(string text): bool {
+    if (text == "") {
+        return false
+    }
+    var i = 0
+    var inBracket = false
+    var bracketDigits = 0
+    while (i < text.length()) {
+        var ch = text.charAt(i)
+        if (inBracket) {
+            if (ch == "]") {
+                if (bracketDigits == 0) { return false }
+                inBracket = false
+                i = i + 1
+                continue
+            }
+            if ((ch >= "0" && ch <= "9") == false) { return false }
+            bracketDigits = bracketDigits + 1
+            i = i + 1
+            continue
+        }
+        if (ch == "[") {
+            inBracket = true
+            bracketDigits = 0
+            i = i + 1
+            continue
+        }
+        var ok = (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9") ||
+            ch == "_" || ch == "."
+        if (ok == false) {
+            return false
+        }
+        i = i + 1
+    }
+    return inBracket == false
+}
+
+method extractNativeStringArg(string argNode, string label, string pos): string {
+    if (isList(argNode) == false || nodeHead(argNode) != "str") {
+        fail(label + " must be a string literal", pos)
+    }
+    return sexpUnescape(nodeChild(argNode, 1)).trim()
+}
+
+method extractNativeTypeArg(string argNode, string pos): string {
+    var text = extractNativeStringArg(argNode, "native type name", pos)
+    if (isValidNativeTypeText(text) == false) {
+        fail("invalid native C/C++ type name '" + text + "'", pos)
+    }
+    return text
+}
+
+method extractNativeFieldArg(string argNode, string pos): string {
+    var text = extractNativeStringArg(argNode, "native field name", pos)
+    if (isValidNativeFieldText(text) == false) {
+        fail("invalid native C/C++ field name '" + text + "'", pos)
+    }
+    return text
+}
+
+method emitNativeIntrinsic(string fname, array<string> argNodes, array<string> argExprs, map<string, string> prog, string pos): string {
+    var nargs = argNodes.length()
+    if (fname == "sizeof" && nargs == 1) {
+        var tname = extractNativeTypeArg(argNodes[0], pos)
+        return "nv_int((long long)sizeof(" + tname + "))"
+    }
+    if (fname == "offsetof" && nargs == 2) {
+        var tname = extractNativeTypeArg(argNodes[0], pos)
+        var fld = extractNativeFieldArg(argNodes[1], pos)
+        return "nv_int((long long)offsetof(" + tname + ", " + fld + "))"
+    }
+    if (fname == "allocStruct" && (nargs == 1 || nargs == 2)) {
+        var tname = extractNativeTypeArg(argNodes[0], pos)
+        var countExpr = "1"
+        if (nargs == 2) {
+            countExpr = "(size_t)nv_as_int(" + argExprs[1] + ")"
+        }
+        return "nv_ffi_from_ptr(calloc(" + countExpr + ", sizeof(" + tname + ")))"
+    }
+    if (fname == "field" && nargs == 3) {
+        prog["clib:needcpp"] = "1"
+        var tname = extractNativeTypeArg(argNodes[1], pos)
+        var fld = extractNativeFieldArg(argNodes[2], pos)
+        return "NV_FFI_CONST((((" + tname + " *)nv_ffi_to_ptr(" + argExprs[0] + "))->" + fld + "))"
+    }
+    if (fname == "fieldPtr" && nargs == 3) {
+        var tname = extractNativeTypeArg(argNodes[1], pos)
+        var fld = extractNativeFieldArg(argNodes[2], pos)
+        return "nv_ffi_from_ptr(&(((" + tname + " *)nv_ffi_to_ptr(" + argExprs[0] + "))->" + fld + "))"
+    }
+    if (fname == "setField" && nargs == 4) {
+        prog["clib:needcpp"] = "1"
+        var tname = extractNativeTypeArg(argNodes[1], pos)
+        var fld = extractNativeFieldArg(argNodes[2], pos)
+        return "((((" + tname + " *)nv_ffi_to_ptr(" + argExprs[0] + "))->" + fld + " = NvFfiArg{" + argExprs[3] + "}), nv_nil)"
+    }
+    if (fname == "elemPtr" && nargs == 3) {
+        var tname = extractNativeTypeArg(argNodes[1], pos)
+        return "nv_ffi_from_ptr(((" + tname + " *)nv_ffi_to_ptr(" + argExprs[0] + ")) + (size_t)nv_as_int(" + argExprs[2] + "))"
+    }
+    fail("native intrinsic '" + fname + "' called with wrong number of arguments (" + nargs + ")", pos)
+    return ""
+}

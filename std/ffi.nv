@@ -11,8 +11,17 @@ method calloc(integer count, integer elemSize): integer native "nv_ffi_calloc"
 method free(integer ptr) native "nv_ffi_free"
 method offset(integer ptr, integer byteOffset): integer native "nv_ffi_offset"
 method copy(integer dst, integer src, integer byteCount) native "nv_ffi_copy"
+method memset(integer dst, integer byteVal, integer byteCount) native "nv_ffi_memset"
 method ptrSize(): integer native "nv_ffi_ptr_size"
 
+method readUint8(integer ptr, integer index): integer native "nv_ffi_read_u8"
+method writeUint8(integer ptr, integer index, integer value) native "nv_ffi_write_u8"
+method readUint16(integer ptr, integer index): integer native "nv_ffi_read_u16"
+method writeUint16(integer ptr, integer index, integer value) native "nv_ffi_write_u16"
+method readUint32(integer ptr, integer index): integer native "nv_ffi_read_u32"
+method writeUint32(integer ptr, integer index, integer value) native "nv_ffi_write_u32"
+method readUint64(integer ptr, integer index): integer native "nv_ffi_read_u64"
+method writeUint64(integer ptr, integer index, integer value) native "nv_ffi_write_u64"
 method readInt32(integer ptr, integer index): integer native "nv_ffi_read_i32"
 method writeInt32(integer ptr, integer index, integer value) native "nv_ffi_write_i32"
 method readInt64(integer ptr, integer index): integer native "nv_ffi_read_i64"
@@ -23,6 +32,29 @@ method readFloat64(integer ptr, integer index): float native "nv_ffi_read_f64"
 method writeFloat64(integer ptr, integer index, float value) native "nv_ffi_write_f64"
 method readPtr(integer ptr, integer index): integer native "nv_ffi_read_ptr"
 method writePtr(integer ptr, integer index, integer value) native "nv_ffi_write_ptr"
+
+method fillUint8(integer ptr, integer count, integer value) native "nv_ffi_fill_u8"
+method fillUint16(integer ptr, integer count, integer value) native "nv_ffi_fill_u16"
+method fillInt32(integer ptr, integer count, integer value) native "nv_ffi_fill_i32"
+method fillFloat32(integer ptr, integer count, float value) native "nv_ffi_fill_f32"
+method fillFloat64(integer ptr, integer count, float value) native "nv_ffi_fill_f64"
+
+method allFiniteFloat32(integer ptr, integer count): bool native "nv_ffi_all_finite_f32"
+method maxAbsDiffFloat32(integer ptr, integer count, float expected): float native "nv_ffi_max_abs_diff_f32"
+method allEqualFloat32(integer ptr, integer count, float expected): bool native "nv_ffi_all_equal_f32"
+
+method float32ToBits(float value): integer native "nv_ffi_f32_to_bits"
+method float32FromBits(integer bits): float native "nv_ffi_f32_from_bits"
+method bf16FromFloat(float value): integer native "nv_ffi_bf16_from_f32"
+method bf16ToFloat(integer bits): float native "nv_ffi_bf16_to_f32"
+method bf16ToFloat32(integer srcPtr, integer dstPtr, integer count) native "nv_ffi_bf16_to_f32_arr"
+method float32ToBf16(integer srcPtr, integer dstPtr, integer count) native "nv_ffi_f32_to_bf16_arr"
+method fp8e4m3FromFloat(float value): integer native "nv_ffi_fp8e4m3_from_f32"
+method fp8e4m3ToFloat(integer bits): float native "nv_ffi_fp8e4m3_to_f32"
+method fp8e4m3ToFloat32(integer srcPtr, integer dstPtr, integer count) native "nv_ffi_fp8e4m3_to_f32_arr"
+method float32ToFp8e4m3(integer srcPtr, integer dstPtr, integer count) native "nv_ffi_f32_to_fp8e4m3_arr"
+method loadFloat32Array(integer dstPtr, array<float> values): integer native "nv_ffi_load_f32_arr"
+method dumpFloat32Array(integer srcPtr, integer count): array<float> native "nv_ffi_dump_f32_arr"
 
 method readString(integer ptr): string native "nv_ffi_read_cstr"
 method readBytes(integer ptr, integer byteCount): string native "nv_ffi_read_bytes"
@@ -88,6 +120,69 @@ define class FfiPtrBox {
     }
 }
 
+// Mutable 8/16/32/64-bit unsigned C boxes (`uint8_t*`..`uint64_t*`).
+define class FfiUint8Box {
+    integer raw
+    method ptr(): integer { return this.raw }
+    method get(): integer { return readUint8(this.raw, 0) }
+    method set(integer value) { writeUint8(this.raw, 0, value) }
+    method free() { if (this.raw != 0) { free(this.raw); this.raw = 0 } }
+}
+
+define class FfiUint16Box {
+    integer raw
+    method ptr(): integer { return this.raw }
+    method get(): integer { return readUint16(this.raw, 0) }
+    method set(integer value) { writeUint16(this.raw, 0, value) }
+    method free() { if (this.raw != 0) { free(this.raw); this.raw = 0 } }
+}
+
+define class FfiUint32Box {
+    integer raw
+    method ptr(): integer { return this.raw }
+    method get(): integer { return readUint32(this.raw, 0) }
+    method set(integer value) { writeUint32(this.raw, 0, value) }
+    method free() { if (this.raw != 0) { free(this.raw); this.raw = 0 } }
+}
+
+define class FfiUint64Box {
+    integer raw
+    method ptr(): integer { return this.raw }
+    method get(): integer { return readUint64(this.raw, 0) }
+    method set(integer value) { writeUint64(this.raw, 0, value) }
+    method free() { if (this.raw != 0) { free(this.raw); this.raw = 0 } }
+}
+
+// Contiguous C `uint8_t[]` array (also ideal for FP8 E4M3 buffers).
+define class FfiUint8Array {
+    integer raw
+    integer count
+    method ptr(): integer { return this.raw }
+    method length(): integer { return this.count }
+    method byteLength(): integer { return this.count }
+    method get(integer index): integer { return readUint8(this.raw, index) }
+    method set(integer index, integer value) { writeUint8(this.raw, index, value) }
+    method fill(integer value) { fillUint8(this.raw, this.count, value) }
+    method zero() { memset(this.raw, 0, this.count) }
+    method toFloat32Fp8(FfiFloat32Array dst) { fp8e4m3ToFloat32(this.raw, dst.ptr(), this.count) }
+    method free() { if (this.raw != 0) { free(this.raw); this.raw = 0; this.count = 0 } }
+}
+
+// Contiguous C `uint16_t[]` array (also ideal for BF16 buffers).
+define class FfiUint16Array {
+    integer raw
+    integer count
+    method ptr(): integer { return this.raw }
+    method length(): integer { return this.count }
+    method byteLength(): integer { return this.count * 2 }
+    method get(integer index): integer { return readUint16(this.raw, index) }
+    method set(integer index, integer value) { writeUint16(this.raw, index, value) }
+    method fill(integer value) { fillUint16(this.raw, this.count, value) }
+    method zero() { memset(this.raw, 0, this.count * 2) }
+    method toFloat32Bf16(FfiFloat32Array dst) { bf16ToFloat32(this.raw, dst.ptr(), this.count) }
+    method free() { if (this.raw != 0) { free(this.raw); this.raw = 0; this.count = 0 } }
+}
+
 // Contiguous C `int32_t[]` array (pass directly as `int32_t *` / `void *`).
 define class FfiInt32Array {
     integer raw
@@ -97,6 +192,8 @@ define class FfiInt32Array {
     method byteLength(): integer { return this.count * 4 }
     method get(integer index): integer { return readInt32(this.raw, index) }
     method set(integer index, integer value) { writeInt32(this.raw, index, value) }
+    method fill(integer value) { fillInt32(this.raw, this.count, value) }
+    method zero() { memset(this.raw, 0, this.count * 4) }
     method free() {
         if (this.raw != 0) { free(this.raw); this.raw = 0; this.count = 0 }
     }
@@ -111,6 +208,13 @@ define class FfiFloat32Array {
     method byteLength(): integer { return this.count * 4 }
     method get(integer index): float { return readFloat32(this.raw, index) }
     method set(integer index, float value) { writeFloat32(this.raw, index, value) }
+    method fill(float value) { fillFloat32(this.raw, this.count, value) }
+    method zero() { memset(this.raw, 0, this.count * 4) }
+    method allFinite(): bool { return allFiniteFloat32(this.raw, this.count) }
+    method maxAbsDiff(float expected): float { return maxAbsDiffFloat32(this.raw, this.count, expected) }
+    method allEqual(float expected): bool { return allEqualFloat32(this.raw, this.count, expected) }
+    method fromArray(array<float> values): integer { return loadFloat32Array(this.raw, values) }
+    method toArray(): array<float> { return dumpFloat32Array(this.raw, this.count) }
     method free() {
         if (this.raw != 0) { free(this.raw); this.raw = 0; this.count = 0 }
     }
@@ -125,6 +229,8 @@ define class FfiFloat64Array {
     method byteLength(): integer { return this.count * 8 }
     method get(integer index): float { return readFloat64(this.raw, index) }
     method set(integer index, float value) { writeFloat64(this.raw, index, value) }
+    method fill(float value) { fillFloat64(this.raw, this.count, value) }
+    method zero() { memset(this.raw, 0, this.count * 8) }
     method free() {
         if (this.raw != 0) { free(this.raw); this.raw = 0; this.count = 0 }
     }
@@ -136,12 +242,46 @@ define class FfiBuffer {
     integer size
     method ptr(): integer { return this.raw }
     method byteLength(): integer { return this.size }
+    method fill(integer byteVal) { memset(this.raw, byteVal, this.size) }
+    method zero() { memset(this.raw, 0, this.size) }
     method readString(): string { return readString(this.raw) }
     method readBytes(): string { return readBytes(this.raw, this.size) }
     method writeBytes(string data): integer { return writeBytes(this.raw, data) }
     method free() {
         if (this.raw != 0) { free(this.raw); this.raw = 0; this.size = 0 }
     }
+}
+
+method uint8Box(integer initial): FfiUint8Box {
+    var mem = calloc(1, 1)
+    writeUint8(mem, 0, initial)
+    return FfiUint8Box(mem)
+}
+
+method uint16Box(integer initial): FfiUint16Box {
+    var mem = calloc(1, 2)
+    writeUint16(mem, 0, initial)
+    return FfiUint16Box(mem)
+}
+
+method uint32Box(integer initial): FfiUint32Box {
+    var mem = calloc(1, 4)
+    writeUint32(mem, 0, initial)
+    return FfiUint32Box(mem)
+}
+
+method uint64Box(integer initial): FfiUint64Box {
+    var mem = calloc(1, 8)
+    writeUint64(mem, 0, initial)
+    return FfiUint64Box(mem)
+}
+
+method uint8Array(integer count): FfiUint8Array {
+    return FfiUint8Array(calloc(count, 1), count)
+}
+
+method uint16Array(integer count): FfiUint16Array {
+    return FfiUint16Array(calloc(count, 2), count)
 }
 
 method int32Box(integer initial): FfiInt32Box {

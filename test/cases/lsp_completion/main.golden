@@ -73,7 +73,7 @@ context: importTarget prefix=[] replace=[]
   21_lib lib (Folder) package folder
   21_other other (Folder) package folder
   41_arrays arrays (Module) std module
-items: 41 incomplete=false
+items: 42 incomplete=false
 == importTarget with a prefix
 context: importTarget prefix=[ge] replace=[ge]
   21_geo geo (Folder) package folder
@@ -168,7 +168,7 @@ context: expression prefix=[] replace=[]
   21_color Color (Enum) define enum Color
   21_describe describe (Function) method describe(Shape shape): string => describe($1)
   21_geo geo (Module) package
-items: 74 incomplete=false
+items: 75 incomplete=false
 == the brace of a body is no object literal
 context: statement prefix=[] replace=[]
   21_a A (Class) define class A => A($1)
@@ -541,8 +541,8 @@ context: expression prefix=[tr] replace=[tr]
   53_thread thread (Keyword) keyword
   63_struct struct (Snippet) Object literal with named fields (skips the constructor, so collection fields stay nil; use new for the constructor call) => ${1:Point}{\n    ${2:x}=${3:1}\n}
   73_strings strings (Module) import strings +edit@14[import strings\n\n]
-  73_term term (Module) import term +edit@14[import term\n\n]
-items: 7 incomplete=false
+  73_tensor tensor (Module) import tensor +edit@14[import tensor\n\n]
+items: 8 incomplete=false
 == an operand on the same line gives nothing
 context: suppressed
 items: 0 incomplete=false

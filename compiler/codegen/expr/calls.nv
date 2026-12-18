@@ -77,6 +77,15 @@ method genQualifiedCall(string module, string fname, string node, integer from, 
     var nargs = nodeCount(node) - from
     var name = module + "." + fname
     if (prog.has("func:" + name + "/" + nargs) || prog.has("func:" + name + "/*")) {
+        if (isTypedContext(ctx) && prog.has("func:" + name + "/" + nargs)) {
+            var fnNode = prog["fnode:" + name + "/" + nargs + "/0"]
+            if (isNativeMethod(fnNode) && nodeCount(nodeChild(fnNode, 5)) == 2) {
+                var cfn = sexpUnescape(nodeChild(nodeChild(fnNode, 5), 1))
+                if (isRawVoidNative(cfn)) {
+                    return genRawSpecNative(cfn, node, from, prog, ctx, locals)
+                }
+            }
+        }
         var worker = genWorkerExprCall(name, node, from, nargs, prog, ctx, locals)
         if (worker != "") {
             return worker

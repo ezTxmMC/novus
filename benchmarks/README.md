@@ -1,6 +1,6 @@
 # Benchmarks
 
-27 workloads across 6 categories, implemented once per language, measured on one machine.
+33 workloads across 7 categories, implemented once per language, measured on one machine.
 
 ```sh
 ../build/novusc run run.nv                 # everything, writes results.json

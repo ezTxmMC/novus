@@ -15,6 +15,8 @@ private final JAVA_CLASSES = {
     "startup": "Startup", "threads": "Threads", "fib": "Fib", "loop": "Loop",
     "primes": "Primes", "sieve": "Sieve", "mandelbrot": "Mandelbrot", "matmul": "MatMul",
     "nbody": "NBody", "spectral": "SpectralNorm", "montecarlo": "MonteCarlo",
+    "ai_matmul": "AiMatMul", "ai_matadd": "AiMatAdd", "ai_activations": "AiActivations",
+    "ai_softmax": "AiSoftmax", "ai_rmsnorm": "AiRmsNorm", "ai_train_step": "AiTrainStep",
     "array": "Arr", "sort": "Sort", "map": "MapB", "objects": "Obj",
     "bintree": "BinTree", "bfs": "Bfs", "strings": "Str", "json": "JsonB",
     "csv": "Csv", "wordfreq": "WordFreq", "lexer": "Lexer",

@@ -760,7 +760,7 @@ implemented by the C runtime, everything else is plain Novus you can read.
 | [strings](std/strings.nv) | `repeat`, `padLeft`/`padRight`, `reverse`, `lines`, `words`, `count`, `lastIndexOf`, `capitalize`, `isDigit`/`isAlpha`/`isSpace`/`isNumeric`, `chars`, `stripPrefix`/`stripSuffix`, `truncate`, `compare` |
 | [arrays](std/arrays.nv) | `sort`/`sortDesc`, `reverse`, `unique` (linear for arrays of strings or of numbers - NaN is always kept and costs nothing extra - pairwise like `contains` for other mixes), `range`, `slice`, `concat`, `sum`/`min`/`max`, `first`/`last`, `countOf`, `copy`, `chunk` |
 | [maps](std/maps.nv) | `merge`, `fromPairs`, `invert`, `copy`, `entries`, `countValues` |
-| [math](std/math.nv) | `sqrt`, `pow`, `floor`/`ceil`/`round`, trigonometry, `log`/`exp`, `abs`/`min`/`max`/`clamp`/`sign`, `gcd`/`lcm`, `powInt`, `isPrime`, `roundTo`, `toInt`/`toFloat` |
+| [math](std/math.nv) | `sqrt`, `rsqrt`, `pow`, `floor`/`ceil`/`round`, trigonometry, `tanh`/`sinh`/`cosh`, `log`/`log2`/`log10`/`log1p`, `exp`/`exp2`/`expm1`, `cbrt`, `hypot`, `fma`, `fabs`/`fmin`/`fmax`/`fclamp`, unboxed scalar AI activations & gradients (`sigmoid`, `relu`, `leakyRelu`, `silu`, `gelu`, `softplus`, `elu`, `mish`, `hardSigmoid`, `hardSwish`, `sigmoidGrad`, `reluGrad`, `siluGrad`, `geluGrad`, `tanhGrad`), `abs`/`min`/`max`/`clamp`/`sign`, `gcd`/`lcm`, `powInt`, `isPrime`, `roundTo`, `toInt`/`toFloat` |
 | [time](std/time.nv) | `now`, `clock`, `sleep`, `iso`, `format` (strftime), `parts`, `elapsedMs`, `duration` |
 | [random](std/random.nv) | `seed`, `next`, `int`, `float`, `bool`, `pick`, `shuffle`, `string` |
 | [fmt](std/fmt.nv) | `fixed`, `thousands`, `bytes`, `percent`, `table` |
@@ -779,6 +779,7 @@ implemented by the C runtime, everything else is plain Novus you can read.
 | [web](std/web.nv) | `.nvh` pages and the live HTTP server: `page`, `files`, `tick`, `serve`, `port`; `view`/`render`/`trigger`/`input`/`document` for rendering without a server |
 | [thread](std/thread.nv) | tasks (`join`, `joinAll`, `done`), `sleep`/`yield`, locks (`mutex`, `lock`, `tryLock`), channels (`channel`, `send`, `recv`, `close`), counters, groups, `cpus`/`parallelism` |
 | [ffi](std/ffi.nv) | native C/C++ memory helpers for `import c` / `import cpp`: `alloc`/`calloc`/`free`/`offset`/`copy`, mutable out-parameter boxes (`int32Box`, `int64Box`, `float32Box`, `float64Box`, `ptrBox`), contiguous typed arrays (`int32Array`, `float32Array`, `float64Array`), raw byte `buffer`/`fromBytes` |
+| [tensor](std/tensor.nv) | 64-byte-aligned GC-managed f32/f64 tensors with runtime-dispatched **AVX-512 / AVX2+FMA / NEON** SIMD and GotoBLAS/BLIS cache-blocked GEMM (`matmul`, `matmulT`, `matmulAdd`, `matmulInto`, `matvec`, multi-threaded via `setThreads`), elementwise/FMA (`add`/`sub`/`mul`/`div`/`axpyInPlace`/`axpbyInPlace`), vectorized fast-exp activations & gradients (`relu`, `leakyRelu`, `sigmoid`, `silu`, `gelu`, `tanh`, `softplus`, `elu`, `mish`), fused `softmax`/`logSoftmax`, `rmsNorm`, `layerNorm`, Scaled Dot-Product `attention`, `mseLoss`, `crossEntropy`, `sgdStep`, `adamwStep`, zero-copy `dataPtr()` for HIP/C++ interop |
 
 `io`, `json` and `os` carry what a protocol server (a language server speaking
 stdio JSON-RPC, say) needs:
@@ -919,24 +920,29 @@ files and data/prose listed separately.
 
 ## Benchmarks
 
-27 workloads across 6 categories (`runtime`, `compute`, `memory`, `text`, `web`, `crypto`),
+33 workloads across 7 categories (`runtime`, `compute`, `ai`, `memory`, `text`, `web`, `crypto`),
 implemented in eight languages (`Novus`, `C++`, `Rust`, `Go`, `Crystal`, `Java`, `Node.js`, `Python`),
-measured on one machine and rendered on the [benchmarks page](website/pages/Benchmarks.nvh) of the
+measured on one machine (AMD Ryzen 9 9950X3D) and rendered on the [benchmarks page](website/pages/Benchmarks.nvh) of the
 site. Sources, runner and raw results live in [benchmarks/](benchmarks/README.md).
 
 ```sh
 make bench
 ```
 
-Across all 27 workloads (every implementation verified for byte-identical output),
-Novus finishes **#1 fastest on 7/27 workloads** (`startup` 0.3 ms, `fib` 0.8 ms,
-`mandelbrot` 4.6 ms, `sort` 2.9 ms, `map` 43.6 ms, `objects` 13.8 ms, `crc32` 6.9 ms)
-and uses the **lowest peak RSS on 11/27 workloads** (1.6 MB process baseline).
-In geometric mean across the full suite it runs at **1.01× C++** (wins 14/27),
-**0.94× Rust** (11/27), **1.16× faster than Go** (14/27, lower RSS on 25/27),
-**1.54× faster than Crystal** (24/27), **4.26× faster than Java** (25/27),
-**6.90× faster than Node.js** (25/27), and **21.44× faster than Python** (27/27,
-lower RSS than Java, Node.js and Python on all 27 workloads).
+Across all 33 workloads (every implementation verified for byte-identical output),
+Novus ties Rust for **#1 most wins overall (10/33 #1 finishes)** — including
+`startup` (0.4 ms), `fib` (0.8 ms), `sort`, `objects`, `crc32` (6.7 ms), and
+5/6 **AI & Tensor Math** workloads (`ai_matmul` 2.9 ms, `ai_activations` 5.9 ms,
+`ai_softmax` 3.0 ms, `ai_rmsnorm` 2.6 ms, `ai_train_step` 4.1 ms, plus `ai_matadd` 5.6 ms) —
+and uses the **lowest peak RSS on 8/33 workloads** (1.9 MB process baseline).
+In geometric mean across all 33 workloads it runs **1.27× faster than C++** (wins 18/33),
+**1.18× faster than Rust** (15/33), **1.64× faster than Go** (19/33),
+**1.89× faster than Crystal** (28/33), **5.33× faster than Java** (31/33),
+**8.70× faster than Node.js** (32/33), and **34.4× faster than Python** (33/33).
+
+On pure single-core `std/tensor` AI compute, the runtime-dispatched AVX-512 BLIS GEMM
+reaches **~212 GFLOP/s (1 thread)** on `512×512` f32 MatMul and **~845 GFLOP/s (16 threads)**
+on `1024×1024` f32 MatMul with zero external BLAS dependencies.
 
 A language whose toolchain is not installed on the measuring machine is left
 out of `results.json` and of the site rather than shown as an empty column.

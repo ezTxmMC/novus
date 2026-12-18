@@ -1,0 +1,29 @@
+package main
+
+import math
+import tensor
+
+// 10 passes of SIMD ReLU, Sigmoid, SiLU and GELU over 524,288 f32 elements.
+
+method main {
+    var rows = 512
+    var cols = 1024
+    var n = rows * cols
+    var x = tensor.zeros(rows, cols)
+    var r = tensor.zeros(rows, cols)
+    var s = tensor.zeros(rows, cols)
+    var si = tensor.zeros(rows, cols)
+    var g = tensor.zeros(rows, cols)
+    var i = 0
+    while (i < n) {
+        tensor.set(x, i, (i % 401 - 200) * 0.02)
+        i = i + 1
+    }
+    var total = 0.0
+    var rep = 0
+    while (rep < 10) {
+        total = total + x.reluInto(r).sum() + x.sigmoidInto(s).sum() + x.siluInto(si).sum() + x.geluInto(g).sum()
+        rep = rep + 1
+    }
+    println math.round(total / 2000.0)
+}

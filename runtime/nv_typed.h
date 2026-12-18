@@ -162,6 +162,49 @@ static inline double nv_to_float32(double x) { return (double)(float)x; }
 static inline long long nv_floor_int(double x) { return nv_d2i(floor(x)); }
 static inline long long nv_ceil_int(double x) { return nv_d2i(ceil(x)); }
 static inline long long nv_round_int(double x) { return nv_d2i(floor(x + 0.5)); }
+static inline double nv_rsqrt(double x) { return 1.0 / sqrt(x); }
+static inline double nv_fclamp(double x, double lo, double hi) {
+    return x < lo ? lo : (x > hi ? hi : x);
+}
+static inline double nv_sigmoid(double x) {
+    if (x >= 0.0) {
+        double z = exp(-x);
+        return 1.0 / (1.0 + z);
+    }
+    double z = exp(x);
+    return z / (1.0 + z);
+}
+static inline double nv_relu(double x) { return x > 0.0 ? x : 0.0; }
+static inline double nv_leaky_relu(double x, double alpha) { return x > 0.0 ? x : alpha * x; }
+static inline double nv_silu(double x) { return x * nv_sigmoid(x); }
+static inline double nv_gelu(double x) {
+    double c = 0.7978845608028654 * (x + 0.044715 * x * x * x);
+    return 0.5 * x * (1.0 + tanh(c));
+}
+static inline double nv_softplus(double x) {
+    if (x > 20.0) { return x; }
+    if (x < -20.0) { return exp(x); }
+    return log1p(exp(x));
+}
+static inline double nv_elu(double x, double alpha) { return x > 0.0 ? x : alpha * expm1(x); }
+static inline double nv_mish(double x) { return x * tanh(nv_softplus(x)); }
+static inline double nv_hard_sigmoid(double x) { return nv_fclamp(x * (1.0 / 6.0) + 0.5, 0.0, 1.0); }
+static inline double nv_hard_swish(double x) { return x * nv_hard_sigmoid(x); }
+static inline double nv_sigmoid_grad(double y) { return y * (1.0 - y); }
+static inline double nv_relu_grad(double x) { return x > 0.0 ? 1.0 : 0.0; }
+static inline double nv_silu_grad(double x) {
+    double s = nv_sigmoid(x);
+    return s * (1.0 + x * (1.0 - s));
+}
+static inline double nv_gelu_grad(double x) {
+    double x2 = x * x;
+    double k = 0.7978845608028654;
+    double u = k * (x + 0.044715 * x * x2);
+    double t = tanh(u);
+    double du = k * (1.0 + 0.134145 * x2);
+    return 0.5 * (1.0 + t) + 0.5 * x * (1.0 - t * t) * du;
+}
+static inline double nv_tanh_grad(double y) { return 1.0 - y * y; }
 
 /* ------------------------------------------------------------------ */
 /* Unboxed primitive local array buffers (NV_GC_ATOMIC, zero boxing)   */

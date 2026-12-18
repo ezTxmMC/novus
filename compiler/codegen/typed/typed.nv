@@ -70,21 +70,22 @@ method genMathNative(string cfn, string node, map<string, string> prog, map<stri
     return mathNativeFunction(cfn) + "(" + args.join(", ") + ")"
 }
 
-// A non-math module native returning an unboxed integer (e.g. bytes.u8, hash.crc32).
-method genRawIntNative(string cfn, string node, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
-    var spec = rawIntNativeSpec(cfn)
+// A module native with an unboxed C signature (`i` = long long, `d` = double, `n` = nv).
+method genRawSpecNative(string cfn, string node, integer from, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
+    var spec = rawNativeSpec(cfn)
     var args = []
     var i = 0
     while (i < spec.length()) {
-        var argNode = nodeChild(node, 3 + i)
-        if (spec.charAt(i) == KIND_INT) {
-            args.append(genNumberAs(argNode, KIND_INT, prog, ctx, locals))
+        var argNode = nodeChild(node, from + i)
+        var ch = spec.charAt(i)
+        if (ch == KIND_INT || ch == KIND_FLOAT) {
+            args.append(genNumberAs(argNode, ch, prog, ctx, locals))
         } else {
             args.append(genExpr(argNode, prog, ctx, locals))
         }
         i = i + 1
     }
-    return rawIntNativeFunction(cfn) + "(" + args.join(", ") + ")"
+    return rawNativeFunction(cfn) + "(" + args.join(", ") + ")"
 }
 
 // An unboxed call to parseInt, parseFloat or ord.
@@ -159,8 +160,8 @@ method genTypedCall(string node, string kind, map<string, string> prog, map<stri
     if (isMathNative(native)) {
         return genMathNative(native, node, prog, ctx, locals)
     }
-    if (isRawIntNative(native)) {
-        return genRawIntNative(native, node, prog, ctx, locals)
+    if (isRawIntNative(native) || isRawFloatNative(native)) {
+        return genRawSpecNative(native, node, 3, prog, ctx, locals)
     }
     var name = nodeChild(node, 1) + "." + nodeChild(node, 2)
     return genWorkerCall(name, node, 3, rawDescriptor(prog, name, nodeCount(node) - 3), prog, ctx, locals)

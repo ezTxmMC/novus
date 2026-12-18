@@ -1,0 +1,169 @@
+package main
+
+import math
+import tensor
+import test
+
+// Comprehensive tests for scalar AI math (std/math) and SIMD Tensor / BLIS GEMM (std/tensor).
+
+method testScalarAiMathFunctions() {
+    test.assertNear(math.sigmoid(0.0), 0.5, 0.000001, "sigmoid(0)")
+    test.assertNear(math.sigmoid(100.0), 1.0, 0.000001, "sigmoid(+100)")
+    test.assertNear(math.sigmoid(-100.0), 0.0, 0.000001, "sigmoid(-100)")
+    test.assertNear(math.relu(-3.5), 0.0, 0.0000001, "relu(-3.5)")
+    test.assertNear(math.relu(4.25), 4.25, 0.0000001, "relu(4.25)")
+    test.assertNear(math.leakyRelu(-2.0, 0.1), -0.2, 0.0000001, "leakyRelu")
+    test.assertNear(math.silu(0.0), 0.0, 0.0000001, "silu(0)")
+    test.assertNear(math.silu(2.0), 2.0 * math.sigmoid(2.0), 0.000001, "silu(2)")
+    test.assertNear(math.gelu(0.0), 0.0, 0.000001, "gelu(0)")
+    test.assertNear(math.gelu(1.0), 0.84119199, 0.0001, "gelu(1)")
+    test.assertNear(math.tanh(0.0), 0.0, 0.0000001, "tanh(0)")
+    test.assertNear(math.softplus(0.0), math.log(2.0), 0.000001, "softplus(0)")
+    test.assertNear(math.elu(-1.0, 1.0), math.exp(-1.0) - 1.0, 0.000001, "elu(-1)")
+    test.assertNear(math.mish(0.0), 0.0, 0.000001, "mish(0)")
+    test.assertNear(math.fma(2.0, 3.0, 4.0), 10.0, 0.0000001, "fma")
+    test.assertNear(math.rsqrt(4.0), 0.5, 0.0000001, "rsqrt(4)")
+    test.assertNear(math.fclamp(5.0, 0.0, 3.0), 3.0, 0.0000001, "fclamp")
+    test.assertNear(math.siluGrad(0.0), 0.5, 0.000001, "siluGrad(0)")
+    test.assertNear(math.geluGrad(0.0), 0.5, 0.000001, "geluGrad(0)")
+}
+
+method testTensorCreationAndElementwise() {
+    var info = tensor.simdInfo()
+    test.assertTrue(info.has("isa"), "simdInfo reports isa")
+    test.assertTrue(info["lanes32"] >= 1, "lanes32 positive")
+
+    var a = tensor.matrix(2, 3, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+    var b = tensor.matrix(2, 3, [10.0, 20.0, 30.0, 40.0, 50.0, 60.0])
+    test.assertEqual(a.rows(), 2, "rows")
+    test.assertEqual(a.cols(), 3, "cols")
+    test.assertEqual(a.length(), 6, "length")
+    test.assertEqual(a.dtype(), "f32", "dtype f32")
+    test.assertEqual(a.byteLength(), 24, "byteLength")
+
+    var added = a.add(b)
+    test.assertNear(added.at(0, 0), 11.0, 0.00001, "add(0,0)")
+    test.assertNear(added.at(1, 2), 66.0, 0.00001, "add(1,2)")
+    test.assertNear(a.dot(b), 910.0, 0.001, "dot product")
+
+    var scaled = a.scale(2.0).addScalar(1.0)
+    test.assertNear(scaled.at(1, 1), 11.0, 0.00001, "scale + addScalar")
+
+    var tr = a.transpose()
+    test.assertEqual(tr.rows(), 3, "transpose rows")
+    test.assertEqual(tr.cols(), 2, "transpose cols")
+    test.assertNear(tr.at(2, 1), 6.0, 0.00001, "transpose value")
+}
+
+method testTensorMatmulF32AndF64AndLarge() {
+    // Non-multiple-of-SIMD dimensions to verify edge/tail handling in 8x32 / 6x16 micro-kernels
+    var m = 37
+    var k = 43
+    var n = 51
+    var a = tensor.zeros(m, k)
+    var b = tensor.zeros(k, n)
+    var i = 0
+    while (i < m) {
+        var j = 0
+        while (j < k) {
+            a.put(i, j, ((i * 3 + j * 5) % 13 - 6) * 0.1)
+            j = j + 1
+        }
+        i = i + 1
+    }
+    i = 0
+    while (i < k) {
+        var j = 0
+        while (j < n) {
+            b.put(i, j, ((i * 7 + j * 11) % 17 - 8) * 0.1)
+            j = j + 1
+        }
+        i = i + 1
+    }
+    var c = a.matmul(b)
+    var cT = a.matmulT(b.transpose())
+    // Verify sampled cells against direct scalar reference
+    for (pair in [[0, 0], [7, 19], [15, 33], [36, 50]]) {
+        var r = pair[0]
+        var col = pair[1]
+        var expected = 0.0
+        var kk = 0
+        while (kk < k) {
+            expected = expected + a.at(r, kk) * b.at(kk, col)
+            kk = kk + 1
+        }
+        test.assertNear(c.at(r, col), expected, 0.001, "f32 matmul cell")
+        test.assertNear(cT.at(r, col), expected, 0.001, "f32 matmulT cell")
+    }
+    // Verify f64 GEMM accuracy
+    var a64 = tensor.matrix64(2, 3, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+    var b64 = tensor.matrix64(3, 2, [7.0, 8.0, 9.0, 10.0, 11.0, 12.0])
+    var c64 = a64.matmul(b64)
+    test.assertEqual(c64.dtype(), "f64", "f64 dtype")
+    test.assertNear(c64.at(0, 0), 58.0, 0.000000001, "f64 matmul(0,0)")
+    test.assertNear(c64.at(1, 1), 154.0, 0.000000001, "f64 matmul(1,1)")
+}
+
+method testTensorActivationsAndNorms() {
+    var xs = tensor.arange(-4.0, 4.0, 0.25)
+    var r = xs.relu()
+    var s = xs.sigmoid()
+    var si = xs.silu()
+    var g = xs.gelu()
+    var t = xs.tanh()
+    var i = 0
+    while (i < xs.length()) {
+        var v = xs.get(i)
+        test.assertNear(r.get(i), math.relu(v), 0.00001, "simd relu")
+        test.assertNear(s.get(i), math.sigmoid(v), 0.0001, "simd sigmoid")
+        test.assertNear(si.get(i), math.silu(v), 0.0001, "simd silu")
+        test.assertNear(g.get(i), math.gelu(v), 0.0002, "simd gelu")
+        test.assertNear(t.get(i), math.tanh(v), 0.0002, "simd tanh")
+        i = i + 1
+    }
+
+    var logits = tensor.matrix(2, 4, [1.0, 2.0, 3.0, 4.0, 10.0, 10.0, 10.0, 10.0])
+    var sm = logits.softmax()
+    var row0Sum = sm.at(0, 0) + sm.at(0, 1) + sm.at(0, 2) + sm.at(0, 3)
+    test.assertNear(row0Sum, 1.0, 0.00001, "softmax row 0 sums to 1")
+    test.assertNear(sm.at(1, 2), 0.25, 0.00001, "softmax uniform row")
+
+    var hidden = tensor.matrix(2, 4, [3.0, 4.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0])
+    var w = tensor.ones(1, 4)
+    var rn = hidden.rmsNorm(w, 0.000001)
+    test.assertNear(rn.at(1, 0), 1.0, 0.0001, "rmsNorm unit vector")
+    var ln = hidden.layerNorm(w, tensor.zeros(1, 4), 0.000001)
+    test.assertNear(ln.at(1, 0), 0.0, 0.0001, "layerNorm constant row -> 0")
+}
+
+method testAttentionAndTrainingStep() {
+    var q = tensor.randn(4, 8, 11)
+    var k = tensor.randn(4, 8, 22)
+    var v = tensor.randn(4, 8, 33)
+    var attn = q.attention(k, v, true)
+    test.assertEqual(attn.rows(), 4, "attention rows")
+    test.assertEqual(attn.cols(), 8, "attention cols")
+    // Row 0 of causal attention only attends to token 0, so output row 0 == v row 0
+    test.assertNear(attn.at(0, 3), v.at(0, 3), 0.0001, "causal attention row 0 == v[0]")
+
+    // Mini training loop: verify CrossEntropy loss strictly decreases under AdamW
+    var x = tensor.matrix(4, 4, [1.0, 0.0, 0.0, 0.0,  0.0, 1.0, 0.0, 0.0,  0.0, 0.0, 1.0, 0.0,  0.0, 0.0, 0.0, 1.0])
+    var targets = [0, 1, 2, 3]
+    var w = tensor.xavier(4, 4, 42)
+    var m = tensor.zeros(4, 4)
+    var vv = tensor.zeros(4, 4)
+    var dLogits = tensor.zeros(4, 4)
+    var firstLoss = 0.0
+    var lastLoss = 0.0
+    var step = 1
+    while (step <= 15) {
+        var logits = x.matmul(w)
+        var loss = logits.crossEntropy(targets, dLogits)
+        if (step == 1) { firstLoss = loss }
+        lastLoss = loss
+        var dW = x.transpose().matmul(dLogits)
+        w.adamwStep(dW, m, vv, 0.2, 0.9, 0.999, 0.00000001, 0.0, step)
+        step = step + 1
+    }
+    test.assertTrue(lastLoss < firstLoss * 0.5, "AdamW training loop reduces loss sharply")
+}

@@ -68,6 +68,9 @@ static void nv_sexp_release(void) {}
 #if !defined(NV_MODULAR_RT) || defined(NV_USE_FFI)
 #include "nv_ffi.h"        /* native C / C++ library interop, pointers and typed buffers */
 #endif
+#if !defined(NV_MODULAR_RT) || defined(NV_USE_TENSOR)
+#include "nv_tensor.h"     /* SIMD + BLIS GEMM tensor & AI math engine */
+#endif
 #if !defined(NV_MODULAR_RT) || defined(NV_USE_THREADS)
 #include "nv_threads.h"    /* threads, virtual threads, tasks, locks, channels */
 #else

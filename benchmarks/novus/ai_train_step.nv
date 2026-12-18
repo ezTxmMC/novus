@@ -1,0 +1,77 @@
+package main
+
+import math
+import tensor
+
+// 20 steps of 2-layer SiLU MLP forward, cross-entropy loss, backprop and AdamW.
+
+method main {
+    var batch = 64
+    var dimIn = 128
+    var hidden = 256
+    var classes = 32
+
+    var x = tensor.zeros(batch, dimIn)
+    var targets = []
+    var i = 0
+    while (i < batch) {
+        targets.append((i * 5 + 3) % classes)
+        var j = 0
+        while (j < dimIn) {
+            x.put(i, j, ((i * 19 + j * 7) % 97 - 48) * 0.02)
+            j = j + 1
+        }
+        i = i + 1
+    }
+
+    var w1 = tensor.zeros(dimIn, hidden)
+    i = 0
+    while (i < dimIn) {
+        var j = 0
+        while (j < hidden) {
+            w1.put(i, j, ((i * 11 + j * 23) % 89 - 44) * 0.015)
+            j = j + 1
+        }
+        i = i + 1
+    }
+
+    var w2 = tensor.zeros(hidden, classes)
+    i = 0
+    while (i < hidden) {
+        var j = 0
+        while (j < classes) {
+            w2.put(i, j, ((i * 29 + j * 13) % 83 - 41) * 0.015)
+            j = j + 1
+        }
+        i = i + 1
+    }
+
+    var m1 = tensor.zeros(dimIn, hidden)
+    var v1 = tensor.zeros(dimIn, hidden)
+    var m2 = tensor.zeros(hidden, classes)
+    var v2 = tensor.zeros(hidden, classes)
+    var dLogits = tensor.zeros(batch, classes)
+    var xT = x.transpose()
+
+    var firstLoss = 0.0
+    var lastLoss = 0.0
+    var step = 1
+    while (step <= 20) {
+        var hPre = x.matmul(w1)
+        var h = hPre.silu()
+        var logits = h.matmul(w2)
+        var loss = logits.crossEntropy(targets, dLogits)
+        if (step == 1) { firstLoss = loss }
+        lastLoss = loss
+
+        var dW2 = h.transpose().matmul(dLogits)
+        var dH = dLogits.matmulT(w2)
+        var dHPre = hPre.siluBackward(dH)
+        var dW1 = xT.matmul(dHPre)
+
+        w1.adamwStep(dW1, m1, v1, 0.05, 0.9, 0.999, 0.00000001, 0.01, step)
+        w2.adamwStep(dW2, m2, v2, 0.05, 0.9, 0.999, 0.00000001, 0.01, step)
+        step = step + 1
+    }
+    println "" + math.round(firstLoss * 100.0) + " " + math.round(lastLoss * 100.0)
+}

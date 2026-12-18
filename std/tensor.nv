@@ -1,0 +1,199 @@
+package tensor
+
+import math
+
+// SIMD-accelerated f32/f64 tensors & AI math (AVX-512, AVX2+FMA, NEON, scalar):
+// BLIS-blocked GEMM, fused activations & backprop, Softmax, RMSNorm, LayerNorm,
+// Scaled Dot-Product Attention, losses and SGD/AdamW optimizers.
+
+method tZeros(integer r, integer c, integer dt): object native "nv_tensor_zeros"
+method tFull(integer r, integer c, float v, integer dt): object native "nv_tensor_full"
+method tArange(float s, float e, float st): object native "nv_tensor_arange"
+method tFromArr(integer r, integer c, array<float> a, integer dt): object native "nv_tensor_from_array"
+method tRandn(integer r, integer c, float scale, integer seed): object native "nv_tensor_randn"
+method tRows(object h): integer native "nv_tensor_rows"
+method tCols(object h): integer native "nv_tensor_cols"
+method tLen(object h): integer native "nv_tensor_len"
+method tDtype(object h): string native "nv_tensor_dtype"
+method tBytes(object h): integer native "nv_tensor_byte_len"
+method tPtr(object h): integer native "nv_tensor_data_ptr"
+method tGet(object h, integer i): float native "nv_tensor_get"
+method tSet(object h, integer i, float v) native "nv_tensor_set"
+method tAt(object h, integer r, integer c): float native "nv_tensor_at"
+method tPut(object h, integer r, integer c, float v) native "nv_tensor_put"
+method get(Tensor t, integer i): float native "nv_tensor_get"
+method set(Tensor t, integer i, float v) native "nv_tensor_set"
+method at(Tensor t, integer r, integer c): float native "nv_tensor_at"
+method put(Tensor t, integer r, integer c, float v) native "nv_tensor_put"
+method tToArr(object h): array<float> native "nv_tensor_to_array"
+method tClone(object h): object native "nv_tensor_clone"
+method tReshape(object h, integer r, integer c): object native "nv_tensor_reshape"
+method tTranspose(object h): object native "nv_tensor_transpose"
+method tMatmul(object a, object b): object native "nv_tensor_matmul"
+method tMatmulT(object a, object b): object native "nv_tensor_matmul_t"
+method tMatmulInto(object a, object b, object out): object native "nv_tensor_matmul_into"
+method tMatmulAdd(object a, object b, object bias): object native "nv_tensor_matmul_add"
+method tMatvec(object a, object x): object native "nv_tensor_matvec"
+method tAdd(object a, object b): object native "nv_tensor_add"
+method tSub(object a, object b): object native "nv_tensor_sub"
+method tMul(object a, object b): object native "nv_tensor_mul"
+method tDiv(object a, object b): object native "nv_tensor_div"
+method tAddIp(object a, object b): object native "nv_tensor_add_ip"
+method tSubIp(object a, object b): object native "nv_tensor_sub_ip"
+method tMulIp(object a, object b): object native "nv_tensor_mul_ip"
+method tAxpyIp(object dst, float alpha, object x): object native "nv_tensor_axpy_ip"
+method tAxpbyIp(object dst, float alpha, object x, float beta): object native "nv_tensor_axpby_ip"
+method tAddRowBiasIp(object a, object bias): object native "nv_tensor_add_row_bias_ip"
+method tScale(object a, float s): object native "nv_tensor_scale"
+method tScaleIp(object a, float s): object native "nv_tensor_scale_ip"
+method tAddScalar(object a, float s): object native "nv_tensor_add_scalar"
+method tClamp(object a, float lo, float hi): object native "nv_tensor_clamp"
+method tRelu(object a): object native "nv_tensor_relu"
+method tReluIp(object a): object native "nv_tensor_relu_ip"
+method tLeakyRelu(object a, float p): object native "nv_tensor_leaky_relu"
+method tSigmoid(object a): object native "nv_tensor_sigmoid"
+method tSigmoidIp(object a): object native "nv_tensor_sigmoid_ip"
+method tSilu(object a): object native "nv_tensor_silu"
+method tSiluIp(object a): object native "nv_tensor_silu_ip"
+method tGelu(object a): object native "nv_tensor_gelu"
+method tGeluIp(object a): object native "nv_tensor_gelu_ip"
+method tTanh(object a): object native "nv_tensor_tanh"
+method tExp(object a): object native "nv_tensor_exp"
+method tSqrt(object a): object native "nv_tensor_sqrt"
+method tAbs(object a): object native "nv_tensor_abs"
+method tNeg(object a): object native "nv_tensor_neg"
+method tSoftplus(object a): object native "nv_tensor_softplus"
+method tElu(object a, float p): object native "nv_tensor_elu"
+method tMish(object a): object native "nv_tensor_mish"
+method tReluInto(object a, object out): object native "nv_tensor_relu_into"
+method tSigmoidInto(object a, object out): object native "nv_tensor_sigmoid_into"
+method tSiluInto(object a, object out): object native "nv_tensor_silu_into"
+method tGeluInto(object a, object out): object native "nv_tensor_gelu_into"
+method tSoftmaxInto(object a, object out): object native "nv_tensor_softmax_into"
+method tRmsNormInto(object a, object w, float eps, object out): object native "nv_tensor_rmsnorm_into"
+method tReluBwd(object x, object g): object native "nv_tensor_relu_bwd"
+method tSigmoidBwd(object x, object g): object native "nv_tensor_sigmoid_bwd"
+method tSiluBwd(object x, object g): object native "nv_tensor_silu_bwd"
+method tGeluBwd(object x, object g): object native "nv_tensor_gelu_bwd"
+method tSoftmax(object a): object native "nv_tensor_softmax"
+method tSoftmaxIp(object a): object native "nv_tensor_softmax_ip"
+method tLogSoftmax(object a): object native "nv_tensor_log_softmax"
+method tRmsNorm(object a, object w, float eps): object native "nv_tensor_rmsnorm"
+method tLayerNorm(object a, object w, object b, float eps): object native "nv_tensor_layernorm"
+method tAttention(object q, object k, object v, bool causal): object native "nv_tensor_attention"
+method tDot(object a, object b): float native "nv_tensor_dot"
+method tSum(object a): float native "nv_tensor_sum"
+method tMean(object a): float native "nv_tensor_mean"
+method tMax(object a): float native "nv_tensor_max"
+method tMin(object a): float native "nv_tensor_min"
+method tArgmax(object a): integer native "nv_tensor_argmax"
+method tL2Norm(object a): float native "nv_tensor_l2norm"
+method tMseLoss(object pred, object targ): float native "nv_tensor_mse_loss"
+method tCrossEntropy(object logits, array<integer> targets, object gradOut): float native "nv_tensor_cross_entropy"
+method tSgdStep(object p, object g, float lr, float wd) native "nv_tensor_sgd_step"
+method tAdamwStep(object p, object g, object m, object v, float lr, float b1, float b2, float eps, float wd, integer step) native "nv_tensor_adamw_step"
+
+method setThreads(integer count): integer native "nv_tensor_set_threads"
+method threads(): integer native "nv_tensor_get_threads"
+method simdInfo(): map<string, object> native "nv_tensor_simd_info"
+
+define class Tensor {
+    object handle
+
+    method rows(): integer { return tRows(this.handle) }
+    method cols(): integer { return tCols(this.handle) }
+    method length(): integer { return tLen(this.handle) }
+    method dtype(): string { return tDtype(this.handle) }
+    method byteLength(): integer { return tBytes(this.handle) }
+    method dataPtr(): integer { return tPtr(this.handle) }
+    method get(integer i): float { return tGet(this.handle, i) }
+    method set(integer i, float v) { tSet(this.handle, i, v) }
+    method at(integer r, integer c): float { return tAt(this.handle, r, c) }
+    method put(integer r, integer c, float v) { tPut(this.handle, r, c, v) }
+    method toArray(): array<float> { return tToArr(this.handle) }
+    method clone(): Tensor { return Tensor(tClone(this.handle)) }
+    method reshape(integer r, integer c): Tensor { return Tensor(tReshape(this.handle, r, c)) }
+    method transpose(): Tensor { return Tensor(tTranspose(this.handle)) }
+
+    method matmul(Tensor other): Tensor { return Tensor(tMatmul(this.handle, other)) }
+    method matmulT(Tensor other): Tensor { return Tensor(tMatmulT(this.handle, other)) }
+    method matmulInto(Tensor other, Tensor out): Tensor { tMatmulInto(this.handle, other, out); return out }
+    method matmulAdd(Tensor other, Tensor bias): Tensor { return Tensor(tMatmulAdd(this.handle, other, bias)) }
+    method matvec(Tensor vec): Tensor { return Tensor(tMatvec(this.handle, vec)) }
+    method add(Tensor other): Tensor { return Tensor(tAdd(this.handle, other)) }
+    method sub(Tensor other): Tensor { return Tensor(tSub(this.handle, other)) }
+    method mul(Tensor other): Tensor { return Tensor(tMul(this.handle, other)) }
+    method div(Tensor other): Tensor { return Tensor(tDiv(this.handle, other)) }
+    method addInPlace(Tensor other): Tensor { tAddIp(this.handle, other); return this }
+    method subInPlace(Tensor other): Tensor { tSubIp(this.handle, other); return this }
+    method mulInPlace(Tensor other): Tensor { tMulIp(this.handle, other); return this }
+    method axpyInPlace(float alpha, Tensor x): Tensor { tAxpyIp(this.handle, alpha, x); return this }
+    method axpbyInPlace(float alpha, Tensor x, float beta): Tensor { tAxpbyIp(this.handle, alpha, x, beta); return this }
+    method addRowBiasInPlace(Tensor bias): Tensor { tAddRowBiasIp(this.handle, bias); return this }
+    method scale(float factor): Tensor { return Tensor(tScale(this.handle, factor)) }
+    method scaleInPlace(float factor): Tensor { tScaleIp(this.handle, factor); return this }
+    method addScalar(float delta): Tensor { return Tensor(tAddScalar(this.handle, delta)) }
+    method clamp(float lo, float hi): Tensor { return Tensor(tClamp(this.handle, lo, hi)) }
+
+    method relu(): Tensor { return Tensor(tRelu(this.handle)) }
+    method reluInPlace(): Tensor { tReluIp(this.handle); return this }
+    method reluInto(Tensor out): Tensor { tReluInto(this.handle, out); return out }
+    method leakyRelu(float alpha): Tensor { return Tensor(tLeakyRelu(this.handle, alpha)) }
+    method sigmoid(): Tensor { return Tensor(tSigmoid(this.handle)) }
+    method sigmoidInPlace(): Tensor { tSigmoidIp(this.handle); return this }
+    method sigmoidInto(Tensor out): Tensor { tSigmoidInto(this.handle, out); return out }
+    method silu(): Tensor { return Tensor(tSilu(this.handle)) }
+    method siluInPlace(): Tensor { tSiluIp(this.handle); return this }
+    method siluInto(Tensor out): Tensor { tSiluInto(this.handle, out); return out }
+    method gelu(): Tensor { return Tensor(tGelu(this.handle)) }
+    method geluInPlace(): Tensor { tGeluIp(this.handle); return this }
+    method geluInto(Tensor out): Tensor { tGeluInto(this.handle, out); return out }
+    method tanh(): Tensor { return Tensor(tTanh(this.handle)) }
+    method exp(): Tensor { return Tensor(tExp(this.handle)) }
+    method sqrt(): Tensor { return Tensor(tSqrt(this.handle)) }
+    method abs(): Tensor { return Tensor(tAbs(this.handle)) }
+    method neg(): Tensor { return Tensor(tNeg(this.handle)) }
+    method softplus(): Tensor { return Tensor(tSoftplus(this.handle)) }
+    method elu(float alpha): Tensor { return Tensor(tElu(this.handle, alpha)) }
+    method mish(): Tensor { return Tensor(tMish(this.handle)) }
+    method reluBackward(Tensor gradOut): Tensor { return Tensor(tReluBwd(this.handle, gradOut)) }
+    method sigmoidBackward(Tensor gradOut): Tensor { return Tensor(tSigmoidBwd(this.handle, gradOut)) }
+    method siluBackward(Tensor gradOut): Tensor { return Tensor(tSiluBwd(this.handle, gradOut)) }
+    method geluBackward(Tensor gradOut): Tensor { return Tensor(tGeluBwd(this.handle, gradOut)) }
+
+    method softmax(): Tensor { return Tensor(tSoftmax(this.handle)) }
+    method softmaxInPlace(): Tensor { tSoftmaxIp(this.handle); return this }
+    method softmaxInto(Tensor out): Tensor { tSoftmaxInto(this.handle, out); return out }
+    method logSoftmax(): Tensor { return Tensor(tLogSoftmax(this.handle)) }
+    method rmsNorm(object weight, float eps): Tensor { return Tensor(tRmsNorm(this.handle, weight, eps)) }
+    method rmsNormInto(object weight, float eps, Tensor out): Tensor { tRmsNormInto(this.handle, weight, eps, out); return out }
+    method layerNorm(object weight, object bias, float eps): Tensor { return Tensor(tLayerNorm(this.handle, weight, bias, eps)) }
+    method attention(Tensor keys, Tensor values, bool causal): Tensor { return Tensor(tAttention(this.handle, keys, values, causal)) }
+
+    method dot(Tensor other): float { return tDot(this.handle, other) }
+    method sum(): float { return tSum(this.handle) }
+    method mean(): float { return tMean(this.handle) }
+    method max(): float { return tMax(this.handle) }
+    method min(): float { return tMin(this.handle) }
+    method argmax(): integer { return tArgmax(this.handle) }
+    method l2Norm(): float { return tL2Norm(this.handle) }
+    method mseLoss(Tensor target): float { return tMseLoss(this.handle, target) }
+    method crossEntropy(array<integer> targets, object gradOut): float { return tCrossEntropy(this.handle, targets, gradOut) }
+    method sgdStep(Tensor grad, float lr, float weightDecay) { tSgdStep(this.handle, grad, lr, weightDecay) }
+    method adamwStep(Tensor grad, Tensor m, Tensor v, float lr, float beta1, float beta2, float eps, float weightDecay, integer step) {
+        tAdamwStep(this.handle, grad, m, v, lr, beta1, beta2, eps, weightDecay, step)
+    }
+}
+
+method zeros(integer rows, integer cols): Tensor { return Tensor(tZeros(rows, cols, 0)) }
+method zeros1d(integer n): Tensor { return Tensor(tZeros(1, n, 2)) }
+method zeros64(integer rows, integer cols): Tensor { return Tensor(tZeros(rows, cols, 1)) }
+method ones(integer rows, integer cols): Tensor { return Tensor(tFull(rows, cols, 1.0, 0)) }
+method full(integer rows, integer cols, float value): Tensor { return Tensor(tFull(rows, cols, value, 0)) }
+method arange(float start, float end, float step): Tensor { return Tensor(tArange(start, end, step)) }
+method fromArray(array<float> values): Tensor { return Tensor(tFromArr(0, 0, values, 0)) }
+method matrix(integer rows, integer cols, array<float> values): Tensor { return Tensor(tFromArr(rows, cols, values, 0)) }
+method matrix64(integer rows, integer cols, array<float> values): Tensor { return Tensor(tFromArr(rows, cols, values, 1)) }
+method randn(integer rows, integer cols, integer seed): Tensor { return Tensor(tRandn(rows, cols, 1.0, seed)) }
+method xavier(integer rows, integer cols, integer seed): Tensor { return Tensor(tRandn(rows, cols, math.sqrt(2.0 / (rows + cols)), seed)) }
+method kaiming(integer rows, integer cols, integer seed): Tensor { return Tensor(tRandn(rows, cols, math.sqrt(2.0 / rows), seed)) }

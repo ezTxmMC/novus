@@ -315,6 +315,9 @@ method requiredFeatures(string userCode): map<string, bool> {
     if (userCode.contains("nv_ffi_") || userCode.contains("NV_FFI_")) {
         want["ffi"] = true
     }
+    if (userCode.contains("nv_tensor_")) {
+        want["tensor"] = true
+    }
     if (userCode.contains("nv_thread_") || userCode.contains("nv_task_") || userCode.contains("nv_lock_") || userCode.contains("nv_sync_") || userCode.contains("nv_chan_") || userCode.contains("nv_counter_") || userCode.contains("nv_group_") || userCode.contains("nv_spawn") || userCode.contains("nv_await")) {
         want["threads"] = true
     }
@@ -332,7 +335,7 @@ method runtimeFeatureDefines(string userCode, array<string> cblocks): string {
         "bits": "NV_USE_BITS", "bytes": "NV_USE_BYTES", "net": "NV_USE_NET",
         "zlib": "NV_USE_ZLIB", "regex": "NV_USE_REGEX", "crypto": "NV_USE_CRYPTO", "rsa": "NV_USE_RSA",
         "hardware": "NV_USE_HARDWARE", "bridge": "NV_USE_BRIDGE", "webview": "NV_USE_WEBVIEW",
-        "ffi": "NV_USE_FFI", "threads": "NV_USE_THREADS"}
+        "ffi": "NV_USE_FFI", "tensor": "NV_USE_TENSOR", "threads": "NV_USE_THREADS"}
     for (key in names.keys()) {
         if (want.has(key)) {
             defs.append("#define " + names[key] + " 1" + nl())

@@ -12,7 +12,17 @@ import parser
 // its arguments (each one is converted like nv_as_double does).
 private final FLOAT_NATIVES = {"nv_math_sqrt": "sqrt", "nv_math_pow": "pow", "nv_math_sin": "sin",
     "nv_math_cos": "cos", "nv_math_tan": "tan", "nv_math_atan2": "atan2", "nv_math_log": "log",
-    "nv_math_exp": "exp", "nv_math_to_float32": "nv_to_float32"}
+    "nv_math_exp": "exp", "nv_math_to_float32": "nv_to_float32", "nv_math_tanh": "tanh",
+    "nv_math_sinh": "sinh", "nv_math_cosh": "cosh", "nv_math_asin": "asin", "nv_math_acos": "acos",
+    "nv_math_atan": "atan", "nv_math_log2": "log2", "nv_math_log10": "log10", "nv_math_log1p": "log1p",
+    "nv_math_expm1": "expm1", "nv_math_exp2": "exp2", "nv_math_cbrt": "cbrt", "nv_math_hypot": "hypot",
+    "nv_math_fma": "fma", "nv_math_fabs": "fabs", "nv_math_fmin": "fmin", "nv_math_fmax": "fmax",
+    "nv_math_fclamp": "nv_fclamp", "nv_math_rsqrt": "nv_rsqrt", "nv_math_sigmoid": "nv_sigmoid",
+    "nv_math_relu": "nv_relu", "nv_math_leaky_relu": "nv_leaky_relu", "nv_math_silu": "nv_silu",
+    "nv_math_gelu": "nv_gelu", "nv_math_softplus": "nv_softplus", "nv_math_elu": "nv_elu",
+    "nv_math_mish": "nv_mish", "nv_math_hard_sigmoid": "nv_hard_sigmoid", "nv_math_hard_swish": "nv_hard_swish",
+    "nv_math_sigmoid_grad": "nv_sigmoid_grad", "nv_math_relu_grad": "nv_relu_grad",
+    "nv_math_silu_grad": "nv_silu_grad", "nv_math_gelu_grad": "nv_gelu_grad", "nv_math_tanh_grad": "nv_tanh_grad"}
 private final INTEGER_NATIVES = {"nv_math_floor": "nv_floor_int", "nv_math_ceil": "nv_ceil_int", "nv_math_round": "nv_round_int"}
 
 // Is `target` the name of a module: not a value, and the program has the module?
@@ -45,12 +55,17 @@ private final RAW_INT_SPECS = {"nv_bytes_size": "n",
     "nv_bytes_i8": "ni", "nv_bytes_i16": "ni", "nv_bytes_i32": "ni",
     "nv_bytes_i64": "ni", "nv_hash_crc32": "n", "nv_hash_fnv1a": "n"}
 
+private final RAW_FLOAT_NATIVES = {"nv_tensor_get": "nv_tensor_get_raw", "nv_tensor_at": "nv_tensor_at_raw"}
+private final RAW_FLOAT_SPECS = {"nv_tensor_get": "ni", "nv_tensor_at": "nii"}
+private final RAW_VOID_NATIVES = {"nv_tensor_set": "nv_tensor_set_raw", "nv_tensor_put": "nv_tensor_put_raw"}
+private final RAW_VOID_SPECS = {"nv_tensor_set": "nid", "nv_tensor_put": "niid"}
+
 // The kind of `module.name(args)`.
 method moduleCallKind(string node, map<string, string> prog): string {
     var name = nodeChild(node, 1) + "." + nodeChild(node, 2)
     var nargs = nodeCount(node) - 3
     var native = nativeOf(node, prog)
-    if (FLOAT_NATIVES.has(native)) {
+    if (FLOAT_NATIVES.has(native) || RAW_FLOAT_NATIVES.has(native)) {
         return KIND_FLOAT
     }
     if (INTEGER_NATIVES.has(native) || RAW_INT_NATIVES.has(native)) {
@@ -70,12 +85,24 @@ method isRawIntNative(string cfn): bool {
     return RAW_INT_NATIVES.has(cfn)
 }
 
-method rawIntNativeFunction(string cfn): string {
-    return RAW_INT_NATIVES[cfn]
+method isRawFloatNative(string cfn): bool {
+    return RAW_FLOAT_NATIVES.has(cfn)
 }
 
-method rawIntNativeSpec(string cfn): string {
-    return RAW_INT_SPECS[cfn]
+method isRawVoidNative(string cfn): bool {
+    return RAW_VOID_NATIVES.has(cfn)
+}
+
+method rawNativeFunction(string cfn): string {
+    if (RAW_INT_NATIVES.has(cfn)) { return RAW_INT_NATIVES[cfn] }
+    if (RAW_FLOAT_NATIVES.has(cfn)) { return RAW_FLOAT_NATIVES[cfn] }
+    return RAW_VOID_NATIVES[cfn]
+}
+
+method rawNativeSpec(string cfn): string {
+    if (RAW_INT_SPECS.has(cfn)) { return RAW_INT_SPECS[cfn] }
+    if (RAW_FLOAT_SPECS.has(cfn)) { return RAW_FLOAT_SPECS[cfn] }
+    return RAW_VOID_SPECS[cfn]
 }
 
 // The C function that does what the math native `cfn` does on unboxed numbers.

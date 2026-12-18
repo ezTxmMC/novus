@@ -1,0 +1,30 @@
+package main
+
+import math
+import tensor
+
+// 15 passes of numerically stable row-wise Softmax over 512x1024 logits.
+
+method main {
+    var rows = 512
+    var cols = 1024
+    var x = tensor.zeros(rows, cols)
+    var y = tensor.zeros(rows, cols)
+    var r = 0
+    while (r < rows) {
+        var c = 0
+        while (c < cols) {
+            tensor.put(x, r, c, ((r * 17 + c * 31) % 251 - 125) * 0.03)
+            c = c + 1
+        }
+        r = r + 1
+    }
+    var total = 0.0
+    var rep = 0
+    while (rep < 15) {
+        x.softmaxInto(y)
+        total = total + y.sum() + y.at(0, 0) * 1000.0 + y.at(rows - 1, cols - 1) * 1000.0
+        rep = rep + 1
+    }
+    println math.round(total)
+}

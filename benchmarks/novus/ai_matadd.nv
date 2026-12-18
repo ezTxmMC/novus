@@ -1,0 +1,28 @@
+package main
+
+import math
+import tensor
+
+// 40 iterations of SIMD elementwise matrix add, scale and FMA over 524,288 f32 elements.
+
+method main {
+    var rows = 512
+    var cols = 1024
+    var n = rows * cols
+    var a = tensor.zeros(rows, cols)
+    var b = tensor.zeros(rows, cols)
+    var c = tensor.zeros(rows, cols)
+    var i = 0
+    while (i < n) {
+        tensor.set(a, i, ((i * 3) % 101 - 50) * 0.01)
+        tensor.set(b, i, ((i * 7) % 97 - 48) * 0.01)
+        tensor.set(c, i, ((i * 11) % 89 - 44) * 0.01)
+        i = i + 1
+    }
+    var rep = 0
+    while (rep < 40) {
+        a.addInPlace(b).axpbyInPlace(0.25, c, 0.95)
+        rep = rep + 1
+    }
+    println math.round(a.sum() / 10.0)
+}

@@ -19,7 +19,7 @@ private final CORE_HEADERS = [
 
 private final MODULE_ORDER = [
     "sexp", "stdin", "http", "utf8", "unicode", "json", "bits", "bytes",
-    "net", "zlib", "regex", "crypto", "rsa", "hardware", "bridge", "webview", "ffi", "threads"
+    "net", "zlib", "regex", "crypto", "rsa", "hardware", "bridge", "webview", "ffi", "tensor", "threads"
 ]
 
 private final MODULE_HEADERS = {
@@ -40,6 +40,7 @@ private final MODULE_HEADERS = {
     "bridge": "nv_bridge.h",
     "webview": "nv_webview.h",
     "ffi": "nv_ffi.h",
+    "tensor": "nv_tensor.h",
     "threads": "nv_threads.h"
 }
 
@@ -104,7 +105,7 @@ method emitRuntimeAssembler() {
     println "    } else {"
     println "        parts.append(\"static void nv_sexp_release(void) {}\\n\")"
     println "    }"
-    println "    for (name in [\"stdin\", \"http\", \"utf8\", \"unicode\", \"json\", \"bits\", \"bytes\", \"net\", \"zlib\", \"regex\", \"crypto\", \"rsa\", \"hardware\", \"bridge\", \"webview\", \"ffi\"]) {"
+    println "    for (name in [\"stdin\", \"http\", \"utf8\", \"unicode\", \"json\", \"bits\", \"bytes\", \"net\", \"zlib\", \"regex\", \"crypto\", \"rsa\", \"hardware\", \"bridge\", \"webview\", \"ffi\", \"tensor\"]) {"
     println "        if (want.has(name)) {"
     println "            parts.append(runtimeModule(name))"
     println "        }"
@@ -120,7 +121,7 @@ method emitRuntimeAssembler() {
     println ""
     println "method runtimeSource(): string {"
     println "    var all = {}"
-    println "    for (name in [\"sexp\", \"stdin\", \"http\", \"utf8\", \"unicode\", \"json\", \"bits\", \"bytes\", \"net\", \"zlib\", \"regex\", \"crypto\", \"rsa\", \"hardware\", \"bridge\", \"webview\", \"ffi\", \"threads\"]) {"
+    println "    for (name in [\"sexp\", \"stdin\", \"http\", \"utf8\", \"unicode\", \"json\", \"bits\", \"bytes\", \"net\", \"zlib\", \"regex\", \"crypto\", \"rsa\", \"hardware\", \"bridge\", \"webview\", \"ffi\", \"tensor\", \"threads\"]) {"
     println "        all[name] = true"
     println "    }"
     println "    return runtimeFor(all)"

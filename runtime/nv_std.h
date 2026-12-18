@@ -18,6 +18,43 @@ static nv nv_math_tan(nv x) { return nv_float(tan(nv_as_double(x))); }
 static nv nv_math_atan2(nv y, nv x) { return nv_float(atan2(nv_as_double(y), nv_as_double(x))); }
 static nv nv_math_log(nv x) { return nv_float(log(nv_as_double(x))); }
 static nv nv_math_exp(nv x) { return nv_float(exp(nv_as_double(x))); }
+static nv nv_math_tanh(nv x) { return nv_float(tanh(nv_as_double(x))); }
+static nv nv_math_sinh(nv x) { return nv_float(sinh(nv_as_double(x))); }
+static nv nv_math_cosh(nv x) { return nv_float(cosh(nv_as_double(x))); }
+static nv nv_math_asin(nv x) { return nv_float(asin(nv_as_double(x))); }
+static nv nv_math_acos(nv x) { return nv_float(acos(nv_as_double(x))); }
+static nv nv_math_atan(nv x) { return nv_float(atan(nv_as_double(x))); }
+static nv nv_math_log2(nv x) { return nv_float(log2(nv_as_double(x))); }
+static nv nv_math_log10(nv x) { return nv_float(log10(nv_as_double(x))); }
+static nv nv_math_log1p(nv x) { return nv_float(log1p(nv_as_double(x))); }
+static nv nv_math_expm1(nv x) { return nv_float(expm1(nv_as_double(x))); }
+static nv nv_math_exp2(nv x) { return nv_float(exp2(nv_as_double(x))); }
+static nv nv_math_cbrt(nv x) { return nv_float(cbrt(nv_as_double(x))); }
+static nv nv_math_hypot(nv x, nv y) { return nv_float(hypot(nv_as_double(x), nv_as_double(y))); }
+static nv nv_math_fma(nv a, nv b, nv c) { return nv_float(fma(nv_as_double(a), nv_as_double(b), nv_as_double(c))); }
+static nv nv_math_fabs(nv x) { return nv_float(fabs(nv_as_double(x))); }
+static nv nv_math_fmin(nv a, nv b) { return nv_float(fmin(nv_as_double(a), nv_as_double(b))); }
+static nv nv_math_fmax(nv a, nv b) { return nv_float(fmax(nv_as_double(a), nv_as_double(b))); }
+static nv nv_math_fclamp(nv x, nv lo, nv hi) { return nv_float(nv_fclamp(nv_as_double(x), nv_as_double(lo), nv_as_double(hi))); }
+static nv nv_math_rsqrt(nv x) { return nv_float(nv_rsqrt(nv_as_double(x))); }
+static nv nv_math_sigmoid(nv x) { return nv_float(nv_sigmoid(nv_as_double(x))); }
+static nv nv_math_relu(nv x) { return nv_float(nv_relu(nv_as_double(x))); }
+static nv nv_math_leaky_relu(nv x, nv a) { return nv_float(nv_leaky_relu(nv_as_double(x), nv_as_double(a))); }
+static nv nv_math_silu(nv x) { return nv_float(nv_silu(nv_as_double(x))); }
+static nv nv_math_gelu(nv x) { return nv_float(nv_gelu(nv_as_double(x))); }
+static nv nv_math_softplus(nv x) { return nv_float(nv_softplus(nv_as_double(x))); }
+static nv nv_math_elu(nv x, nv a) { return nv_float(nv_elu(nv_as_double(x), nv_as_double(a))); }
+static nv nv_math_mish(nv x) { return nv_float(nv_mish(nv_as_double(x))); }
+static nv nv_math_hard_sigmoid(nv x) { return nv_float(nv_hard_sigmoid(nv_as_double(x))); }
+static nv nv_math_hard_swish(nv x) { return nv_float(nv_hard_swish(nv_as_double(x))); }
+static nv nv_math_sigmoid_grad(nv y) { return nv_float(nv_sigmoid_grad(nv_as_double(y))); }
+static nv nv_math_relu_grad(nv x) { return nv_float(nv_relu_grad(nv_as_double(x))); }
+static nv nv_math_silu_grad(nv x) { return nv_float(nv_silu_grad(nv_as_double(x))); }
+static nv nv_math_gelu_grad(nv x) { return nv_float(nv_gelu_grad(nv_as_double(x))); }
+static nv nv_math_tanh_grad(nv y) { return nv_float(nv_tanh_grad(nv_as_double(y))); }
+static nv nv_math_is_nan(nv x) { double d = nv_as_double(x); return nv_bool(d != d); }
+static nv nv_math_is_inf(nv x) { double d = nv_as_double(x); return nv_bool(isinf(d) != 0); }
+static nv nv_math_is_finite(nv x) { double d = nv_as_double(x); return nv_bool(isfinite(d) != 0); }
 
 static struct tm *nv_gmtime(nv unixSeconds, struct tm *out) {
     time_t t = (time_t)nv_as_int(unixSeconds);

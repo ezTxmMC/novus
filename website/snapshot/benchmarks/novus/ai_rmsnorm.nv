@@ -1,0 +1,35 @@
+package main
+
+import math
+import tensor
+
+// 20 passes of fused Transformer RMSNorm over 512x1024 hidden states.
+
+method main {
+    var rows = 512
+    var cols = 1024
+    var x = tensor.zeros(rows, cols)
+    var y = tensor.zeros(rows, cols)
+    var w = tensor.zeros(1, cols)
+    var r = 0
+    while (r < rows) {
+        var c = 0
+        while (c < cols) {
+            tensor.put(x, r, c, ((r * 13 + c * 7) % 199 - 99) * 0.02)
+            c = c + 1
+        }
+        r = r + 1
+    }
+    var c = 0
+    while (c < cols) {
+        tensor.set(w, c, 0.5 + (c % 50) * 0.02)
+        c = c + 1
+    }
+    var total = 0.0
+    var rep = 0
+    while (rep < 20) {
+        total = total + x.rmsNormInto(w, 0.00001, y).sum()
+        rep = rep + 1
+    }
+    println math.round(total / 100.0)
+}

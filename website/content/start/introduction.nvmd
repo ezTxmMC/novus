@@ -98,8 +98,9 @@ Novus compiles to C, so numeric and concurrent code runs at native speed: the
 compiler proves which locals are integers or floats and emits plain `long long`
 and `double` arithmetic, while 64-bit offset NaN-boxing keeps every float and
 51-bit integer immediate without heap allocation. In the
-[categorized benchmarks](/benchmarks) across six categories it matches or beats
-C++, Rust, Go and Crystal across process startup, parallel OS threads, Monte
+[categorized benchmarks](/benchmarks) across seven categories it matches or beats
+C++, Rust, Go and Crystal across process startup, SIMD AI & tensor math (MatMul,
+ReLU/Sigmoid/SiLU/GELU, Softmax, RMSNorm, MLP training), parallel OS threads, Monte
 Carlo and numeric loops, sorting, hash maps, small-object allocation, HTML
 escaping/SSR, JSON round-trip and FNV-1a hashing - with one of the smallest
 memory footprints of all languages measured.
@@ -110,7 +111,7 @@ memory footprints of all languages measured.
 - [Your first program](/docs/first-program) - from `hello world` to a binary
 - [Native desktop & mobile apps](/docs/web/native-apps) - compile `.nvh` into standalone GUI binaries
 - [Native hardware access](/docs/language/hardware) - telemetry, Serial, GPIO, I2C, SPI, `mmap` and desktop hardware
-- [Benchmarks](/benchmarks) - 27 workloads across 6 categories
+- [Benchmarks](/benchmarks) - 33 workloads across 7 categories
 - [Examples](/examples) - programs from one-liners to a virtual machine
 
 </DocLayout>

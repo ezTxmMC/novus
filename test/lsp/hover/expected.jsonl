@@ -1,4 +1,4 @@
-{"id":1,"jsonrpc":"2.0","result":{"capabilities":"@CAPABILITIES@","serverInfo":{"name":"novus-lsp","version":"0.1.0-beta.1"}}}
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":"@CAPABILITIES@","serverInfo":{"name":"novus-lsp","version":"0.1.0-beta.2"}}}
 {"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"diagnostics":[],"uri":"@ROOTURI@/main.nv","version":1}}
 {"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"diagnostics":[],"uri":"@ROOTURI@/geo/shape.nv","version":1}}
 {"id":2,"jsonrpc":"2.0","result":{"contents":{"kind":"markdown","value":"```novus\ndefine class Circle based Shape\n```\n\nA circle of a given radius.\n\n*package `geo` · shape.nv*"},"range":{"end":{"character":23,"line":10},"start":{"character":17,"line":10}}}}

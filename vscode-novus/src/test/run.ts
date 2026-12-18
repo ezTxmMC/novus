@@ -388,8 +388,28 @@ console.log('modern syntax (alpha.11)');
   check(values.includes('try') && values.includes('catch') && values.includes('throw') && values.includes('defer'), 'try/catch/throw/defer lexed');
 
   const modernWs = new Workspace();
-  check(modernWs.builtins.length >= 34, `34 stdlib modules loaded (got ${modernWs.builtins.length})`);
+  check(modernWs.builtins.length >= 36, `36 stdlib modules loaded (got ${modernWs.builtins.length})`);
   check(!!modernWs.builtinModule('regex') && !!modernWs.builtinModule('term'), 'regex and term stdlib modules loaded');
+  check(!!modernWs.builtinModule('tensor') && !!modernWs.builtinModule('ffi'), 'tensor and ffi stdlib modules loaded');
+
+  const ffiSrc = [
+    'import c "<math.h>" as cm link "m"',
+    'import cpp "<hip/hip_runtime.h>" as hip namespace "hip"',
+    'import tensor',
+    'extern c cm {',
+    '  method hypot(float a, float b): float',
+    '}',
+    'method main {',
+    '  var m = tensor.zeros(2, 2)',
+    '  cpp { auto v = 1; (void)v; }',
+    '  println m',
+    '}',
+  ].join('\n');
+  const ffiAnalysis = modernWs.analyze('file:///modern_ffi.nv', ffiSrc);
+  const ffiErrs = errorsOf(ffiAnalysis);
+  check(ffiErrs.length === 0, `native C/C++/HIP FFI parses cleanly${ffiErrs.length ? ': ' + ffiErrs.join(' | ') : ''}`);
+  const tensorItems = complete(modernWs, ffiAnalysis, offsetOf(ffiSrc, 'tensor.zeros') + 'tensor.'.length);
+  check(tensorItems.some(i => i.label === 'zeros') && tensorItems.some(i => i.label === 'matrix'), 'completion on tensor. lists tensor methods');
 
   const a = modernWs.analyze('file:///modern_alpha11.nv', modernSrc);
   const errs = errorsOf(a);

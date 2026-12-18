@@ -222,6 +222,10 @@ export class Parser {
   private parseTopLevel(): ast.TopLevel | undefined {
     if (this.isKw('package')) return this.parsePackage();
     if (this.isKw('import')) return this.parseImport();
+    if (this.isKw('extern') && (this.isKw('c', this.peek()) || this.isKw('cpp', this.peek()))) {
+      this.skipExternBlock();
+      return undefined;
+    }
     if (this.isPunct('}')) {
       this.error("Unexpected '}' – no matching '{'");
       this.advance();
@@ -258,8 +262,49 @@ export class Parser {
     return { kind: 'Package', name, nameSpan, start: kw.start, end: this.prevEnd() };
   }
 
+  private skipExternBlock(): void {
+    this.advance(); // extern
+    this.advance(); // c | cpp
+    if (this.isIdent() && !this.cur.newlineBefore) this.advance(); // optional alias
+    if (!this.isPunct('{')) return;
+    let depth = 0;
+    while (this.cur.kind !== TokenKind.EOF) {
+      if (this.isPunct('{')) depth++;
+      else if (this.isPunct('}')) {
+        depth--;
+        this.advance();
+        if (depth <= 0) return;
+        continue;
+      }
+      this.advance();
+    }
+  }
+
   private parseImport(): ast.ImportDecl {
     const kw = this.advance();
+    if ((this.isKw('c') || this.isKw('cpp')) && !this.cur.newlineBefore && this.peek().kind === TokenKind.String) {
+      this.advance(); // c | cpp
+      const hdr = this.advance();
+      let alias = hdr.value.replace(/^<|>$/g, '').split(/[\\/]/).pop()?.replace(/\.h(?:pp|xx)?$/i, '') ?? 'c';
+      let nameSpan: Span = { start: hdr.start, end: hdr.end };
+      const clauses = new Set(['namespace', 'link', 'include', 'libpath', 'flag', 'pkgconfig']);
+      while (!this.cur.newlineBefore && this.isIdent()) {
+        if (this.isKw('as') && this.peek().kind === TokenKind.Identifier) {
+          this.advance();
+          const a = this.advance();
+          alias = a.value;
+          nameSpan = { start: a.start, end: a.end };
+          continue;
+        }
+        if (clauses.has(this.cur.value) && this.peek().kind === TokenKind.String) {
+          this.advance();
+          this.advance();
+          continue;
+        }
+        break;
+      }
+      return { kind: 'Import', name: alias, isFile: true, path: hdr.value, nameSpan, start: kw.start, end: this.prevEnd() };
+    }
     if (this.cur.kind === TokenKind.String && !this.cur.newlineBefore) {
       // Dependency module: import "example.com/geo[/package[/file]]".
       const tok = this.advance();

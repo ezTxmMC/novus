@@ -12,9 +12,10 @@ The cascade operator `receiver..a()..b = 1` (every section runs against the rece
 token (`keyword.operator.cascade.novus`), completion after `..` and the formatter keeps `..` tight and indents
 `..section` lines like a method chain.
 
-A raw C block `c { ... }` (with `$name` for a Novus variable) is highlighted as C inside Novus; the language server
-treats it like a block comment: no diagnostics, completion or semantic tokens in it, the formatter leaves it as it is.
-`import project` (the values of `project.nv`) is a known module for completion and hover.
+A raw C/C++ block `c { ... }` or `cpp { ... }` (with `$name` for a Novus variable) is highlighted as C / C++ inside
+Novus, alongside native FFI declarations (`import c "<header.h>" as alias link "..."`, `import cpp "<hip/hip_runtime.h>"`,
+and `extern c/cpp [alias] { ... }`); the language server treats raw blocks like block comments so diagnostics,
+completion and formatting stay clean. `import project` (the values of `project.nv`) is a known module for completion and hover.
 
 ## Installation
 
@@ -33,13 +34,15 @@ snippets comes from `novus-lsp`. Other editors (Neovim, Helix, JetBrains, ...) n
 ## Features
 
 - **Syntax highlighting** – TextMate grammar covering the full Novus syntax: `#!` shebangs, packages, imports
-  (including `import "module/path"` and `import @pkg/file`), `project.nv` manifest directives (`project`, `version`,
-  `main`, `lib`, `output`, `novus`, `mode`, `title`, `width`, `height`, `require`, `replace`), methods (with or
-  without parameter parens), `define class|enum|interface|abstract|annotation`, `based`, constructors, annotations,
-  accessors (`: get, set`), generics (`array<T>`, `map<K, array<V>>`, `object`), hex literals (`0xFF`), string
-  interpolation (`${…}`), cascades (`..`), ranges (`0..n`, `0..=n`), compound assignments (`+=`..`%=`), null-safety
-  (`null`, `??`, `?.`, `?.[i]`, `?:`), error handling (`try`/`catch`/`throw`, `defer`), bitwise operators (`<<`, `>>`,
-  `&`, `|`, `^`) and embedded `c { ... }` blocks.
+  (including `import "module/path"`, `import @pkg/file`, and native `import c` / `import cpp` with `as`, `namespace`,
+  `link`, `include`, `libpath`, `flag`, `pkgconfig`), `extern c` / `extern cpp` blocks, `project.nv` manifest directives
+  (`project`, `version`, `main`, `lib`, `output`, `novus`, `mode`, `title`, `width`, `height`, `icon`, `identifier`,
+  `author`, `description`, `cc`, `link`, `include`, `libpath`, `cflag`, `ldflag`, `pkgconfig`, `require`, `replace`),
+  methods (with or without parameter parens), `define class|enum|interface|abstract|annotation`, `based`, constructors,
+  annotations, accessors (`: get, set`), generics (`array<T>`, `map<K, array<V>>`, `object`), hex literals (`0xFF`),
+  string interpolation (`${…}`), cascades (`..`), ranges (`0..n`, `0..=n`), compound assignments (`+=`..`%=`),
+  null-safety (`null`, `??`, `?.`, `?.[i]`, `?:`), error handling (`try`/`catch`/`throw`, `defer`), bitwise operators
+  (`<<`, `>>`, `&`, `|`, `^`) and embedded `c { ... }` / `cpp { ... }` blocks.
 - **Semantic highlighting** – classes, enums, interfaces, methods, fields, parameters, locals and modules
   are colored by what they *are*, not by how they look.
 - **IntelliSense**
@@ -63,6 +66,9 @@ snippets comes from `novus-lsp`. Other editors (Neovim, Helix, JetBrains, ...) n
 - **Run, Build, Test, Window & Toolchain Commands**
   - `Novus: Run Novus File` (editor play button, `Ctrl+Alt+N`) — `novusc run` on `.nv` or `.nvh`
   - `Novus: Build Novus File` — compiles to a native executable (`novusc build`)
+  - `Novus: Build Shared Library for Rust/Java/C (novusc lib)` — compiles `.nv` into `.so`/`.dylib`/`.dll` (+ optional `.a`) with safe Rust (`.rs` + Cargo), Java JNI (`.java`), and C/C++ (`.h`) bindings
+  - `Novus: Bundle & Export Native Installers (novusc bundle)` — packages `.deb`, `.rpm`, `.AppImage`, `.exe`, `.msi`, `.msix`, `.pkg`, `.dmg`, `.apk`, `.ipa`, and `.zip`
+  - `Novus: Convert C/C++/H/HPP to Novus (novusc convert)` — generates Novus FFI bindings from `.h`/`.hpp` headers or transpiles `.c`/`.cpp` sources into `.nv`
   - `Novus: Run Novus Test File` (beaker button on `*_test.nv` / `test_*.nv`, `Ctrl+Alt+T`) — runs tests in the current file (`novusc test <file>`)
   - `Novus: Run All Project Tests` — discovers and runs all project tests (`novusc test`)
   - `Novus: Watch & Re-run Novus File` — live re-run on source changes (`novusc watch`)
@@ -104,14 +110,14 @@ The full list with every `novus.pureline.*` key is on the documentation site, pa
 
 ## Language notes
 
-Novus is self-hosting: `novusc`, written in Novus, compiles Novus (and itself) to C and supports both standalone
-native binaries and fast cached scripting (`#!/usr/bin/env novusc`, top-level statements without `method main`,
-`novusc script.nv`, and `novusc -e '<code>'`). It includes 34 standard library modules (`os`, `path`, `io`, `json`,
-`toml`, `yaml`, `properties`, `config`, `csv`, `http`, `net`, `web`, `bridge`, `hardware`, `thread`, `crypto`,
-`hash`, `zlib`, `bytes`, `bits`, `arrays`, `maps`, `strings`, `unicode`, `regex`, `term`, `math`, `random`, `time`,
-`fmt`, `cli`, `log`, `base64`, `test`) plus the synthetic `project` module and free builtins (`readFile`, `writeFile`,
-`fileExists`, `removeFile`, `readLine`, `args`, `parseInt`, `parseFloat`, `chr`, `ord`, `typeOf`, `exec`, `env`,
-`exit`, `platform`).
+Novus is self-hosting: `novusc`, written in Novus, compiles Novus (and itself) to C/C++ and supports standalone native
+binaries, Rust/Java/C shared libraries (`novusc lib`), native C/C++/HIP interop (`import c`/`import cpp`, `extern`, `cpp {}`),
+and fast cached scripting (`#!/usr/bin/env novusc`, top-level statements without `method main`, `novusc script.nv`, and
+`novusc -e '<code>'`). It includes 36 standard library modules (`os`, `path`, `io`, `json`, `toml`, `yaml`, `properties`,
+`config`, `csv`, `http`, `net`, `web`, `bridge`, `hardware`, `thread`, `crypto`, `hash`, `zlib`, `bytes`, `bits`, `arrays`,
+`maps`, `strings`, `unicode`, `regex`, `term`, `math`, `tensor`, `ffi`, `random`, `time`, `fmt`, `cli`, `log`, `base64`,
+`test`) plus the synthetic `project` module and free builtins (`readFile`, `writeFile`, `fileExists`, `removeFile`,
+`readLine`, `args`, `parseInt`, `parseFloat`, `chr`, `ord`, `typeOf`, `exec`, `env`, `exit`, `platform`).
 
 Packages: a file declares `package name`; its top-level symbols are visible to files of the same package
 and to files that `import name`. Files without a `package` line are visible everywhere. The builtin modules
@@ -143,6 +149,7 @@ vscode-novus/
 ├─ syntaxes/*.tmLanguage.json    TextMate grammars (.nv / .nvh / .nvmd)
 ├─ snippets/novus.json           exported from lsp/services/snippets via `make snippets`
 └─ src/
+   ├─ commands.ts                interactive `novusc lib`, `novusc convert`, and `novusc bundle` commands
    ├─ extension.ts               VS Code client + command registration
    ├─ launcher.ts                locates `novus-lsp` and `novusc` binaries
    ├─ runner.ts                  run / build / test / watch / fmt / lint / window / check / -e / init / deps / update / upgrade / cache commands

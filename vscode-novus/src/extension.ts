@@ -2,6 +2,7 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { LanguageClient, LanguageClientOptions, ServerOptions, TransportKind } from 'vscode-languageclient/node';
+import { runBuildLibraryCommand, runBundleAppCommand, runConvertCCommand } from './commands';
 import { locateServer } from './launcher';
 import { executeCurrentFile, runInlineSnippet, runProjectCommand, runUpgradeCommand } from './runner';
 
@@ -19,6 +20,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(
     vscode.commands.registerCommand('novus.runFile', () => executeCurrentFile('run')),
     vscode.commands.registerCommand('novus.buildFile', () => executeCurrentFile('build')),
+    vscode.commands.registerCommand('novus.buildLibrary', () => runBuildLibraryCommand()),
+    vscode.commands.registerCommand('novus.bundleApp', () => runBundleAppCommand()),
+    vscode.commands.registerCommand('novus.convertCFile', () => runConvertCCommand()),
     vscode.commands.registerCommand('novus.runWindow', () => executeCurrentFile('runWindow')),
     vscode.commands.registerCommand('novus.buildWindow', () => executeCurrentFile('buildWindow')),
     vscode.commands.registerCommand('novus.checkFile', () => executeCurrentFile('check')),

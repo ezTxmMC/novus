@@ -219,10 +219,10 @@ export function lex(src: string, base = 0): LexResult {
       const start = pos;
       while (pos < n && isIdentPart(src[pos])) pos++;
       const word = src.slice(start, pos);
-      if (word === 'c' && isRawCBlockStart(src, pos, tokens)) {
+      if ((word === 'c' || word === 'cpp') && isRawCBlockStart(src, pos, tokens)) {
         const end = skipRawCBlock(src, pos);
         if (end < 0) {
-          errors.push({ message: "Unterminated c { } block (missing '}')", start: start + base, end: n + base });
+          errors.push({ message: `Unterminated ${word} { } block (missing '}')`, start: start + base, end: n + base });
           comments.push({ text: src.slice(start), start: start + base, end: n + base, block: true });
           pos = n;
         } else {
@@ -289,7 +289,7 @@ export function lex(src: string, base = 0): LexResult {
   return { tokens, comments, errors };
 }
 
-const CBLOCK_FORBIDDEN_PREV = new Set(['method', 'class', 'abstract', 'interface', 'enum', 'annotation', 'construct', 'var']);
+const CBLOCK_FORBIDDEN_PREV = new Set(['method', 'class', 'abstract', 'interface', 'enum', 'annotation', 'construct', 'var', 'extern', 'import']);
 
 function isRawCBlockStart(src: string, afterC: number, tokens: Token[]): boolean {
   const prev = tokens[tokens.length - 1];

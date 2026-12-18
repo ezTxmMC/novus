@@ -9,13 +9,13 @@ export type ProjectCommand = 'test' | 'lint' | 'init' | 'deps' | 'update' | 'cac
 const NV_ONLY_MODES = new Set<FileMode>(['test', 'watch', 'fmt']);
 const NVH_ONLY_MODES = new Set<FileMode>(['runWindow', 'buildWindow']);
 
-function shellQuote(value: string): string {
+export function shellQuote(value: string): string {
   if (/^[\w./\\:-]+$/.test(value)) return value;
   if (process.platform === 'win32') return `"${value.replace(/"/g, '\\"')}"`;
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
-async function resolveVerifiedCompiler(document?: vscode.TextDocument): Promise<string | undefined> {
+export async function resolveVerifiedCompiler(document?: vscode.TextDocument): Promise<string | undefined> {
   const located: BinaryLocation = locateCompiler(document);
   if (located.found) return located.command;
   if (located.source === 'setting') {
@@ -35,7 +35,7 @@ async function resolveVerifiedCompiler(document?: vscode.TextDocument): Promise<
   return located.command;
 }
 
-function novusTerminal(cwd: string, name = 'Novus'): vscode.Terminal {
+export function novusTerminal(cwd: string, name = 'Novus'): vscode.Terminal {
   const existing = vscode.window.terminals.find(terminal => terminal.name === name);
   const terminal = existing ?? vscode.window.createTerminal({ name, cwd });
   terminal.show(true);

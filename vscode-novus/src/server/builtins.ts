@@ -61,6 +61,7 @@ export const KEYWORDS: KeywordDoc[] = [
   { name: 'sync', detail: 'sync [(mutex)] { … }', doc: 'Executes a block under the program-wide lock or a `thread.mutex()` lock.' + IMPLEMENTED_NOTE },
   { name: 'native', detail: 'method f(...): Type native "c_symbol"', doc: 'Binds a method declaration to a C runtime function.' + IMPLEMENTED_NOTE },
   { name: 'variadic', detail: 'native "c_symbol" variadic', doc: 'Marks a native runtime binding as accepting a variable number of arguments.' + IMPLEMENTED_NOTE },
+  { name: 'extern', detail: 'extern c|cpp [alias] { … }', doc: 'Declares typed bindings for native C or C++ functions and constants.' + IMPLEMENTED_NOTE },
 ];
 
 export const KEYWORD_MAP = new Map(KEYWORDS.map(k => [k.name, k]));

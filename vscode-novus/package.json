@@ -1,8 +1,8 @@
 {
   "name": "novus-language",
   "displayName": "Novus Language",
-  "description": "Full language support for the self-hosting Novus programming language (.nv), native/web components (.nvh), and Markdown pages (.nvmd): syntax highlighting, IntelliSense, Pureline lint, diagnostics, navigation, testing, and novusc toolchain commands.",
-  "version": "0.3.0",
+  "description": "Full language support for the self-hosting Novus programming language (.nv), native/web components (.nvh), and Markdown pages (.nvmd): syntax highlighting (incl. C/C++/HIP FFI), IntelliSense, Pureline lint, diagnostics, navigation, testing, Rust/Java library export, C/C++ conversion, installer bundling, and novusc toolchain commands.",
+  "version": "0.3.1",
   "publisher": "NovusLang",
   "author": "ezTxmMC",
   "repository": {
@@ -88,7 +88,8 @@
         "scopeName": "source.novus",
         "path": "./syntaxes/novus.tmLanguage.json",
         "embeddedLanguages": {
-          "meta.embedded.block.c": "c"
+          "meta.embedded.block.c": "c",
+          "meta.embedded.block.cpp": "cpp"
         }
       },
       {
@@ -129,6 +130,21 @@
       {
         "command": "novus.buildFile",
         "title": "Build Novus File (compile to native)",
+        "category": "Novus"
+      },
+      {
+        "command": "novus.buildLibrary",
+        "title": "Build Shared Library for Rust/Java/C (novusc lib)",
+        "category": "Novus"
+      },
+      {
+        "command": "novus.bundleApp",
+        "title": "Bundle & Export Native Installers (novusc bundle)",
+        "category": "Novus"
+      },
+      {
+        "command": "novus.convertCFile",
+        "title": "Convert C/C++/H/HPP to Novus (novusc convert)",
         "category": "Novus"
       },
       {
@@ -235,6 +251,14 @@
         },
         {
           "command": "novus.buildFile",
+          "when": "resourceLangId == novus || resourceLangId == novus-html"
+        },
+        {
+          "command": "novus.buildLibrary",
+          "when": "resourceLangId == novus"
+        },
+        {
+          "command": "novus.bundleApp",
           "when": "resourceLangId == novus || resourceLangId == novus-html"
         },
         {
@@ -415,7 +439,7 @@
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "markdownDescription": "Path to the `novusc` binary used by Novus run, build, test, watch, fmt, lint, window, check, snippet, init, deps, update, upgrade, and cache commands. Leave empty to look for `build/novusc` in the workspace and then `novusc` on `PATH`."
+          "markdownDescription": "Path to the `novusc` binary used by Novus run, build, lib, bundle, convert, test, watch, fmt, lint, window, check, snippet, init, deps, update, upgrade, and cache commands. Leave empty to look for `build/novusc` in the workspace and then `novusc` on `PATH`."
         },
         "novus.diagnostics.enabled": {
           "type": "boolean",

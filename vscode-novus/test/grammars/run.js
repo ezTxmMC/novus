@@ -135,13 +135,50 @@ function novusCases(grammar) {
     const manifest = tokenizeLines(grammar, [
         "project \"github.com/user/app\"",
         "mode \"window\"",
+        "icon \"assets/icon.png\"",
+        "identifier \"com.example.app\"",
+        "cc \"g++\"",
+        "link \"amdhip64\"",
+        "include \"/opt/rocm/include\"",
+        "libpath \"/opt/rocm/lib\"",
+        "cflag \"-O3\"",
+        "ldflag \"-Wl,-rpath,/opt/rocm/lib\"",
+        "pkgconfig \"sdl2\"",
         "require \"github.com/user/lib\" \"v1.0.0\"",
         "replace \"github.com/user/lib\" \"../lib\"",
     ].join("\n"));
     expectScope("manifest/project", manifest, "project", "keyword.other.manifest.novus");
     expectScope("manifest/mode", manifest, "mode", "keyword.other.manifest.novus");
+    expectScope("manifest/icon", manifest, "icon", "keyword.other.manifest.novus");
+    expectScope("manifest/identifier", manifest, "identifier", "keyword.other.manifest.novus");
+    expectScope("manifest/cc", manifest, "cc", "keyword.other.manifest.novus");
+    expectScope("manifest/link", manifest, "link", "keyword.other.manifest.novus");
+    expectScope("manifest/pkgconfig", manifest, "pkgconfig", "keyword.other.manifest.novus");
     expectScope("manifest/require", manifest, "require", "keyword.other.manifest.novus");
     expectScope("manifest/replace", manifest, "replace", "keyword.other.manifest.novus");
+
+    const nativeFfi = tokenizeLines(grammar, [
+        "import c \"<math.h>\" as cm link \"m\"",
+        "import cpp \"<hip/hip_runtime.h>\" as hip namespace \"hip\" include \"/opt/rocm/include\" libpath \"/opt/rocm/lib\"",
+        "extern cpp g {",
+        "    method add(integer a, integer b): integer",
+        "}",
+        "method runCpp(integer x) {",
+        "    cpp { auto y = $x + 1; }",
+        "    println x",
+        "}",
+    ].join("\n"));
+    expectScope("native-import/c-mod", nativeFfi, "c", "storage.modifier.native.novus");
+    expectScope("native-import/as-kw", nativeFfi, "as", "keyword.control.as.novus");
+    expectScope("native-import/link-kw", nativeFfi, "link", "keyword.other.native-import.novus");
+    expectScope("native-import/cpp-mod", nativeFfi, "cpp", "storage.modifier.native.novus");
+    expectScope("native-import/namespace-kw", nativeFfi, "namespace", "keyword.other.native-import.novus");
+    expectScope("extern-block/extern-kw", nativeFfi, "extern", "keyword.other.extern.novus");
+    expectScope("extern-block/alias", nativeFfi, "g", "entity.name.namespace.novus");
+    expectScope("cpp-block/opener", nativeFfi, "cpp", "keyword.control.cpp-block.novus", 2);
+    expectScope("cpp-block/var", nativeFfi, "$x", "variable.other.readwrite.novus");
+    expectScope("cpp-block/after-is-novus", nativeFfi, "println", "support.function.builtin.novus");
+    expectNoScope("cpp-block/after-not-embedded", nativeFfi, "println", "meta.embedded.block.cpp");
 }
 
 function nvhCases(grammar) {

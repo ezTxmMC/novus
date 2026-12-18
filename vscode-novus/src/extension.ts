@@ -2,9 +2,10 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { LanguageClient, LanguageClientOptions, ServerOptions, TransportKind } from 'vscode-languageclient/node';
+import { NovusCodeLensProvider } from './codelens';
 import { runBuildLibraryCommand, runBundleAppCommand, runConvertCCommand } from './commands';
 import { locateServer } from './launcher';
-import { executeCurrentFile, runInlineSnippet, runProjectCommand, runUpgradeCommand } from './runner';
+import { executeCurrentFile, runInlineSnippet, runProjectCommand, runSingleTest, runUpgradeCommand } from './runner';
 
 let client: LanguageClient | undefined;
 // Watchers belong to the client that was created with them: a restart must not leave the old ones running.
@@ -17,19 +18,29 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   outputChannel = vscode.window.createOutputChannel('Novus Language Server', { log: true });
   context.subscriptions.push(outputChannel);
 
+  const codeLensProvider = new NovusCodeLensProvider();
   context.subscriptions.push(
-    vscode.commands.registerCommand('novus.runFile', () => executeCurrentFile('run')),
-    vscode.commands.registerCommand('novus.buildFile', () => executeCurrentFile('build')),
+    codeLensProvider,
+    vscode.languages.registerCodeLensProvider(
+      [
+        { language: 'novus', scheme: 'file' },
+        { language: 'novus-html', scheme: 'file' },
+      ],
+      codeLensProvider,
+    ),
+    vscode.commands.registerCommand('novus.runFile', (uri?: vscode.Uri) => executeCurrentFile('run', uri)),
+    vscode.commands.registerCommand('novus.buildFile', (uri?: vscode.Uri) => executeCurrentFile('build', uri)),
     vscode.commands.registerCommand('novus.buildLibrary', () => runBuildLibraryCommand()),
     vscode.commands.registerCommand('novus.bundleApp', () => runBundleAppCommand()),
     vscode.commands.registerCommand('novus.convertCFile', () => runConvertCCommand()),
-    vscode.commands.registerCommand('novus.runWindow', () => executeCurrentFile('runWindow')),
-    vscode.commands.registerCommand('novus.buildWindow', () => executeCurrentFile('buildWindow')),
-    vscode.commands.registerCommand('novus.checkFile', () => executeCurrentFile('check')),
-    vscode.commands.registerCommand('novus.testFile', () => executeCurrentFile('test')),
+    vscode.commands.registerCommand('novus.runWindow', (uri?: vscode.Uri) => executeCurrentFile('runWindow', uri)),
+    vscode.commands.registerCommand('novus.buildWindow', (uri?: vscode.Uri) => executeCurrentFile('buildWindow', uri)),
+    vscode.commands.registerCommand('novus.checkFile', (uri?: vscode.Uri) => executeCurrentFile('check', uri)),
+    vscode.commands.registerCommand('novus.testFile', (uri?: vscode.Uri) => executeCurrentFile('test', uri)),
+    vscode.commands.registerCommand('novus.runTestMethod', (uri?: vscode.Uri, name?: string) => runSingleTest(uri, name)),
     vscode.commands.registerCommand('novus.testProject', () => runProjectCommand('test')),
-    vscode.commands.registerCommand('novus.watchFile', () => executeCurrentFile('watch')),
-    vscode.commands.registerCommand('novus.fmtFile', () => executeCurrentFile('fmt')),
+    vscode.commands.registerCommand('novus.watchFile', (uri?: vscode.Uri) => executeCurrentFile('watch', uri)),
+    vscode.commands.registerCommand('novus.fmtFile', (uri?: vscode.Uri) => executeCurrentFile('fmt', uri)),
     vscode.commands.registerCommand('novus.lintProject', () => runProjectCommand('lint')),
     vscode.commands.registerCommand('novus.runSnippet', () => runInlineSnippet()),
     vscode.commands.registerCommand('novus.initProject', () => runProjectCommand('init')),
@@ -42,6 +53,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       vscode.window.setStatusBarMessage('Novus language server restarted', 3000);
     }),
     vscode.workspace.onDidChangeConfiguration(async event => {
+      if (event.affectsConfiguration('novus.codeLens')) codeLensProvider.refresh();
       if (event.affectsConfiguration('novus.server')) await restartClient(context);
     }),
   );

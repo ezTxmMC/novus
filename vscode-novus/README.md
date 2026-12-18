@@ -63,6 +63,7 @@ snippets comes from `novus-lsp`. Other editors (Neovim, Helix, JetBrains, ...) n
   spacing and blank lines in the style of `test/syntax.nv` (`a + b`, `if (x) {`, `Key{field="value"}`,
   `array<Person> friends`, `name: get, set`). Line breaks, comments and strings are left as written, and it
   also works on files that do not parse yet.
+- **Inline CodeLens (like rust-analyzer)** – clickable `▶ Run | Build | Watch` directly above `method main`, `▶ Run Test | Run All File Tests` above each `method test*()` in `*_test.nv`/`test_*.nv` (runs just that test via `novusc test --filter`), `▶ Run Script | Build` on top-level scripts, and `Run Window | Serve | Build App` on `.nvh` components (toggleable via `novus.codeLens.enabled`).
 - **Run, Build, Test, Window & Toolchain Commands**
   - `Novus: Run Novus File` (editor play button, `Ctrl+Alt+N`) — `novusc run` on `.nv` or `.nvh`
   - `Novus: Build Novus File` — compiles to a native executable (`novusc build`)
@@ -93,6 +94,7 @@ navigation and rename.
 | `novus.server.implementation`        | `lsp`   | `lsp` (`novus-lsp`) or `typescript` (the previous server) |
 | `novus.server.path`                  | `""`    | the `novus-lsp` binary (empty = workspace `build/`, then `PATH`) |
 | `novus.executablePath`               | `""`    | `novusc` used by run/build (empty = auto-detect)          |
+| `novus.codeLens.enabled`             | `true`  | inline `▶ Run \| Build \| Watch` / `▶ Run Test` CodeLens  |
 | `novus.check.mode`                   | `onSave`| `onSave`, `onType` or `off`: when `novusc check` runs      |
 | `novus.check.novuscPath`             | `""`    | `novusc` for the check (empty = `novus.executablePath`)    |
 | `novus.check.timeoutSeconds`         | `60`    | abandon a check after this many seconds                    |

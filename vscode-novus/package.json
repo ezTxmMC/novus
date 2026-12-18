@@ -441,6 +441,11 @@
           "scope": "machine-overridable",
           "markdownDescription": "Path to the `novusc` binary used by Novus run, build, lib, bundle, convert, test, watch, fmt, lint, window, check, snippet, init, deps, update, upgrade, and cache commands. Leave empty to look for `build/novusc` in the workspace and then `novusc` on `PATH`."
         },
+        "novus.codeLens.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show inline CodeLens actions (`▶ Run | Build | Watch`, `▶ Run Test`, and `.nvh` `Run Window | Serve | Build App`) above `method main`, test functions, top-level scripts, and `.nvh` components."
+        },
         "novus.diagnostics.enabled": {
           "type": "boolean",
           "default": true,

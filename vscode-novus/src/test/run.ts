@@ -4,6 +4,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
+import { findCodeLensTargets } from '../codelensParser';
 import { Analysis } from '../server/analyzer';
 import { complete } from '../server/completion';
 import { codeActions, definition, documentSymbols, hover, semanticTokens, signatureHelp } from '../server/features';
@@ -435,6 +436,49 @@ console.log('modern syntax (alpha.11)');
   const fmtModernOut = formatNovus(fmtModernIn, DEFAULT_FORMAT_OPTIONS);
   check(fmtModernOut === fmtModernWant, `formatter handles alpha.11 syntax${fmtModernOut === fmtModernWant ? '' : '\n--- got ---\n' + fmtModernOut + '--- expected ---\n' + fmtModernWant}`);
   check(formatNovus(fmtModernOut, DEFAULT_FORMAT_OPTIONS) === fmtModernOut, 'alpha.11 formatting is idempotent');
+}
+
+// --- CodeLens target detection ----------------------------------------------
+console.log('codelens targets');
+{
+  const mainSrc = [
+    'package main',
+    '// method main { ignored comment }',
+    'define class App {',
+    '  method main() { /* class method ignored */ }',
+    '}',
+    'method main(array<string> args): integer {',
+    '  println "hi"',
+    '  return 0',
+    '}',
+  ].join('\n');
+  const mainTargets = findCodeLensTargets(mainSrc, '/p/app.nv', 'novus');
+  check(mainTargets.length === 1 && mainTargets[0].kind === 'main' && mainTargets[0].line === 5, `finds only top-level method main (got ${JSON.stringify(mainTargets)})`);
+
+  const testSrc = [
+    'import test',
+    'method helper(): integer { return 1 }',
+    'method testAdd() {',
+    '  test.assertEqual(1 + 1, 2, "add")',
+    '}',
+    'method testSub {',
+    '  test.assertEqual(2 - 1, 1, "sub")',
+    '}',
+  ].join('\n');
+  const testTargets = findCodeLensTargets(testSrc, '/p/math_test.nv', 'novus');
+  check(testTargets.length === 2 && testTargets[0].name === 'testAdd' && testTargets[1].name === 'testSub', `finds test methods in *_test.nv (got ${JSON.stringify(testTargets)})`);
+
+  const scriptTargets = findCodeLensTargets('#!/usr/bin/env novusc\nprintln "hi"\n', '/p/hello.nv', 'novus');
+  check(scriptTargets.length === 1 && scriptTargets[0].kind === 'script', `finds top-level script target (got ${JSON.stringify(scriptTargets)})`);
+
+  const libTargets = findCodeLensTargets('package math\nmethod add(integer a, integer b): integer { return a + b }\n', '/p/math.nv', 'novus');
+  check(libTargets.length === 0, 'library file without main gets no CodeLens clutter');
+
+  const manifestTargets = findCodeLensTargets('project "x"\nmain "main.nv"\n', '/p/project.nv', 'novus');
+  check(manifestTargets.length === 0, 'project.nv gets no CodeLens');
+
+  const nvhTargets = findCodeLensTargets('<div>Hello</div>\n', '/p/App.nvh', 'novus-html');
+  check(nvhTargets.length === 1 && nvhTargets[0].kind === 'component' && nvhTargets[0].line === 0, 'nvh component gets line-0 component CodeLens');
 }
 
 console.log(`\n${checks - failures}/${checks} checks passed`);

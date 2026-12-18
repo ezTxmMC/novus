@@ -56,13 +56,21 @@ function buildCommandLine(compiler: string, filePath: string, mode: FileMode): s
   return `${cmd} run ${src}`;
 }
 
-export async function executeCurrentFile(mode: FileMode): Promise<void> {
-  const editor = vscode.window.activeTextEditor;
-  if (!editor) {
+async function resolveTargetDocument(targetUri?: vscode.Uri): Promise<vscode.TextDocument | undefined> {
+  if (targetUri instanceof vscode.Uri) {
+    const existing = vscode.workspace.textDocuments.find(doc => doc.uri.toString() === targetUri.toString());
+    return existing ?? vscode.workspace.openTextDocument(targetUri);
+  }
+  return vscode.window.activeTextEditor?.document;
+}
+
+export async function executeCurrentFile(mode: FileMode, targetUri?: vscode.Uri): Promise<void> {
+  const document = await resolveTargetDocument(targetUri);
+  if (!document) {
     void vscode.window.showInformationMessage('Open a Novus (.nv) or component (.nvh) file first.');
     return;
   }
-  const lang = editor.document.languageId;
+  const lang = document.languageId;
   if (NVH_ONLY_MODES.has(mode) && lang !== 'novus-html') {
     void vscode.window.showInformationMessage('Native window mode requires an open .nvh component file.');
     return;
@@ -75,7 +83,6 @@ export async function executeCurrentFile(mode: FileMode): Promise<void> {
     void vscode.window.showInformationMessage('Open a Novus (.nv) file or a component (.nvh) to run it.');
     return;
   }
-  const document = editor.document;
   if (document.isUntitled) {
     void vscode.window.showInformationMessage('Save the file before running it.');
     return;
@@ -88,6 +95,26 @@ export async function executeCurrentFile(mode: FileMode): Promise<void> {
   const cwd = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath ?? path.dirname(document.uri.fsPath);
   const terminalName = mode === 'watch' ? 'Novus Watch' : 'Novus';
   novusTerminal(cwd, terminalName).sendText(buildCommandLine(compiler, document.uri.fsPath, mode));
+}
+
+export async function runSingleTest(targetUri?: vscode.Uri, testName?: string): Promise<void> {
+  const document = await resolveTargetDocument(targetUri);
+  if (!document || document.languageId !== 'novus') {
+    void vscode.window.showInformationMessage('Open a Novus test (.nv) file first.');
+    return;
+  }
+  if (document.isUntitled) {
+    void vscode.window.showInformationMessage('Save the test file before running it.');
+    return;
+  }
+  if (document.isDirty) await document.save();
+
+  const compiler = await resolveVerifiedCompiler(document);
+  if (!compiler) return;
+
+  const cwd = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath ?? path.dirname(document.uri.fsPath);
+  const filterArg = testName ? ` --filter ${shellQuote(testName)}` : '';
+  novusTerminal(cwd).sendText(`${shellQuote(compiler)} test${filterArg} ${shellQuote(document.uri.fsPath)}`);
 }
 
 export async function runInlineSnippet(): Promise<void> {

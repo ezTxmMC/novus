@@ -30,9 +30,9 @@ method sharedCompileFlags(string name, string outDir, map<string, string> option
         return "-shared -Wl,--out-implib," + driver.quoted(impLib)
     }
     if (isMacos(options)) {
-        return "-dynamiclib -fPIC -install_name @rpath/lib" + name + ".dylib"
+        return "-dynamiclib -fPIC -fvisibility=hidden -install_name @rpath/lib" + name + ".dylib"
     }
-    return "-shared -fPIC"
+    return "-shared -fPIC -fvisibility=hidden"
 }
 
 method runShellBuild(string command, string label, string keptFile) {
@@ -69,11 +69,15 @@ method compileSharedLibrary(string code, string outDir, string name, map<string,
     var cFile = path.join(outDir, name + ".nvlib" + ext)
     writeFile(cFile, code)
 
-    var flags = cFlags(options) + " " + sharedCompileFlags(name, outDir, options)
-    if (plan["cflags"] != "") { flags = flags + " " + plan["cflags"] }
-    var libs = sharedLinkLibs(options)
-    if (plan["ldflags"] != "") { libs = libs + " " + plan["ldflags"] }
-    var sharedCmd = compiler + " " + flags + " " + driver.quoted(cFile) + " -o " + driver.quoted(libFile) + libs
+    var flags = cFlagsForPlan(options, plan) + " " + sharedCompileFlags(name, outDir, options)
+    var libs = ""
+    if (plan["ldflags"] != "") { libs = " " + plan["ldflags"] }
+    libs = libs + sharedLinkLibs(options)
+    var inputArg = driver.quoted(cFile)
+    if (plan["hipkernel"] == "1" && isHipCompiler(compiler)) {
+        inputArg = "-x hip " + inputArg + " -x none"
+    }
+    var sharedCmd = compilerCmdPrefix(compiler) + " " + flags + " " + inputArg + " -o " + driver.quoted(libFile) + libs
     runShellBuild(sharedCmd, "shared library compilation", cFile)
     if (isWindows(options)) {
         var impLib = path.join(outDir, "lib" + name + ".dll.a")
@@ -98,10 +102,19 @@ method compileStaticArchive(string compiler, string cFile, string outDir, string
     var archiveFile = path.join(outDir, "lib" + name + ".a")
     var picFlag = "-fPIC"
     if (isWindows(options)) { picFlag = "" }
-    var flags = cFlags(options) + " " + picFlag + " -c"
-    if (plan["cflags"] != "") { flags = flags + " " + plan["cflags"] }
-    runShellBuild(compiler + " " + flags + " " + driver.quoted(cFile) + " -o " + driver.quoted(objFile), "static object compilation", cFile)
-    runShellBuild("ar rcs " + driver.quoted(archiveFile) + " " + driver.quoted(objFile), "static archive creation", cFile)
+    var flags = cFlagsForPlan(options, plan) + " " + picFlag + " -c"
+    var inputArg = driver.quoted(cFile)
+    if (plan["hipkernel"] == "1" && isHipCompiler(compiler)) {
+        inputArg = "-x hip " + inputArg + " -x none"
+    }
+    runShellBuild(compilerCmdPrefix(compiler) + " " + flags + " " + inputArg + " -o " + driver.quoted(objFile), "static object compilation", cFile)
+    var arCmd = "ar rcs"
+    if (options.has("--target")) {
+        var zig = env("NOVUS_ZIG")
+        if (zig == "") { zig = "zig" }
+        arCmd = compilerCmdPrefix(zig) + " ar rcs"
+    }
+    runShellBuild(arCmd + " " + driver.quoted(archiveFile) + " " + driver.quoted(objFile), "static archive creation", cFile)
     removeFile(objFile)
     return archiveFile
 }

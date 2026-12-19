@@ -79,7 +79,16 @@ method lexingCBlockClose(LexingCursor cursor, integer from): integer {
     var at = from
     while (at < cursor.limit) {
         var code = cursor.byteAt(at)
-        if (code == LEXING_QUOTE_BYTE || code == LEXING_APOSTROPHE_BYTE) {
+        if (code == 82 && at + 1 < cursor.limit && cursor.byteAt(at + 1) == LEXING_QUOTE_BYTE && (at == from || lexingIsWordPart(cursor.byteAt(at - 1)) == false)) {
+            var rawEnd = lexingSkipCppRawString(cursor, at)
+            if (rawEnd > at) { at = rawEnd; continue }
+        }
+        if (code == LEXING_QUOTE_BYTE) {
+            at = lexingSkipCQuoted(cursor, at)
+            continue
+        }
+        if (code == LEXING_APOSTROPHE_BYTE) {
+            if (at > from && lexingIsWordPart(cursor.byteAt(at - 1))) { at = at + 1; continue }
             at = lexingSkipCQuoted(cursor, at)
             continue
         }
@@ -87,18 +96,29 @@ method lexingCBlockClose(LexingCursor cursor, integer from): integer {
             at = lexingSkipCComment(cursor, at)
             continue
         }
-        if (code == LEXING_OPEN_BRACE_BYTE) {
-            depth = depth + 1
-        }
-        if (code == LEXING_CLOSE_BRACE_BYTE) {
-            depth = depth - 1
-        }
-        if (depth == 0) {
-            return at
-        }
+        if (code == LEXING_OPEN_BRACE_BYTE) { depth = depth + 1 }
+        if (code == LEXING_CLOSE_BRACE_BYTE) { depth = depth - 1 }
+        if (depth == 0) { return at }
         at = at + 1
     }
     return -1
+}
+
+method lexingSkipCppRawString(LexingCursor cursor, integer at): integer {
+    var i = at + 2
+    var delimStart = i
+    while (i < cursor.limit) {
+        var byteVal = cursor.byteAt(i)
+        if (byteVal == 40) {
+            var closeSeq = ")" + cursor.text.substring(delimStart, i) + "\""
+            var closeAt = cursor.search.find(closeSeq, i + 1)
+            if (closeAt < 0 || closeAt >= cursor.limit) { return cursor.limit }
+            return closeAt + closeSeq.length()
+        }
+        if (byteVal == LEXING_NEWLINE_BYTE || byteVal == 32 || byteVal == 9 || byteVal == LEXING_BACKSLASH_BYTE) { return at }
+        i = i + 1
+    }
+    return at
 }
 
 // After the string or character literal at `at`; a backslash escapes the next byte, a line feed ends it.
@@ -119,18 +139,12 @@ method lexingSkipCComment(LexingCursor cursor, integer at): integer {
     var next = cursor.byteAt(at + 1)
     if (next == LEXING_SLASH_BYTE) {
         var lineFeed = cursor.search.find(LEXING_LINE_FEED, at)
-        if (lineFeed < 0 || lineFeed >= cursor.limit) {
-            return cursor.limit
-        }
+        if (lineFeed < 0 || lineFeed >= cursor.limit) { return cursor.limit }
         return lineFeed
     }
-    if (next != LEXING_STAR_BYTE) {
-        return at + 1
-    }
+    if (next != LEXING_STAR_BYTE) { return at + 1 }
     var close = cursor.search.find("*/", at + 2)
-    if (close < 0 || close + 2 > cursor.limit) {
-        return cursor.limit
-    }
+    if (close < 0 || close + 2 > cursor.limit) { return cursor.limit }
     return close + 2
 }
 

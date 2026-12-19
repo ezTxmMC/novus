@@ -6,18 +6,22 @@ import syntax/lexing
 
 private final NATIVE_CHECK_STUB =
     "#include <stdint.h>\n#include <stddef.h>\n#include <stdbool.h>\n" +
-    "typedef struct NvVal { unsigned char type; unsigned char owns; unsigned short flags; int slen; long long i; } NvVal;\n" +
-    "typedef NvVal *nv;\n" +
+    "typedef struct NvVal NvVal; typedef NvVal *nv;\n" +
+    "typedef struct NvArr { nv *items; int len; int cap; } NvArr;\n" +
+    "typedef struct NvMap NvMap; typedef struct NvClass NvClass;\n" +
+    "struct NvVal { unsigned char type; unsigned char owns; unsigned short flags; int slen; " +
+    "union { long long i; double f; const char *s; NvArr *a; NvMap *m; NvClass *cls; }; };\n" +
     "enum { NV_NULL = 0, NV_INT, NV_FLOAT, NV_BOOL, NV_STR, NV_ARR, NV_MAP, NV_OBJ };\n" +
     "extern nv nv_nil;\n" +
     "nv nv_int(long long v); nv nv_float(double v); nv nv_bool(int v); nv nv_str(const char *s);\n" +
-    "nv nv_str_n(const char *s, int len); long long nv_ival(nv v); double nv_fval(nv v);\n" +
-    "long long nv_as_int(nv v); double nv_as_float(nv v); const char *nv_cstr(nv v);\n" +
-    "int nv_type_of(nv v); nv nv_arr(void); void nv_arr_push(nv a, nv v); nv nv_map(void);\n" +
+    "nv nv_strn(const char *s, int len); long long nv_ival(nv v); double nv_fval(nv v);\n" +
+    "long long nv_as_int(nv v); double nv_as_double(nv v); int nv_truthy(nv v); const char *nv_cstr(nv v);\n" +
+    "int nv_type_of(nv v); nv nv_arr(void); void nv_arr_push(NvArr *a, nv v); nv nv_map(void);\n" +
+    "void nv_error(const char *fmt, ...);\n" +
     "void *nv_ffi_to_ptr(nv v); nv nv_ffi_from_ptr(const void *p); nv nv_ffi_from_cstr(const char *s);\n"
 
 private final NATIVE_HIP_STUB =
-    "#ifndef __HIPCC__\n" +
+    "#if !defined(__HIPCC__) && !defined(HIP_INCLUDE_HIP_HIP_RUNTIME_H) && !defined(__HIP_PLATFORM_AMD__)\n" +
     "#ifndef __global__\n#define __global__\n#define __device__\n#define __host__\n#define __shared__\n#define __constant__\n" +
     "struct __nv_dim3 { unsigned int x, y, z; __nv_dim3(unsigned int a=1,unsigned int b=1,unsigned int c=1):x(a),y(b),z(c){} };\n" +
     "typedef __nv_dim3 dim3;\n" +
@@ -27,11 +31,12 @@ private final NATIVE_HIP_STUB =
 
 method nativeBuildVirtualUnit(string source, LexResult lexed, array<Token> blocks, string displayPath, bool useCpp): string {
     var lines = LineIndex(source)
+    var escapedPath = displayPath.replace("\\", "\\\\").replace("\"", "\\\"")
     var parts = [NATIVE_CHECK_STUB]
+    nativeAppendFileNativeIncludes(source, escapedPath, useCpp, parts)
     if (useCpp && (source.contains("hip/") || source.contains("__global__"))) {
         parts.append(NATIVE_HIP_STUB)
     }
-    nativeAppendFileNativeIncludes(source, parts)
     var methodIndex = 0
     for (block in blocks) {
         var openAt = block.text.indexOf("{")
@@ -41,7 +46,7 @@ method nativeBuildVirtualUnit(string source, LexResult lexed, array<Token> block
         var bodyStart = block.start + openAt + 1
         var body = block.text.substring(openAt + 1, block.text.length() - 1)
         var startLine = lines.lineOf(bodyStart) + 1
-        var lineDirective = "#line " + startLine + " \"" + displayPath.replace("\\", "\\\\") + "\"\n"
+        var lineDirective = "#line " + startLine + " \"" + escapedPath + "\"\n"
         if (nativeBlockBraceDepth(lexed.tokens, block.start) == 0) {
             parts.append(lineDirective + body + "\n")
             continue
@@ -75,40 +80,50 @@ method nativeWrapMethodBlock(Token block, string body, string lineDirective, int
 }
 
 method nativeExpandCheckVars(string body): string {
-    var out = ""
+    var parts = []
+    var chunkStart = 0
     var i = 0
     var total = body.length()
     while (i < total) {
-        var ch = body.charAt(i)
-        if (ch != "$" || i + 1 >= total) {
-            out = out + ch
+        if (body.charAt(i) != "$" || i + 1 >= total) {
             i = i + 1
             continue
         }
-        if (body.charAt(i + 1) == "$") {
-            out = out + "$"
+        var next = body.charAt(i + 1)
+        if (next == "$") {
+            if (i > chunkStart) { parts.append(body.substring(chunkStart, i)) }
+            parts.append("$")
             i = i + 2
+            chunkStart = i
             continue
         }
-        if (nativeIsWordChar(body.charAt(i + 1)) == false || (body.charAt(i + 1) >= "0" && body.charAt(i + 1) <= "9")) {
-            out = out + ch
+        if (nativeIsWordStart(next) == false) {
             i = i + 1
             continue
         }
+        if (i > chunkStart) { parts.append(body.substring(chunkStart, i)) }
         var end = i + 1
         while (end < total && nativeIsWordChar(body.charAt(end))) {
             end = end + 1
         }
-        out = out + "__nv_v_" + body.substring(i + 1, end)
+        parts.append("__nv_v_" + body.substring(i + 1, end))
         i = end
+        chunkStart = i
     }
-    return out
+    if (chunkStart < total) {
+        parts.append(body.substring(chunkStart, total))
+    }
+    return parts.join("")
 }
 
-method nativeAppendFileNativeIncludes(string source, array<string> parts) {
+method nativeAppendFileNativeIncludes(string source, string escapedPath, bool useCpp, array<string> parts) {
+    var lineNum = 0
     for (rawLine in source.split("\n")) {
+        lineNum = lineNum + 1
         var line = rawLine.trim()
-        if (line.startsWith("import c ") == false && line.startsWith("import cpp ") == false) {
+        var isC = line.startsWith("import c ")
+        var isCpp = line.startsWith("import cpp ")
+        if (isC == false && isCpp == false) {
             continue
         }
         var open = line.indexOf("\"")
@@ -117,20 +132,23 @@ method nativeAppendFileNativeIncludes(string source, array<string> parts) {
             continue
         }
         var hdr = line.substring(open + 1, close).trim()
+        var incLine = "#include \"" + hdr + "\"\n"
         if (hdr.startsWith("<") && hdr.endsWith(">")) {
-            parts.append("#include " + hdr + "\n")
+            incLine = "#include " + hdr + "\n"
+        }
+        var prefix = "#line " + lineNum + " \"" + escapedPath + "\"\n"
+        if (isC && useCpp && hdr.startsWith("<") == false) {
+            parts.append(prefix + "extern \"C\" {\n" + incLine + "}\n")
             continue
         }
-        parts.append("#include \"" + hdr + "\"\n")
+        parts.append(prefix + incLine)
     }
 }
 
 method nativeBlockBraceDepth(array<Token> tokens, integer blockStart): integer {
     var depth = 0
     for (token in tokens) {
-        if (token.start >= blockStart) {
-            return depth
-        }
+        if (token.start >= blockStart) { return depth }
         if (token.isPunct("{")) { depth = depth + 1 }
         if (token.isPunct("}") && depth > 0) { depth = depth - 1 }
     }
@@ -145,16 +163,10 @@ method nativeParseCompilerDiagnostics(string output, string displayPath, bool us
     if (useCpp) { code = "cpp-compiler" }
     for (rawLine in output.split("\n")) {
         var line = rawLine.trim()
-        if (line.startsWith(marker) == false) {
-            continue
-        }
-        var rest = line.substring(marker.length(), line.length())
-        var diag = nativeParseOneDiag(displayPath, rest, code)
+        if (line.startsWith(marker) == false) { continue }
+        var diag = nativeParseOneDiag(displayPath, line.substring(marker.length(), line.length()), code)
         var key = "" + diag.line + ":" + diag.message
-        if (diag.line > 0 && seen.has(key) == false) {
-            seen[key] = true
-            found.append(diag)
-        }
+        if (diag.line > 0 && seen.has(key) == false) { seen[key] = true; found.append(diag) }
     }
     return found
 }
@@ -178,18 +190,9 @@ method nativeParseOneDiag(string displayPath, string rest, string code): NativeC
     }
     var trimmed = msgPart.trim()
     var severity = Severity.Error
-    if (trimmed.startsWith("warning:")) {
-        severity = Severity.Warning
-        trimmed = trimmed.substring(8, trimmed.length()).trim()
-    }
-    if (trimmed.startsWith("error:")) {
-        trimmed = trimmed.substring(6, trimmed.length()).trim()
-    }
-    if (trimmed.startsWith("fatal error:")) {
-        trimmed = trimmed.substring(12, trimmed.length()).trim()
-    }
-    if (trimmed.startsWith("note:") || trimmed == "") {
-        return NativeCheckDiagnostic(displayPath, 0, 0, Severity.Information, "", code)
-    }
+    if (trimmed.startsWith("warning:")) { severity = Severity.Warning; trimmed = trimmed.substring(8, trimmed.length()).trim() }
+    if (trimmed.startsWith("error:")) { trimmed = trimmed.substring(6, trimmed.length()).trim() }
+    if (trimmed.startsWith("fatal error:")) { trimmed = trimmed.substring(12, trimmed.length()).trim() }
+    if (trimmed.startsWith("note:") || trimmed == "") { return NativeCheckDiagnostic(displayPath, 0, 0, Severity.Information, "", code) }
     return NativeCheckDiagnostic(displayPath, lineNum, colNum, severity, trimmed, code)
 }

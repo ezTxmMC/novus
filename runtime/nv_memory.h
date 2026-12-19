@@ -820,6 +820,38 @@ static void nv_gc_thread_detach(void) {
     }
 }
 
+static void nv_gc_main_reattach(char *fallbackTop) {
+    char *top = nv_gc_stack_top();
+    NvThread *t = &nv_main_thread;
+    t->stackTop = top ? top : fallbackTop;
+    t->sp = 0;
+    t->vt = 0;
+    t->stopped = 0;
+    t->go = 0;
+    t->lost = 0;
+#ifdef _WIN32
+    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &t->handle, 0, FALSE,
+                    DUPLICATE_SAME_ACCESS);
+#else
+    t->id = pthread_self();
+#endif
+    nv_cur_thread = t;
+    NV_MUTEX_LOCK(&nv_gc_thread_lock);
+    {
+        NvThread *p = nv_gc_threads;
+        int found = 0;
+        while (p) {
+            if (p == t) { found = 1; break; }
+            p = p->next;
+        }
+        if (!found) {
+            t->next = nv_gc_threads;
+            nv_gc_threads = t;
+        }
+    }
+    NV_MUTEX_UNLOCK(&nv_gc_thread_lock);
+}
+
 /* --- stopping the world -------------------------------------------- */
 
 #ifndef _WIN32

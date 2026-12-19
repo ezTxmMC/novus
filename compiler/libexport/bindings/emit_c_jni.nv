@@ -153,12 +153,12 @@ method emitJniWrapperC(string sym, array<object> params, bool hasSelf, string re
     if (retKind != "void") {
         var holderType = cReturnType(retKind)
         if (retKind == "bool") { holderType = "uint8_t" }
-        out.append("    " + holderType + " nv_out = " + cDefaultExpr(retKind) + ";" + nl())
+        out.append("    " + holderType + " volatile nv_out = " + cDefaultExpr(retKind) + ";" + nl())
     }
     out.append("    (void)env; (void)cls;" + nl())
     out.append(jniStrAcquireCode(params))
-    out.append("    nv_export_enter(&nv_sm);" + nl() + "    nv_trap = &nv_here;" + nl())
-    out.append("    if (setjmp(nv_here) == 0) {" + nl() + callStmt + "    } else {" + nl() + "        nv_export_capture_err();" + nl())
+    out.append("    nv_trap = &nv_here;" + nl())
+    out.append("    if (setjmp(nv_here) == 0) {" + nl() + "        nv_export_enter(&nv_sm);" + nl() + callStmt + "    } else {" + nl() + "        nv_export_capture_err();" + nl())
     if (retKind != "void") { out.append("        nv_out = " + cDefaultExpr(retKind) + ";" + nl()) }
     out.append("    }" + nl() + "    nv_trap = nv_prev;" + nl() + "    nv_export_leave();" + nl())
     out.append(jniStrReleaseCode(params))

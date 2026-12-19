@@ -18,8 +18,7 @@ method cembedComplete(FileContext context, integer offset, integer maxItems): Co
             return CompletionList(false, [])
         }
     }
-    var scope = cembedCollectScope(context, block)
-    var items = cembedCompleteDispatch(context, block, tokens, tokIdx, offset, scope)
+    var items = cembedCompleteDispatch(context, block, tokens, tokIdx, offset)
     var limit = maxItems
     if (limit > 0 && items.length() > limit) {
         return CompletionList(true, arrays.slice(items, 0, limit))
@@ -27,15 +26,16 @@ method cembedComplete(FileContext context, integer offset, integer maxItems): Co
     return CompletionList(false, items)
 }
 
-method cembedCompleteDispatch(FileContext context, CembedBlock block, array<CembedToken> tokens, integer tokIdx, integer offset, CembedScope scope): array<CompletionItem> {
-    if (tokIdx >= 0 && tokens[tokIdx].kind == CEMBED_TOK_HEADER && offset > tokens[tokIdx].start) {
-        return cembedCompleteHeader(tokens[tokIdx], offset, scope)
-    }
+method cembedCompleteDispatch(FileContext context, CembedBlock block, array<CembedToken> tokens, integer tokIdx, integer offset): array<CompletionItem> {
     if (tokIdx >= 0 && tokens[tokIdx].kind == CEMBED_TOK_DOLLAR && offset > tokens[tokIdx].start) {
         return cembedCompleteDollar(context, block, tokens[tokIdx], offset)
     }
     if (tokIdx >= 0 && tokens[tokIdx].kind == CEMBED_TOK_DIRECTIVE && offset > tokens[tokIdx].start) {
         return cembedCompleteDirective(tokens[tokIdx], offset)
+    }
+    if (tokIdx >= 0 && tokens[tokIdx].kind == CEMBED_TOK_HEADER && offset > tokens[tokIdx].start && (offset < tokens[tokIdx].end || tokens[tokIdx].terminated == false)) {
+        var searchDirs = cembedSearchDirs(context, block.isCpp)
+        return cembedCompleteHeader(tokens[tokIdx], offset, searchDirs, block.isCpp)
     }
     var wordSpan = Span(offset, offset)
     var prefix = ""
@@ -48,6 +48,7 @@ method cembedCompleteDispatch(FileContext context, CembedBlock block, array<Cemb
     if (beforeIdx >= 0 && tokens[beforeIdx].kind == CEMBED_TOK_DOLLAR && tokens[beforeIdx].end == offset) {
         return cembedCompleteDollar(context, block, tokens[beforeIdx], offset)
     }
+    var scope = cembedCollectScope(context, block)
     if (beforeIdx >= 0 && tokens[beforeIdx].isPunct("::") && block.isCpp) {
         var qual = ""
         if (beforeIdx >= 1 && tokens[beforeIdx - 1].kind == CEMBED_TOK_IDENT) { qual = tokens[beforeIdx - 1].text }
@@ -56,19 +57,20 @@ method cembedCompleteDispatch(FileContext context, CembedBlock block, array<Cemb
     if (beforeIdx >= 0 && (tokens[beforeIdx].isPunct(".") || tokens[beforeIdx].isPunct("->"))) {
         var recv = ""
         if (beforeIdx >= 1 && tokens[beforeIdx - 1].kind == CEMBED_TOK_IDENT) { recv = tokens[beforeIdx - 1].text }
+        if (beforeIdx >= 1 && tokens[beforeIdx - 1].kind == CEMBED_TOK_DOLLAR) { recv = "nv" }
         return cembedCompleteMember(recv, prefix, wordSpan, scope)
     }
     return cembedCompleteGeneral(block, prefix, wordSpan, scope)
 }
 
-method cembedCompleteHeader(CembedToken tok, integer offset, CembedScope scope): array<CompletionItem> {
+method cembedCompleteHeader(CembedToken tok, integer offset, array<string> searchDirs, bool isCpp): array<CompletionItem> {
     var innerStart = tok.start + 1
     var typed = tok.text.substring(1, offset - tok.start)
     var replaceEnd = tok.end
     if (tok.terminated && replaceEnd > innerStart) { replaceEnd = replaceEnd - 1 }
     var span = Span(innerStart, replaceEnd)
     var items = []
-    for (entry in nativeListHeaderEntries(scope.searchDirs, typed, scope.isCpp)) {
+    for (entry in nativeListHeaderEntries(searchDirs, typed, isCpp)) {
         var kind = CompletionKind.File
         if (entry.endsWith("/")) { kind = CompletionKind.Folder }
         var item = CompletionItem(entry, kind, "header", "", entry, false, "00_" + entry.toLower())
@@ -158,13 +160,7 @@ method cembedCompleteGeneral(CembedBlock block, string prefix, Span span, Cembed
             items.append(cembedItemFromLocal(sym, span))
         }
     }
-    for (hsym in scope.headerSymbols) {
-        if (cembedMatchesPrefix(hsym.name, low) && seen.has(hsym.name) == false) {
-            seen[hsym.name] = true
-            items.append(cembedItemFromNative(hsym, span, "01_"))
-        }
-    }
-    for (builtin in cembedBuiltins(block.isCpp)) {
+    for (builtin in cembedCachedBuiltins(block.isCpp)) {
         if (cembedMatchesPrefix(builtin.name, low) && seen.has(builtin.name) == false) {
             seen[builtin.name] = true
             items.append(cembedItemFromBuiltin(builtin, span, "02_"))
@@ -186,6 +182,12 @@ method cembedCompleteGeneral(CembedBlock block, string prefix, Span span, Cembed
             var item = CompletionItem(kw, CompletionKind.Keyword, langTag + " keyword", "", kw, false, "04_" + kw.toLower())
             item.replaceSpan = span
             items.append(item)
+        }
+    }
+    for (hsym in scope.headerSymbols) {
+        if (cembedMatchesPrefix(hsym.name, low) && seen.has(hsym.name) == false) {
+            seen[hsym.name] = true
+            items.append(cembedItemFromNative(hsym, span, "01_"))
         }
     }
     return items

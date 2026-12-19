@@ -24,6 +24,9 @@ method resolveKernelName(string kernelNode, map<string, string> prog, string pkg
     if (pkg != "" && prog.has("kernel:" + pkg + "." + name)) {
         return pkg + "." + name
     }
+    if (prog.has("unqkern:" + name) && prog["unqkern:" + name].contains(" ") == false) {
+        return prog["unqkern:" + name]
+    }
     fail("'" + name + "' is not a @Kernel method", pos)
     return ""
 }
@@ -33,6 +36,9 @@ method emitGpuLaunch(string fname, string kernelNode, array<string> argExprs, ma
     var minMeta = 2
     if (isStream) { minMeta = 4 }
     if (argExprs.length() < minMeta) {
+        if (isStream) {
+            fail("gpu.launchStream() requires kernel, grid, block, sharedMemBytes and stream arguments", pos)
+        }
         fail("gpu." + fname + "() requires kernel, grid and block arguments", pos)
     }
     var kname = resolveKernelName(kernelNode, prog, pkg, pos)
@@ -48,14 +54,14 @@ method emitGpuLaunch(string fname, string kernelNode, array<string> argExprs, ma
     var shmemExpr = "0"
     var streamExpr = "nullptr"
     if (isStream) {
-        shmemExpr = "(size_t)nv_as_int(" + argExprs[2] + ")"
+        shmemExpr = "nv_ffi_nonneg_size(" + argExprs[2] + ", \"sharedMemBytes\")"
         streamExpr = "static_cast<hipStream_t>(nv_ffi_to_ptr(" + argExprs[3] + "))"
     }
     var launchArgs = []
     var i = 0
     while (i < expectedArgs) {
         var ptype = nodeChild(nodeChild(params, i + 1), 1)
-        launchArgs.append(gpuUnboxLaunchArg(ptype, argExprs[minMeta + i]))
+        launchArgs.append(gpuUnboxLaunchArg(ptype, argExprs[minMeta + i], pos))
         i = i + 1
     }
     var argsSuffix = ""

@@ -26,17 +26,11 @@ private final CEMBED_COMMON_TYPES = [
 ]
 private final CEMBED_CPP_EXTRA_TYPES = ["dim3", "wchar_t", "char8_t", "char16_t", "char32_t"]
 private final CEMBED_DIRECTIVES = [
-    ["#include", "Include a C/C++ header (`#include <header.h>` or `#include \"local.h\"`)."],
-    ["#define", "Define a preprocessor macro or constant."],
-    ["#undef", "Undefine a previously defined preprocessor macro."],
-    ["#ifdef", "Compile block only if macro is defined."],
-    ["#ifndef", "Compile block only if macro is not defined."],
-    ["#if", "Conditional compilation directive."],
-    ["#elif", "Else-if branch of conditional compilation."],
-    ["#else", "Else branch of conditional compilation."],
-    ["#endif", "Close an `#if` / `#ifdef` / `#ifndef` block."],
-    ["#pragma", "Compiler-specific directive (e.g. `#pragma once`)."],
-    ["#error", "Emit a compile-time preprocessor error."]
+    ["#include", "Include a C/C++ header."], ["#define", "Define a preprocessor macro or constant."],
+    ["#undef", "Undefine a macro."], ["#ifdef", "Compile if macro is defined."],
+    ["#ifndef", "Compile if macro is not defined."], ["#if", "Conditional compilation directive."],
+    ["#elif", "Else-if branch of conditional compilation."], ["#else", "Else branch of conditional compilation."],
+    ["#endif", "Close a conditional block."], ["#pragma", "Compiler-specific directive."], ["#error", "Emit a compile-time error."]
 ]
 
 define class CembedBuiltinInfo {
@@ -47,11 +41,7 @@ define class CembedBuiltinInfo {
     string doc
 
     construct(string name, string kind, string signature, array<string> params, string doc) {
-        this.name = name
-        this.kind = kind
-        this.signature = signature
-        this.params = params
-        this.doc = doc
+        this.name = name; this.kind = kind; this.signature = signature; this.params = params; this.doc = doc
     }
 }
 
@@ -60,13 +50,8 @@ method cembedIsKeyword(string word, bool isCpp): bool {
     if (isCpp) { return CEMBED_CPP_ONLY_KEYWORDS.contains(word) }
     return CEMBED_C_ONLY_KEYWORDS.contains(word)
 }
-
 method cembedIsCppOnlyKeyword(string word): bool { return CEMBED_CPP_ONLY_KEYWORDS.contains(word) }
-
-method cembedIsTypeName(string word, bool isCpp): bool {
-    return CEMBED_COMMON_TYPES.contains(word) || (isCpp && CEMBED_CPP_EXTRA_TYPES.contains(word))
-}
-
+method cembedIsTypeName(string word, bool isCpp): bool { return CEMBED_COMMON_TYPES.contains(word) || (isCpp && CEMBED_CPP_EXTRA_TYPES.contains(word)) }
 method cembedKeywords(bool isCpp): array<string> {
     var out = []
     for (kw in CEMBED_COMMON_KEYWORDS) { out.append(kw) }
@@ -75,13 +60,10 @@ method cembedKeywords(bool isCpp): array<string> {
     for (kw in extra) { out.append(kw) }
     return out
 }
-
 method cembedTypes(bool isCpp): array<string> {
     var out = []
     for (tp in CEMBED_COMMON_TYPES) { out.append(tp) }
-    if (isCpp) {
-        for (tp in CEMBED_CPP_EXTRA_TYPES) { out.append(tp) }
-    }
+    if (isCpp) { for (tp in CEMBED_CPP_EXTRA_TYPES) { out.append(tp) } }
     return out
 }
 
@@ -91,17 +73,19 @@ method cembedBuiltins(bool isCpp): array<CembedBuiltinInfo> {
         CembedBuiltinInfo("nv_float", "function", "nv nv_float(double v)", ["double v"], "Box a double-precision float into a Novus `nv` value."),
         CembedBuiltinInfo("nv_bool", "function", "nv nv_bool(int v)", ["int v"], "Box a boolean (0/1) into a Novus `nv` value."),
         CembedBuiltinInfo("nv_str", "function", "nv nv_str(const char *s)", ["const char *s"], "Box a NUL-terminated C string into a Novus `nv` string."),
-        CembedBuiltinInfo("nv_str_n", "function", "nv nv_str_n(const char *s, int len)", ["const char *s", "int len"], "Box a byte slice into a Novus `nv` string."),
+        CembedBuiltinInfo("nv_strn", "function", "nv nv_strn(const char *s, int len)", ["const char *s", "int len"], "Box a byte slice into a Novus `nv` string."),
         CembedBuiltinInfo("nv_nil", "constant", "nv nv_nil", [], "The Novus `null` value."),
         CembedBuiltinInfo("nv_ival", "function", "long long nv_ival(nv v)", ["nv v"], "Unbox a Novus integer `nv` to `long long`."),
         CembedBuiltinInfo("nv_fval", "function", "double nv_fval(nv v)", ["nv v"], "Unbox a Novus float `nv` to `double`."),
         CembedBuiltinInfo("nv_as_int", "function", "long long nv_as_int(nv v)", ["nv v"], "Coerce a Novus value `nv` to `long long`."),
-        CembedBuiltinInfo("nv_as_float", "function", "double nv_as_float(nv v)", ["nv v"], "Coerce a Novus value `nv` to `double`."),
+        CembedBuiltinInfo("nv_as_double", "function", "double nv_as_double(nv v)", ["nv v"], "Coerce a Novus value `nv` to `double`."),
+        CembedBuiltinInfo("nv_truthy", "function", "int nv_truthy(nv v)", ["nv v"], "Return 1 if a Novus value is truthy, 0 otherwise."),
         CembedBuiltinInfo("nv_cstr", "function", "const char *nv_cstr(nv v)", ["nv v"], "NUL-terminated C string pointer of a Novus string."),
         CembedBuiltinInfo("nv_type_of", "function", "int nv_type_of(nv v)", ["nv v"], "Runtime type tag (`NV_NULL`..`NV_OBJ`)."),
         CembedBuiltinInfo("nv_arr", "function", "nv nv_arr(void)", [], "Allocate an empty Novus array."),
-        CembedBuiltinInfo("nv_arr_push", "function", "void nv_arr_push(nv arr, nv val)", ["nv arr", "nv val"], "Append a Novus value to an array."),
+        CembedBuiltinInfo("nv_arr_push", "function", "void nv_arr_push(NvArr *arr, nv val)", ["NvArr *arr", "nv val"], "Append a Novus value to an array (`arr->a`)."),
         CembedBuiltinInfo("nv_map", "function", "nv nv_map(void)", [], "Allocate an empty Novus map."),
+        CembedBuiltinInfo("nv_error", "function", "void nv_error(const char *fmt, ...)", ["const char *fmt", "..."], "Raise a Novus runtime error."),
         CembedBuiltinInfo("nv_ffi_to_ptr", "function", "void *nv_ffi_to_ptr(nv v)", ["nv v"], "Extract raw C pointer from a Novus `ffi.Ptr`/int/string."),
         CembedBuiltinInfo("nv_ffi_from_ptr", "function", "nv nv_ffi_from_ptr(const void *p)", ["const void *p"], "Wrap raw C pointer as Novus integer address."),
         CembedBuiltinInfo("nv_ffi_from_cstr", "function", "nv nv_ffi_from_cstr(const char *s)", ["const char *s"], "Wrap nullable C string as Novus string or `nv_nil`."),
@@ -178,8 +162,29 @@ method cembedBuiltinMembers(string typeName): array<CembedBuiltinInfo> {
     return []
 }
 
+private var cembedBuiltinCacheC = {}
+private var cembedBuiltinCacheCpp = {}
+private var cembedBuiltinListC = []
+private var cembedBuiltinListCpp = []
+
+method cembedCachedBuiltins(bool isCpp): array<CembedBuiltinInfo> {
+    if (isCpp) {
+        if (cembedBuiltinListCpp.length() == 0) {
+            cembedBuiltinListCpp = cembedBuiltins(true)
+            for (item in cembedBuiltinListCpp) { cembedBuiltinCacheCpp[item.name] = item }
+        }
+        return cembedBuiltinListCpp
+    }
+    if (cembedBuiltinListC.length() == 0) {
+        cembedBuiltinListC = cembedBuiltins(false)
+        for (item in cembedBuiltinListC) { cembedBuiltinCacheC[item.name] = item }
+    }
+    return cembedBuiltinListC
+}
 method cembedFindBuiltin(string name, bool isCpp): CembedBuiltinInfo {
-    for (item in cembedBuiltins(isCpp)) { if (item.name == name) { return item } }
+    cembedCachedBuiltins(isCpp)
+    if (isCpp && cembedBuiltinCacheCpp.has(name)) { return cembedBuiltinCacheCpp[name] }
+    if (isCpp == false && cembedBuiltinCacheC.has(name)) { return cembedBuiltinCacheC[name] }
     return nothing()
 }
 

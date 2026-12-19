@@ -47,10 +47,10 @@ method applyAutoHipPaths(map<string, object> meta) {
         return
     }
     var hasPlatformDefine = false
+    var isNvidia = false
     for (flag in meta["flags"]) {
-        if (flag.contains("__HIP_PLATFORM_")) {
-            hasPlatformDefine = true
-        }
+        if (flag.contains("__HIP_PLATFORM_")) { hasPlatformDefine = true }
+        if (flag.contains("__HIP_PLATFORM_NVIDIA__")) { isNvidia = true }
     }
     if (hasPlatformDefine == false) {
         appendUniqueText(meta["flags"], "-D__HIP_PLATFORM_AMD__")
@@ -60,9 +60,20 @@ method applyAutoHipPaths(map<string, object> meta) {
     if (os.isDir(libDir)) {
         appendUniqueText(meta["libpaths"], libDir)
     }
-    if (meta["links"].length() == 0) {
+    if (isNvidia == false && meta["links"].contains("cudart") == false) {
         appendUniqueText(meta["links"], "amdhip64")
     }
+}
+
+method detectHipCompiler(): string {
+    if (env("NOVUS_HIPCC") != "") { return env("NOVUS_HIPCC") }
+    if (platform() != "windows" && hasUnixBin("hipcc")) { return "hipcc" }
+    if (os.hasCommand("hipcc")) { return "hipcc" }
+    var rocm = detectRocmRoot()
+    if (rocm != "" && os.isFile(path.join(rocm, "bin/hipcc"))) {
+        return path.join(rocm, "bin/hipcc")
+    }
+    return ""
 }
 
 method resolveNativeCompiler(map<string, object> meta, map<string, string> options, string defaultCc): string {
@@ -76,16 +87,15 @@ method resolveNativeCompiler(map<string, object> meta, map<string, string> optio
         return zig + " cc -target " + options["--target"]
     }
     if (options.has("--cc")) { return options["--cc"] }
+    if (meta["hipkernel"]) {
+        var hipcc = detectHipCompiler()
+        if (hipcc != "") { return hipcc }
+        eprintln "novusc: @Kernel / HIP device code requires 'hipcc' (ROCm) - install ROCm or set NOVUS_HIPCC"
+        exit(1)
+    }
     if (meta["cc"] != "") { return "" + meta["cc"] }
     if (meta["cpp"] == false) { return defaultCc }
     if (env("NOVUS_CXX") != "") { return env("NOVUS_CXX") }
-    if (meta["hipkernel"]) {
-        if (os.hasCommand("hipcc")) { return "hipcc" }
-        var rocm = detectRocmRoot()
-        if (rocm != "" && os.isFile(path.join(rocm, "bin/hipcc"))) {
-            return path.join(rocm, "bin/hipcc")
-        }
-    }
     if (platform() == "windows") { return "g++" }
     if (hasUnixBin("g++")) { return "g++" }
     if (hasUnixBin("clang++")) { return "clang++" }
@@ -94,7 +104,10 @@ method resolveNativeCompiler(map<string, object> meta, map<string, string> optio
 
 method isClangLikeCpp(string compiler): bool {
     var lower = compiler.toLower()
-    return lower.contains("clang") || lower.contains("hipcc") || lower.contains("zig ")
+    if (lower.contains("clang") || lower.contains("hipcc") || lower.contains("zig ")) {
+        return true
+    }
+    return platform() == "macos" && (lower == "c++" || lower == "g++" || lower == "cc")
 }
 
 method isHipCompiler(string compiler): bool {
@@ -105,13 +118,13 @@ method queryPkgConfig(array<string> pkgs, string flag): string {
     if (pkgs.length() == 0 || os.hasCommand("pkg-config") == false) {
         return ""
     }
-    var args = []
+    var args = [flag]
     for (pkg in pkgs) {
-        args.append(os.shellQuote(pkg))
+        args.append(pkg)
     }
-    var res = os.run("pkg-config " + flag + " " + args.join(" ") + " 2>/dev/null")
+    var res = os.spawn("pkg-config", args)
     if (res["code"] != 0) {
         return ""
     }
-    return ("" + res["output"]).trim()
+    return ("" + res["stdout"]).trim()
 }

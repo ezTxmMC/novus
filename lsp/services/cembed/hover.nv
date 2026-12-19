@@ -53,14 +53,17 @@ method cembedHover(FileContext context, integer offset): HoverInfo {
     var idx = cembedTokenAt(tokens, offset)
     if (idx < 0) { return nothing() }
     var tok = tokens[idx]
-    var scope = cembedCollectScope(context, block)
-    if (tok.kind == CEMBED_TOK_HEADER) { return cembedHoverHeader(tok, scope) }
     if (tok.kind == CEMBED_TOK_DIRECTIVE) {
         var doc = cembedDirectiveDoc(tok.text)
         if (doc == "") { return nothing() }
         return HoverInfo("```" + block.lang + "\n" + tok.text + "\n```\n\n" + doc, tok.span())
     }
+    if (tok.kind == CEMBED_TOK_HEADER) {
+        var dirs = cembedSearchDirs(context, block.isCpp)
+        return cembedHoverHeader(tok, cembedSourcePath(context), dirs, block.isCpp)
+    }
     if (tok.kind != CEMBED_TOK_IDENT) { return nothing() }
+    var scope = cembedCollectScope(context, block)
     return cembedHoverIdent(block, tokens, idx, scope)
 }
 
@@ -72,12 +75,12 @@ method cembedHoverBlockOpener(CembedBlock block): HoverInfo {
     return HoverInfo("```novus\nc { ... }\n```\n\nEmbedded **C11** block compiled inline. Inside methods, `$name` accesses a Novus variable as `nv` (`$$` is a literal `$`).", span)
 }
 
-method cembedHoverHeader(CembedToken tok, CembedScope scope): HoverInfo {
+method cembedHoverHeader(CembedToken tok, string sourcePath, array<string> searchDirs, bool isCpp): HoverInfo {
     var lang = "c"
-    if (scope.isCpp) { lang = "cpp" }
-    var resolved = nativeResolveHeader(tok.text, cembedDirOf(scope.sourcePath), scope.searchDirs)
+    if (isCpp) { lang = "cpp" }
+    var resolved = nativeResolveHeader(tok.text, cembedDirOf(sourcePath), searchDirs)
     if (resolved == "") { return HoverInfo("```" + lang + "\n#include " + tok.text + "\n```\n\nHeader `" + tok.text + "` not found on include paths.", tok.span()) }
-    var syms = nativeSymbolsForHeaders([tok.text], scope.sourcePath, scope.searchDirs)
+    var syms = nativeSymbolsForHeaders([tok.text], sourcePath, searchDirs)
     return HoverInfo("```" + lang + "\n#include " + tok.text + "\n```\n\nResolved to `" + resolved + "` (" + syms.length() + " symbols).", tok.span())
 }
 
@@ -91,6 +94,7 @@ method cembedHoverIdent(CembedBlock block, array<CembedToken> tokens, integer id
     }
     if (idx >= 2 && (tokens[idx - 1].isPunct(".") || tokens[idx - 1].isPunct("->"))) {
         var recvType = scope.typeOfVar(tokens[idx - 2].text)
+        if (tokens[idx - 2].kind == CEMBED_TOK_DOLLAR) { recvType = "nv" }
         if (recvType == "") { recvType = tokens[idx - 2].text }
         for (member in scope.membersOf(recvType)) {
             if (member.name == word) { return HoverInfo("```" + lang + "\n" + member.signature + "\n```\n\nMember of `" + recvType + "`.", tok.span()) }

@@ -183,7 +183,7 @@ method diagnosticsSeverityName(Severity severity): string {
     return "hint"
 }
 
-private final DIAGNOSTICS_GPU_CASTS = ["float32", "f32", "float64", "f64", "int32", "i32", "int64", "i64", "uint8", "u8", "uint16", "u16", "uint32", "u32", "uint64", "u64", "usize", "bf16", "fp8", "fp8e4m3"]
+private final DIAGNOSTICS_GPU_CASTS = ["float", "integer", "bool", "float32", "f32", "float64", "f64", "fp16", "float16", "half", "int8", "i8", "int16", "i16", "int32", "i32", "int64", "i64", "uint8", "u8", "uint16", "u16", "uint32", "u32", "uint64", "u64", "usize", "bf16", "fp8", "fp8e4m3"]
 
 method diagnosticsIsGpuCast(string name): bool {
     return DIAGNOSTICS_GPU_CASTS.contains(name)

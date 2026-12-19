@@ -23,19 +23,31 @@ final GPU_INTRINSICS = {
     "gridDimX": "(int)gridDim.x", "gridDimY": "(int)gridDim.y", "gridDimZ": "(int)gridDim.z",
     "globalIdX": "((size_t)blockIdx.x * blockDim.x + threadIdx.x)",
     "globalIdY": "((size_t)blockIdx.y * blockDim.y + threadIdx.y)",
-    "globalIdZ": "((size_t)blockIdx.z * blockDim.z + threadIdx.z)"
+    "globalIdZ": "((size_t)blockIdx.z * blockDim.z + threadIdx.z)",
+    "warpSize": "(int)warpSize"
 }
 
 final GPU_MATH_FNS = {
-    "sqrt": "sqrtf", "exp": "expf", "log": "logf", "abs": "fabsf", "fabs": "fabsf",
-    "sin": "sinf", "cos": "cosf", "tan": "tanf", "tanh": "tanhf", "pow": "powf",
-    "fma": "fmaf", "min": "fminf", "max": "fmaxf", "fmin": "fminf", "fmax": "fmaxf",
-    "rsqrt": "rsqrtf", "floor": "floorf", "ceil": "ceilf"
+    "sqrt": "sqrt", "exp": "exp", "exp2": "exp2", "log": "log", "log2": "log2",
+    "sin": "sin", "cos": "cos", "tan": "tan", "tanh": "tanh", "pow": "pow",
+    "fma": "fma", "atan2": "atan2", "rsqrt": "rsqrt", "cbrt": "cbrt",
+    "copysign": "copysign", "floor": "floor", "ceil": "ceil", "round": "round",
+    "trunc": "trunc", "isnan": "isnan", "isinf": "isinf",
+    "abs": "nv_gpu_abs", "fabs": "nv_gpu_abs",
+    "min": "nv_gpu_min", "fmin": "nv_gpu_min",
+    "max": "nv_gpu_max", "fmax": "nv_gpu_max"
 }
 
 final GPU_SHARED_TYPES = {
     "sharedFloat32": "float", "sharedFloat64": "double", "sharedInt32": "int32_t",
-    "sharedUint8": "uint8_t", "sharedBf16": "hip_bfloat16"
+    "sharedInt64": "long long", "sharedUint8": "uint8_t", "sharedUint16": "uint16_t",
+    "sharedUint32": "uint32_t", "sharedBf16": "hip_bfloat16", "sharedFp8": "__hip_fp8_e4m3"
+}
+
+final GPU_DYN_SHARED_TYPES = {
+    "dynamicSharedFloat32": "float", "dynamicSharedFloat64": "double",
+    "dynamicSharedInt32": "int32_t", "dynamicSharedUint8": "uint8_t",
+    "dynamicSharedBf16": "hip_bfloat16", "dynamicSharedFp8": "__hip_fp8_e4m3"
 }
 
 method gpuKernelCName(string name): string {
@@ -48,11 +60,14 @@ method gpuDeviceCName(string name): string {
 
 method gpuScalarCType(string nvType): string {
     if (nvType == "float32" || nvType == "f32") { return "float" }
-    if (nvType == "float64" || nvType == "f64" || nvType == "float") { return "double" }
+    if (nvType == "float64" || nvType == "f64" || nvType == "float" || nvType == "double") { return "double" }
+    if (nvType == "fp16" || nvType == "float16" || nvType == "half") { return "__half" }
     if (nvType == "bf16") { return "hip_bfloat16" }
     if (nvType == "fp8" || nvType == "fp8e4m3") { return "__hip_fp8_e4m3" }
+    if (nvType == "int8" || nvType == "i8") { return "int8_t" }
+    if (nvType == "int16" || nvType == "i16") { return "int16_t" }
     if (nvType == "int32" || nvType == "i32") { return "int32_t" }
-    if (nvType == "int64" || nvType == "i64" || nvType == "integer") { return "long long" }
+    if (nvType == "int64" || nvType == "i64" || nvType == "integer" || nvType == "int") { return "long long" }
     if (nvType == "uint8" || nvType == "u8") { return "uint8_t" }
     if (nvType == "uint16" || nvType == "u16") { return "uint16_t" }
     if (nvType == "uint32" || nvType == "u32") { return "uint32_t" }
@@ -62,30 +77,39 @@ method gpuScalarCType(string nvType): string {
     return ""
 }
 
-method gpuParamCType(string nvType): string {
+method gpuParamCType(string nvType, bool isKernelParam, string pos): string {
+    var restrictSuffix = ""
+    if (isKernelParam) { restrictSuffix = " __restrict__" }
     if (nvType == "pointer" || nvType == "ptr") {
-        return "void *"
+        return "void *" + restrictSuffix
+    }
+    if (nvType.startsWith("constPtr<") && nvType.endsWith(">")) {
+        var inner = nvType.substring(9, nvType.length() - 1).trim()
+        if (inner == "void") { return "const void *" + restrictSuffix }
+        var base = gpuParamCType(inner, false, pos)
+        return "const " + base + " *" + restrictSuffix
     }
     if (nvType.startsWith("ptr<") && nvType.endsWith(">")) {
         var inner = nvType.substring(4, nvType.length() - 1).trim()
-        if (inner == "void") { return "void *" }
-        var base = gpuScalarCType(inner)
-        if (base != "") { return base + " *" }
+        if (inner == "void") { return "void *" + restrictSuffix }
+        var base = gpuParamCType(inner, false, pos)
+        return base + " *" + restrictSuffix
     }
     var scalar = gpuScalarCType(nvType)
     if (scalar != "") { return scalar }
+    fail("unsupported GPU type '" + nvType + "'", pos)
     return "long long"
 }
 
-method gpuUnboxLaunchArg(string nvType, string argExpr): string {
-    var ct = gpuParamCType(nvType)
+method gpuUnboxLaunchArg(string nvType, string argExpr, string pos): string {
+    var ct = gpuParamCType(nvType, false, pos)
     if (ct.endsWith("*")) {
         return "static_cast<" + ct + ">(nv_ffi_to_ptr(" + argExpr + "))"
     }
     if (ct == "float" || ct == "double") {
         return "static_cast<" + ct + ">(nv_as_double(" + argExpr + "))"
     }
-    if (ct == "hip_bfloat16" || ct == "__hip_fp8_e4m3") {
+    if (ct == "hip_bfloat16" || ct == "__hip_fp8_e4m3" || ct == "__half") {
         return "static_cast<" + ct + ">((float)nv_as_double(" + argExpr + "))"
     }
     if (ct == "bool") {
@@ -94,17 +118,33 @@ method gpuUnboxLaunchArg(string nvType, string argExpr): string {
     return "static_cast<" + ct + ">(nv_as_int(" + argExpr + "))"
 }
 
+method gpuDeviceHelpers(): string {
+    return "template <typename T> __device__ static inline T nv_gpu_min(T a, T b) { return a < b ? a : b; }" + nl() +
+        "template <typename T> __device__ static inline T nv_gpu_max(T a, T b) { return a > b ? a : b; }" + nl() +
+        "template <typename T> __device__ static inline T nv_gpu_abs(T a) { return a < (T)0 ? -a : a; }" + nl()
+}
+
+method gpuUsesTokenType(string node, string token): bool {
+    var cap = token.substring(0, 1).toUpper() + token.substring(1, token.length())
+    return node.contains("<" + token + ">") || node.contains(" " + token + " ") ||
+        node.contains("(" + token + " ") || node.contains("shared" + cap) || node.contains("Shared" + cap)
+}
+
 method gpuAutoHeaders(string methodNode, map<string, string> prog): string {
     var out = ""
     if (prog.has("gpu:inc:hip") == false) {
         prog["gpu:inc:hip"] = "1"
-        out = out + "#include <hip/hip_runtime.h>" + nl()
+        out = out + "#include <hip/hip_runtime.h>" + nl() + gpuDeviceHelpers()
     }
-    if (methodNode.contains("bf16") && prog.has("gpu:inc:bf16") == false) {
+    if ((gpuUsesTokenType(methodNode, "fp16") || gpuUsesTokenType(methodNode, "float16") || gpuUsesTokenType(methodNode, "half")) && prog.has("gpu:inc:fp16") == false) {
+        prog["gpu:inc:fp16"] = "1"
+        out = out + "#include <hip/hip_fp16.h>" + nl()
+    }
+    if (gpuUsesTokenType(methodNode, "bf16") && prog.has("gpu:inc:bf16") == false) {
         prog["gpu:inc:bf16"] = "1"
         out = out + "#include <hip/hip_bfloat16.h>" + nl()
     }
-    if ((methodNode.contains("fp8") || methodNode.contains("fp8e4m3")) && prog.has("gpu:inc:fp8") == false) {
+    if ((gpuUsesTokenType(methodNode, "fp8") || gpuUsesTokenType(methodNode, "fp8e4m3")) && prog.has("gpu:inc:fp8") == false) {
         prog["gpu:inc:fp8"] = "1"
         out = out + "#include <hip/hip_fp8.h>" + nl()
     }

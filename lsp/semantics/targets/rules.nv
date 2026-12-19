@@ -95,6 +95,13 @@ define class TargetsRules {
         if (this.resolver.isModuleQualifier(token.text)) {
             return targetsPlainTarget(TARGETS_KIND_QUALIFIER, token)
         }
+        for (fnSym in this.resolver.index.functionsNamed(token.text)) {
+            for (anno in fnSym.decl.annotations) {
+                if (anno.name == "Kernel" || anno.name == "kernel") {
+                    return IdentifierTarget(TARGETS_KIND_SYMBOL, [fnSym], TARGETS_STATUS_RESOLVED, token)
+                }
+            }
+        }
         return nothing()
     }
 

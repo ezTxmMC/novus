@@ -50,7 +50,7 @@ method isStagingName(string name): bool {
     if (parts.length() != 3 || strings.isNumeric(parts[1]) == false) {
         return false
     }
-    return isKey(withoutSuffix(parts[2], [EXE_SUFFIX, C_SUFFIX, RUN_META_SUFFIX, ".h", ".o", ".gch", ".pch"]))
+    return isKey(withoutSuffix(parts[2], [EXE_SUFFIX, C_SUFFIX, ".cpp", ".hip", RUN_META_SUFFIX, CC_META_SUFFIX, ".h", ".o", ".gch", ".pch"]))
 }
 
 method isRuntimeCacheName(string name): bool {

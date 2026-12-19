@@ -64,7 +64,7 @@ method genModuleMember(string module, string member, string node, map<string, st
         return "g_" + cName(module + "." + member)
     }
     if (prog.has("clibconst:" + module + "." + member)) {
-        return prog["clibconst:" + module + "." + member]
+        return resolveCExternConst(module + "." + member, prog)
     }
     if (prog.has("clib:" + module) && prog.has("func:" + module + "." + member + "/0") == false) {
         prog["clib:needcpp"] = "1"

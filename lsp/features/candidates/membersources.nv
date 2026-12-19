@@ -68,6 +68,9 @@ define class MemberSources {
         if (isSome(typeSymbol)) {
             return []
         }
+        if (context.syntax.nativeAliases.contains(name) && CandidatesImports(context, CANDIDATES_NO_OFFSET).importsStandard(name) == false) {
+            return candidatesNativeMembers(context, name)
+        }
         if (resolver.isModuleQualifier(name)) {
             return this.qualifierMembers(context, resolver, name)
         }
@@ -188,12 +191,8 @@ define class MemberSources {
 // a local further back than the window is a finished one and its text is never copied (that made a method with many
 // locals quadratic).
 method candidatesIsBeingDeclared(string text, Local local, integer offset): bool {
-    if (local.origin != CANDIDATES_VAR_ORIGIN && local.origin != CANDIDATES_TYPED_ORIGIN) {
-        return false
-    }
-    if (local.nameSpan.end > offset || offset - local.nameSpan.end > CANDIDATES_STATEMENT_WINDOW) {
-        return false
-    }
+    if (local.origin != CANDIDATES_VAR_ORIGIN && local.origin != CANDIDATES_TYPED_ORIGIN) { return false }
+    if (local.nameSpan.end > offset || offset - local.nameSpan.end > CANDIDATES_STATEMENT_WINDOW) { return false }
     var between = text.substring(local.nameSpan.end, offset)
     return between.indexOf("\n") < 0 && between.indexOf(";") < 0 && between.indexOf("{") < 0 && between.indexOf("}") < 0
 }

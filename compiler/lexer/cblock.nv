@@ -82,17 +82,33 @@ method isCBlockName(array<string> tokens): bool {
 method cBlockClose(string source, integer from): integer {
     var depth = 1
     var i = from
-    while (i < source.length()) {
+    var n = source.length()
+    while (i < n) {
         var ch = source.charAt(i)
-        if (ch == QUOTE || ch == "'") {
+        if (ch == "R" && i + 1 < n && source.charAt(i + 1) == QUOTE && (i == from || isAlphaNum(source.charAt(i - 1)) == false)) {
+            var rawEnd = skipCppRawString(source, i)
+            if (rawEnd > i) {
+                i = rawEnd
+                continue
+            }
+        }
+        if (ch == QUOTE) {
             i = skipCQuoted(source, i)
             continue
         }
-        if (ch == "/" && i + 1 < source.length() && source.charAt(i + 1) == "/") {
+        if (ch == "'") {
+            if (i > from && isAlphaNum(source.charAt(i - 1))) {
+                i = i + 1
+                continue
+            }
+            i = skipCQuoted(source, i)
+            continue
+        }
+        if (ch == "/" && i + 1 < n && source.charAt(i + 1) == "/") {
             i = skipLineComment(source, i)
             continue
         }
-        if (ch == "/" && i + 1 < source.length() && source.charAt(i + 1) == "*") {
+        if (ch == "/" && i + 1 < n && source.charAt(i + 1) == "*") {
             i = skipBlockComment(source, i)
             continue
         }
@@ -103,6 +119,24 @@ method cBlockClose(string source, integer from): integer {
         i = i + 1
     }
     return 0 - 1
+}
+
+method skipCppRawString(string source, integer from): integer {
+    var n = source.length()
+    var i = from + 2
+    var delimStart = i
+    while (i < n && source.charAt(i) != "(" && source.charAt(i) != NEWLINE && source.charAt(i) != " " && source.charAt(i) != TAB && source.charAt(i) != BACKSLASH) {
+        i = i + 1
+    }
+    if (i >= n || source.charAt(i) != "(") {
+        return from
+    }
+    var closeSeq = ")" + source.substring(delimStart, i) + QUOTE
+    var closeAt = source.indexOf(closeSeq, i + 1)
+    if (closeAt < 0) {
+        return n
+    }
+    return closeAt + closeSeq.length()
 }
 
 method cBraceDelta(string ch): integer {

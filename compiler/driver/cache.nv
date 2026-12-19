@@ -73,14 +73,20 @@ method executableSuffix(map<string, string> options): string {
     return ""
 }
 
-// Resolves a simple command name on $PATH ("" if not found or composite).
+// Resolves a command name on $PATH ("" if not found). For composite commands
+// like `zig cc -target ...`, resolves the leading executable token.
 method resolveCompilerPath(string compiler): string {
-    if (compiler == "" || compiler.contains(" ")) {
+    if (compiler == "") {
         return ""
     }
-    if (compiler.contains("/") || compiler.contains("\\")) {
-        if (os.isFile(compiler)) {
-            return path.absolute(compiler)
+    var head = compiler
+    if (compiler.contains(" ") && os.isFile(compiler) == false) {
+        head = compiler.split(" ")[0]
+    }
+    if (head.contains("/") || head.contains("\\")) {
+        if (os.isFile(head)) { return path.absolute(head) }
+        if (platform() == "windows" && head.endsWith(".exe") == false && os.isFile(head + ".exe")) {
+            return path.absolute(head + ".exe")
         }
         return ""
     }
@@ -94,9 +100,10 @@ method resolveCompilerPath(string compiler): string {
     }
     for (dir in pathEnv.split(sep)) {
         if (dir != "") {
-            var candidate = path.join(dir, compiler)
-            if (os.isFile(candidate)) {
-                return candidate
+            var candidate = path.join(dir, head)
+            if (os.isFile(candidate)) { return candidate }
+            if (platform() == "windows" && head.endsWith(".exe") == false && os.isFile(candidate + ".exe")) {
+                return candidate + ".exe"
             }
         }
     }
@@ -113,14 +120,19 @@ method compilerIdentity(string compiler): string {
         var mtime = os.modifiedMillis(bin)
         var size = os.fileSize(bin)
         if (mtime >= 0 && size >= 0) {
-            var key = crypto.hex(crypto.sha256("cc\n" + bin + "\n" + mtime + "\n" + size)).substring(0, KEY_LENGTH)
+            var key = crypto.hex(crypto.sha256("cc\n" + compiler + "\n" + bin + "\n" + mtime + "\n" + size)).substring(0, KEY_LENGTH)
             var file = path.join(directory, key + CC_META_SUFFIX)
             if (os.isFile(file)) {
                 return os.readFile(file)
             }
             var result = os.run(compiler + " --version 2>&1")
             var text = "" + result["output"]
-            tryWriteFile(file, text)
+            var staging = path.join(directory, STAGING_PREFIX + os.pid() + "-" + key + CC_META_SUFFIX)
+            if (tryWriteFile(staging, text)) {
+                if (os.rename(staging, file) == false) {
+                    os.remove(staging)
+                }
+            }
             return text
         }
     }
@@ -133,7 +145,7 @@ method hasNativeCliOptions(map<string, string> options): bool {
 }
 
 method nativeOptionsFingerprint(map<string, string> options): string {
-    var parts = [env("NOVUS_CXX"), env("ROCM_PATH")]
+    var parts = [env("NOVUS_CXX"), env("NOVUS_HIPCC"), env("ROCM_PATH")]
     for (k in ["--cpp", "--ldflags", "-I", "-L", "-l"]) {
         if (options.has(k)) {
             parts.append(k + "=" + options[k])
@@ -142,9 +154,44 @@ method nativeOptionsFingerprint(map<string, string> options): string {
     return parts.join(";")
 }
 
+// Fingerprints local `#include "..."` headers referenced by emitted C/C++ code
+// so editing a local header invalidates the compile cache.
+method localIncludeFingerprint(string code): string {
+    var marker = "/* declarations */"
+    var scanLimit = code.indexOf(marker)
+    if (scanLimit < 0) { scanLimit = code.length() }
+    var pos = 0
+    var stamps = []
+    var needle = "#include \""
+    while (pos < scanLimit) {
+        var at = code.indexOf(needle, pos)
+        if (at < 0 || at >= scanLimit) { break }
+        var start = at + needle.length()
+        var end = code.indexOf("\"", start)
+        if (end < 0 || end > scanLimit) { break }
+        var hdr = code.substring(start, end)
+        if (hdr != "novus_rt.h" && os.isFile(hdr)) {
+            stamps.append(hdr + ":" + crypto.hex(crypto.sha256(os.readFile(hdr))))
+        }
+        pos = end + 1
+    }
+    return stamps.join("\n")
+}
+
 method cacheKey(string code, map<string, string> options): string {
-    var compiler = cCompiler(options)
-    var identity = [VERSION, platform(), compiler, compilerIdentity(compiler), cFlags(options), cLibraries(options), nativeOptionsFingerprint(options)]
+    var searchDir = ""
+    if (options.has("--source-path")) {
+        searchDir = manifestSearchDir(options["--source-path"], options)
+    }
+    var defaultCc = cCompiler(options)
+    var compiler = defaultCc
+    var planTag = ""
+    if (code.startsWith("/* nv:native ") || hasNativeCliOptions(options) || hasManifestNativeConfig(searchDir)) {
+        var plan = buildNativePlan(code, options, defaultCc, searchDir, isLinux(options) || isMacos(options))
+        compiler = "" + plan["compiler"]
+        planTag = plan["cpp"] + "|" + plan["hipkernel"] + "|" + plan["cflags"] + "|" + plan["ldflags"]
+    }
+    var identity = [VERSION, platform(), compiler, compilerIdentity(compiler), cFlags(options), cLibraries(options), nativeOptionsFingerprint(options), planTag, localIncludeFingerprint(code)]
     var digest = crypto.sha256(identity.join("\n") + "\n\n" + code)
     return crypto.hex(digest).substring(0, KEY_LENGTH)
 }

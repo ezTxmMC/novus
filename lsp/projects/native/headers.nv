@@ -16,16 +16,21 @@ method nativeCppIncludeDirs(): array<string> {
         return dirs
     }
     var entries = listDirectoryEntries("/usr/include/c++")
-    var i = entries.length() - 1
-    while (i >= 0) {
-        var verDir = path.join("/usr/include/c++", entries[i])
-        if (os.isDir(verDir)) {
-            nativeAppendDir(dirs, verDir)
-            nativeAppendDir(dirs, path.join("/usr/include/x86_64-linux-gnu/c++", entries[i]))
-            nativeAppendDir(dirs, path.join("/usr/include/aarch64-linux-gnu/c++", entries[i]))
-            return dirs
+    var bestEntry = ""
+    var bestVer = -1
+    for (entry in entries) {
+        var verDir = path.join("/usr/include/c++", entry)
+        if (os.isDir(verDir) == false) { continue }
+        var ver = parseInt(entry.split(".")[0])
+        if (ver > bestVer) {
+            bestVer = ver
+            bestEntry = entry
         }
-        i = i - 1
+    }
+    if (bestEntry != "") {
+        nativeAppendDir(dirs, path.join("/usr/include/c++", bestEntry))
+        nativeAppendDir(dirs, path.join("/usr/include/x86_64-linux-gnu/c++", bestEntry))
+        nativeAppendDir(dirs, path.join("/usr/include/aarch64-linux-gnu/c++", bestEntry))
     }
     return dirs
 }
@@ -66,18 +71,9 @@ method nativeAllSearchDirs(SourceFile syntax, string sourceFile, bool isCpp): ar
 }
 
 method nativeIsHeaderName(string name, bool isCpp): bool {
-    if (name == "" || name.startsWith(".")) {
-        return false
-    }
-    for (ext in NATIVE_HEADER_EXTS) {
-        if (name.endsWith(ext)) {
-            return true
-        }
-    }
-    if (isCpp && name.contains(".") == false) {
-        return true
-    }
-    return false
+    if (name == "" || name.startsWith(".")) { return false }
+    for (ext in NATIVE_HEADER_EXTS) { if (name.endsWith(ext)) { return true } }
+    return isCpp && name.contains(".") == false
 }
 
 method nativeListHeaderEntries(array<string> searchDirs, string typedPrefix, bool isCpp): array<string> {
@@ -178,16 +174,16 @@ method nativeFindDeclSpan(string headerFile, string symbolName): Span {
 
 method nativeLooksLikeDeclHit(string content, integer start, integer end): bool {
     var lineStart = start
-    while (lineStart > 0 && content.charAt(lineStart - 1) != "\n") {
-        lineStart = lineStart - 1
-    }
+    while (lineStart > 0 && content.charAt(lineStart - 1) != "\n") { lineStart = lineStart - 1 }
     var before = content.substring(lineStart, start).trim()
-    if (before.startsWith("//") || before.startsWith("*") || before.startsWith("/*")) {
-        return false
+    if (before.startsWith("//") || before.startsWith("*") || before.startsWith("/*")) { return false }
+    if (before.startsWith("#define")) { return true }
+    var i = end
+    var total = content.length()
+    while (i < total) {
+        var ch = content.charAt(i)
+        if (ch == " " || ch == "\t" || ch == "\r" || ch == "\n") { i = i + 1; continue }
+        return ch == "(" || ch == "=" || ch == "," || ch == "{" || ch == ";"
     }
-    if (before.startsWith("#define")) {
-        return true
-    }
-    var after = content.substring(end, content.length()).trim()
-    return after.startsWith("(") || after.startsWith("=") || after.startsWith(",") || after.startsWith("{") || after.startsWith(";")
+    return false
 }

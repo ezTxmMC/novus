@@ -73,33 +73,51 @@ method indexCExternMethod(string alias, string member, map<string, string> prog)
 method indexCExternConst(string lang, string alias, string member, map<string, string> prog) {
     var name = nodeChild(member, 1)
     var ctype = nodeChild(member, 2)
-    var csym = resolveNativeSym(alias, sexpUnescape(nodeChild(member, 3)), prog)
+    var rawSym = sexpUnescape(nodeChild(member, 3))
     var fullName = name
     if (alias != "-") { fullName = alias + "." + name }
-    if (lang == "cpp") {
-        prog["clibconst:" + fullName] = "NV_FFI_CONST((" + csym + "))"
-        return
-    }
-    prog["clibconst:" + fullName] = c99BoxExpr(ctype, "(" + csym + ")")
+    prog["clibconst:" + fullName] = lang + "|" + alias + "|" + ctype + "|" + rawSym
+}
+
+private final NATIVE_INT_CASTS = {
+    "integer": "", "int": "", "int64": "", "i64": "",
+    "int32": "(int32_t)", "i32": "(int32_t)", "int16": "(int16_t)", "i16": "(int16_t)",
+    "int8": "(int8_t)", "i8": "(int8_t)", "uint8": "(uint8_t)", "u8": "(uint8_t)",
+    "uint16": "(uint16_t)", "u16": "(uint16_t)", "uint32": "(uint32_t)", "u32": "(uint32_t)",
+    "uint64": "(size_t)", "u64": "(size_t)", "usize": "(size_t)"
+}
+private final NATIVE_FLOAT_TYPES = {"float": true, "double": true, "doub": true, "float32": true, "f32": true, "float64": true, "f64": true}
+
+method resolveCExternConst(string fullName, map<string, string> prog): string {
+    var parts = prog["clibconst:" + fullName].split("|")
+    var csym = resolveNativeSym(parts[1], parts[3], prog)
+    if (parts[0] == "cpp") { return "NV_FFI_CONST((" + csym + "))" }
+    return c99BoxExpr(parts[2], "(" + csym + ")")
+}
+
+method unboxNativeScalar(string ptype, string arg): string {
+    if (NATIVE_INT_CASTS.has(ptype)) { return NATIVE_INT_CASTS[ptype] + "nv_as_int(" + arg + ")" }
+    if (ptype == "float32" || ptype == "f32") { return "(float)nv_as_double(" + arg + ")" }
+    if (NATIVE_FLOAT_TYPES.has(ptype)) { return "nv_as_double(" + arg + ")" }
+    if (ptype == "bool" || ptype == "boolean") { return "(nv_truthy(" + arg + ") != 0)" }
+    return ""
 }
 
 method c99UnboxParam(string ptype, string arg): string {
-    if (ptype == "integer" || ptype == "int") { return "nv_as_int(" + arg + ")" }
-    if (ptype == "float" || ptype == "double" || ptype == "doub") { return "nv_as_double(" + arg + ")" }
-    if (ptype == "bool" || ptype == "boolean") { return "(nv_truthy(" + arg + ") != 0)" }
-    if (ptype == "string" || ptype == "str") { return "nv_cstr(" + arg + ")" }
-    return "nv_ffi_to_ptr(" + arg + ")"
+    var scalar = unboxNativeScalar(ptype, arg)
+    if (scalar != "") { return scalar }
+    if (ptype == "string" || ptype == "str") { return "NV_FFI_STR_ARG(" + arg + ")" }
+    return "NV_FFI_PTR_ARG(" + arg + ")"
 }
 
 method cppUnboxParam(string ptype, string arg): string {
-    if (ptype == "float" || ptype == "double" || ptype == "doub") { return "nv_as_double(" + arg + ")" }
-    if (ptype == "string" || ptype == "str") { return "nv_cstr(" + arg + ")" }
-    if (ptype == "bool" || ptype == "boolean") { return "(nv_truthy(" + arg + ") != 0)" }
+    var scalar = unboxNativeScalar(ptype, arg)
+    if (scalar != "") { return scalar }
     return "NvFfiArg{" + arg + "}"
 }
 
 method c99BoxExpr(string rtype, string expr): string {
-    if (rtype == "float" || rtype == "double" || rtype == "doub") { return "nv_float((double)(" + expr + "))" }
+    if (NATIVE_FLOAT_TYPES.has(rtype)) { return "nv_float((double)(" + expr + "))" }
     if (rtype == "bool" || rtype == "boolean") { return "nv_bool((" + expr + ") != 0)" }
     if (rtype == "string" || rtype == "str") { return "nv_ffi_from_cstr((const char *)(" + expr + "))" }
     if (rtype == "pointer" || rtype == "ptr") { return "nv_ffi_from_ptr((const void *)(" + expr + "))" }
@@ -111,9 +129,7 @@ method collectClauseValues(string clauseNode, string baseDir, bool resolvePath, 
     var count = nodeCount(clauseNode)
     while (i < count) {
         var val = sexpUnescape(nodeChild(clauseNode, i))
-        if (resolvePath && baseDir != "" && path.isAbsolute(val) == false) {
-            val = path.join(baseDir, val)
-        }
+        if (resolvePath && baseDir != "" && path.isAbsolute(val) == false) { val = path.join(baseDir, val) }
         if (target.contains(val) == false) { target.append(val) }
         i = i + 1
     }
@@ -135,7 +151,7 @@ method genCImportDecl(string node, map<string, string> prog, map<string, object>
     if (baseDir != "" && path.isAbsolute(header) == false && os.isFile(path.join(baseDir, header))) {
         resolved = path.join(baseDir, header)
     }
-    var inc = "#include " + cstr(resolved) + nl()
+    var inc = "#include " + cstr(resolved.replace("\\", "/")) + nl()
     if (lang == "c") {
         return "#ifdef __cplusplus" + nl() + "extern \"C\" {" + nl() + "#endif" + nl() + inc + "#ifdef __cplusplus" + nl() + "}" + nl() + "#endif" + nl()
     }
@@ -164,6 +180,9 @@ method genCExternWrapper(string lang, string alias, string member, map<string, s
     var fullName = name
     if (alias != "-") { fullName = alias + "." + name }
     var arity = nodeCount(params) - 1
+    var wrapper = cExternWrapperName(fullName, arity)
+    if (prog.has("emitted_ext:" + wrapper)) { return "" }
+    prog["emitted_ext:" + wrapper] = "1"
     var sigArgs = []
     var callArgs = []
     var i = 1
@@ -181,7 +200,7 @@ method genCExternWrapper(string lang, string alias, string member, map<string, s
     var body = "    return " + c99BoxExpr(ret, call) + ";" + nl()
     if (lang == "cpp") { body = "    return NV_FFI_EVAL(" + call + ");" + nl() }
     else if (ret == "void") { body = "    " + call + ";" + nl() + "    return nv_nil;" + nl() }
-    return "static nv " + cExternWrapperName(fullName, arity) + "(" + sig + ") {" + nl() + body + "}" + nl()
+    return "static nv " + wrapper + "(" + sig + ") {" + nl() + body + "}" + nl()
 }
 
 method formatNativeMetaHeader(map<string, string> prog, map<string, object> parts): string {

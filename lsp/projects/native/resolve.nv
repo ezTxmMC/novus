@@ -103,6 +103,11 @@ method nativeSearchDirs(OutlineNativeImport imp, string sourceFile): array<strin
     if (imp.header.contains("hip/") || imp.header.contains("rocm") || os.isDir(path.join(rocmRoot, "include"))) {
         nativeAppendDir(dirs, path.join(rocmRoot, "include"))
     }
+    if (imp.lang == "cpp") {
+        for (cppDir in nativeCppIncludeDirs()) {
+            nativeAppendDir(dirs, cppDir)
+        }
+    }
     for (sysDir in NATIVE_SYSTEM_INCLUDES) {
         nativeAppendDir(dirs, sysDir)
     }

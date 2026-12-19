@@ -32,7 +32,7 @@ method nativeLoadHeaderFile(string filePath): NativeParsedHeader {
 }
 
 method nativeShouldFollow(string resolved, string rootDir): bool {
-    if (resolved == "" || resolved.contains("/nvidia_detail/")) {
+    if (resolved == "" || resolved.contains("/nvidia_detail/") || resolved.endsWith("/hip_prof_str.h")) {
         return false
     }
     if (rootDir == "") {
@@ -102,7 +102,7 @@ method nativeSymbolsForAlias(SourceFile syntax, string sourceFile, string alias)
     var seen = {}
     nativeAppendIntrinsics(out, seen)
     for (member in syntax.nativeMembers) {
-        if ((member.alias == alias || member.alias == "") && seen.has(member.name) == false) {
+        if (member.alias == alias && seen.has(member.name) == false) {
             seen[member.name] = true
             out.append(NativeSymbol(member.name, member.kind, member.signature, member.params, member.returnType, sourceFile))
         }

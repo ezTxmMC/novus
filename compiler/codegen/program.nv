@@ -72,7 +72,7 @@ method generateLibraryProgram(array<string> decls, string exportBridgeC): string
     var keptBodies = []
     filterReachableFunctions(parts, true, {}, keptProtos, keptBodies)
     var userCode = joinUserCode(prog, parts, initCode, keptProtos, keptBodies, exportBridgeC)
-    var wrapped = wrapWithRuntimeSplit(userCode, "embed", parts["cblocks"], formatNativeMetaHeader(prog, parts))
+    var wrapped = wrapWithRuntimeSplit(userCode, "embed", parts["rawcblocks"], parts["hasRawCBlock"] == "1", formatNativeMetaHeader(prog, parts))
     var fullCode = wrapped["full"]
     progressUpdateDetail(progressSize(fullCode.length()) + " C")
     return fullCode
@@ -83,19 +83,24 @@ method newProgramParts(): map<string, object> {
     return {"protos": [], "bodies": [], "funcKeys": [], "funcProtos": [], "funcBodies": [],
         "registry": [], "classList": [], "classNames": [], "rootsInit": [],
         "staticColls": [], "staticCollInit": [], "globalUnits": [],
-        "enumUnits": [], "sources": {}, "emitted": {}, "cblocks": [], "nativeMeta": nativeMeta}
+        "enumUnits": [], "sources": {}, "emitted": {},
+        "cimports": [], "rawcblocks": [], "gpuProtos": [], "gpuDefs": [], "cexterns": [],
+        "hasRawCBlock": "0", "nativeMeta": nativeMeta}
 }
 
 method genDeclaration(string d, string head, map<string, string> prog, map<string, object> parts) {
     if (head == "method" && isGpuMethod(d)) {
-        parts["cblocks"].append(genGpuMethodUnit(d, prog))
+        parts["gpuProtos"].append(genGpuMethodProto(d, prog))
+        parts["gpuDefs"].append(genGpuMethodUnit(d, prog))
         return
     }
     if (head == "method" && isNativeMethod(d) == false) {
+        if (hasCBlock(d)) { parts["hasRawCBlock"] = "1" }
         genFunctionUnit(d, prog, parts)
         return
     }
     if (head == "class" || head == "enum") {
+        if (hasCBlock(d)) { parts["hasRawCBlock"] = "1" }
         genTypeUnit(d, head, prog, parts)
         return
     }
@@ -104,15 +109,16 @@ method genDeclaration(string d, string head, map<string, string> prog, map<strin
         return
     }
     if (head == CBLOCK_NODE || head == CPPBLOCK_NODE) {
-        parts["cblocks"].append(genCBlockDeclaration(d, prog, {"pos": sexpUnescape(nodeChild(d, 2))}))
+        parts["hasRawCBlock"] = "1"
+        parts["rawcblocks"].append(genCBlockDeclaration(d, prog, {"pos": sexpUnescape(nodeChild(d, 2))}))
         return
     }
     if (head == CIMPORT_NODE) {
-        parts["cblocks"].append(genCImportDecl(d, prog, parts))
+        parts["cimports"].append(genCImportDecl(d, prog, parts))
         return
     }
     if (head == CEXTERN_NODE) {
-        parts["cblocks"].append(genCExternDecl(d, prog))
+        parts["cexterns"].append(genCExternDecl(d, prog))
     }
 }
 
@@ -198,7 +204,8 @@ method genDispatcherUnit(string d, string name, integer arity, integer variants,
 
 method assembleProgramBuild(map<string, string> prog, string mode, map<string, object> parts, integer shardCount): map<string, object> {
     var initCode = genInitFunction(parts["rootsInit"], parts["staticCollInit"], parts["globalUnits"], parts["enumUnits"], parts["sources"])
-    var keepAll = parts["cblocks"].length() > 0
+    var hasRawC = parts["hasRawCBlock"] == "1"
+    var keepAll = hasRawC
     var reachable = {}
     if (keepAll == false) {
         var roots = collectReachRoots(prog, parts["sources"], parts["globalUnits"], parts["enumUnits"], parts["classNames"])
@@ -212,7 +219,7 @@ method assembleProgramBuild(map<string, string> prog, string mode, map<string, o
     if (mode == "check") {
         return {"full": userCode, "preamble": "", "body": userCode, "canPch": "0", "sharded": "0"}
     }
-    var wrapped = wrapWithRuntimeSplit(userCode, mode, parts["cblocks"], formatNativeMetaHeader(prog, parts))
+    var wrapped = wrapWithRuntimeSplit(userCode, mode, parts["rawcblocks"], hasRawC, formatNativeMetaHeader(prog, parts))
     var res = {"full": wrapped["full"], "preamble": wrapped["preamble"], "body": wrapped["body"], "canPch": wrapped["canPch"], "sharded": "0"}
     var totalBodies = parts["bodies"].length() + keptBodies.length()
     if (shardCount > 1 && wrapped["canPch"] == "1" && totalBodies >= 60 && userCode.length() >= 120000) {
@@ -242,7 +249,11 @@ method filterReachableFunctions(map<string, object> parts, bool keepAll, map<str
 
 method joinUserCode(map<string, string> prog, map<string, object> parts, string initCode, array<string> keptProtos, array<string> keptBodies, string mainEntry): string {
     var bodyParts = []
-    bodyParts.append(joinParts(parts["cblocks"]))
+    bodyParts.append(joinParts(parts["cimports"]))
+    bodyParts.append(joinParts(parts["rawcblocks"]))
+    bodyParts.append(joinParts(parts["gpuProtos"]))
+    bodyParts.append(joinParts(parts["gpuDefs"]))
+    bodyParts.append(joinParts(parts["cexterns"]))
     bodyParts.append(nl() + "/* declarations */" + nl())
     bodyParts.append(joinParts(parts["protos"]))
     bodyParts.append(joinParts(keptProtos))
@@ -274,19 +285,24 @@ method joinUserCode(map<string, string> prog, map<string, object> parts, string 
     return joinParts(bodyParts)
 }
 
-method wrapWithRuntimeSplit(string userCode, string mode, array<string> cblocks, string nativeMetaHdr): map<string, string> {
+method wrapWithRuntimeSplit(string userCode, string mode, array<string> rawCBlocks, bool hasRawC, string nativeMetaHdr): map<string, string> {
     var header = nativeMetaHdr + "/* do not edit - snapshot of novusc in c */\n" + nl()
     if (mode == "include") {
-        var pre = header + runtimeFeatureDefines(userCode, cblocks) + "#include " + cstr("novus_rt.h") + nl()
+        var pre = header + runtimeFeatureDefines(userCode, rawCBlocks, hasRawC) + "#include " + cstr("novus_rt.h") + nl()
         return {"full": pre + userCode, "preamble": pre, "body": userCode, "canPch": "0"}
     }
-    if (cblocks.length() > 0 || nativeMetaHdr != "") {
+    if (hasRawC) {
         var pre = header + runtimeSource()
         return {"full": pre + userCode, "preamble": pre, "body": userCode, "canPch": "0"}
     }
     var features = requiredFeatures(userCode)
-    var pre = joinParts([header, runtimeFeatureDefines(userCode, cblocks), runtimeFor(features)])
-    return {"full": pre + userCode, "preamble": pre, "body": userCode, "canPch": "1"}
+    if (nativeMetaHdr != "") {
+        features["ffi"] = true
+    }
+    var pre = joinParts([header, runtimeFeatureDefines(userCode, rawCBlocks, false), runtimeFor(features)])
+    var canPch = "1"
+    if (nativeMetaHdr != "") { canPch = "0" }
+    return {"full": pre + userCode, "preamble": pre, "body": userCode, "canPch": canPch}
 }
 
 method requiredFeatures(string userCode): map<string, bool> {
@@ -354,8 +370,8 @@ method requiredFeatures(string userCode): map<string, bool> {
     return want
 }
 
-method runtimeFeatureDefines(string userCode, array<string> cblocks): string {
-    if (cblocks.length() > 0) {
+method runtimeFeatureDefines(string userCode, array<string> rawCBlocks, bool hasRawC): string {
+    if (hasRawC || rawCBlocks.length() > 0) {
         return ""
     }
     var want = requiredFeatures(userCode)

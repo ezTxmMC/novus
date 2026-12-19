@@ -50,25 +50,29 @@ method cembedLex(CembedBlock block): array<CembedToken> {
     var total = body.length()
     var i = 0
     var expectHeader = false
+    var atLineStart = true
     while (i < total) {
         var ch = body.charAt(i)
         if (ch == " " || ch == "\t" || ch == "\r") { i = i + 1; continue }
-        if (ch == "\n") { expectHeader = false; i = i + 1; continue }
+        if (ch == "\n") { expectHeader = false; atLineStart = true; i = i + 1; continue }
         if (expectHeader && (ch == "<" || ch == "\"")) {
             i = cembedScanHeader(body, base, i, tokens)
             expectHeader = false
+            atLineStart = false
             continue
         }
         if (ch == "/" && i + 1 < total && (body.charAt(i + 1) == "/" || body.charAt(i + 1) == "*")) {
             i = cembedScanComment(body, base, i, tokens)
             continue
         }
-        if (ch == "#") {
+        if (ch == "#" && atLineStart) {
             i = cembedScanDirective(body, base, i, tokens)
             expectHeader = tokens.length() > 0 && tokens[tokens.length() - 1].text == "#include"
+            atLineStart = false
             continue
         }
         expectHeader = false
+        atLineStart = false
         i = cembedScanOneToken(body, base, i, ch, tokens)
     }
     return tokens

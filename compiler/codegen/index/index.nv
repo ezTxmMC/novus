@@ -51,6 +51,9 @@ method indexDeclaration(string d, string head, string name, map<string, string> 
 // Overloads are told apart by their number of parameters: fnode:name/arity/n.
 method indexMethod(string d, string name, map<string, string> prog) {
     if (isKernelMethod(d)) {
+        if (prog.has("kernel:" + name)) {
+            fail("duplicate @Kernel method '" + name + "'", "method " + name)
+        }
         prog["kernel:" + name] = d
         prog["clib:hip"] = "1"
         prog["clib:hipkernel"] = "1"
@@ -59,6 +62,9 @@ method indexMethod(string d, string name, map<string, string> prog) {
         return
     }
     if (isDeviceMethod(d)) {
+        if (prog.has("devicefn:" + name)) {
+            fail("duplicate @Device method '" + name + "'", "method " + name)
+        }
         prog["devicefn:" + name] = d
         prog["clib:hip"] = "1"
         prog["clib:hipkernel"] = "1"
@@ -133,6 +139,18 @@ method indexUnqualified(array<string> decls, map<string, string> prog): integer 
             continue
         }
         if (head == "method" && isGpuMethod(d)) {
+            var gname = nodeChild(d, 1)
+            var gpkg = packageOf(gname)
+            if (gpkg != "" && prog.has("userpkg:" + gpkg)) {
+                var gshort = gname.substring(gpkg.length() + 1, gname.length())
+                var gkey = "unqdev:" + gshort
+                if (isKernelMethod(d)) { gkey = "unqkern:" + gshort }
+                if (prog.has(gkey) == false) {
+                    prog[gkey] = gname
+                } else if (prog[gkey] != gname) {
+                    prog[gkey] = prog[gkey] + " " + gname
+                }
+            }
             continue
         }
         var name = nodeChild(d, 1)

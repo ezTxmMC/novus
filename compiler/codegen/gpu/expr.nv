@@ -1,0 +1,87 @@
+package gpu
+
+import ast
+import codegen/emit
+
+// Expression lowering for `@Kernel` and `@Device` methods: FP32-default float
+// literals, safe local resolution, overloaded math/device calls, and intrinsics.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+method gpuAtomExpr(string node, map<string, string> declared): string {
+    if (node == "null") { return "nullptr" }
+    if (node == "true" || node == "false") { return node }
+    if (declared.has(node)) { return declared[node] }
+    var ch = node.charAt(0)
+    var isNum = (ch >= "0" && ch <= "9") || (ch == "-" && node.length() > 1 && node.charAt(1) >= "0" && node.charAt(1) <= "9")
+    if (isNum && (node.contains(".") || node.contains("e") || node.contains("E"))) {
+        return node + "f"
+    }
+    return node
+}
+
+method genGpuExpr(string node, map<string, string> prog, map<string, string> declared, string pkg, string pos): string {
+    if (isList(node) == false) { return gpuAtomExpr(node, declared) }
+    var head = nodeHead(node)
+    if (head == "str") { return cstr(sexpUnescape(nodeChild(node, 1))) }
+    if (head == "idx") { return genGpuExpr(nodeChild(node, 1), prog, declared, pkg, pos) + "[" + genGpuExpr(nodeChild(node, 2), prog, declared, pkg, pos) + "]" }
+    if (head == "neg") { return "(-(" + genGpuExpr(nodeChild(node, 1), prog, declared, pkg, pos) + "))" }
+    if (head == "!") { return "(!(" + genGpuExpr(nodeChild(node, 1), prog, declared, pkg, pos) + "))" }
+    if (head == "tern") {
+        return "((" + genGpuExpr(nodeChild(node, 1), prog, declared, pkg, pos) + ") ? (" +
+            genGpuExpr(nodeChild(node, 2), prog, declared, pkg, pos) + ") : (" +
+            genGpuExpr(nodeChild(node, 3), prog, declared, pkg, pos) + "))"
+    }
+    if (GPU_BINOPS.has(head)) {
+        return "(" + genGpuExpr(nodeChild(node, 1), prog, declared, pkg, pos) + " " + GPU_BINOPS[head] + " " +
+            genGpuExpr(nodeChild(node, 2), prog, declared, pkg, pos) + ")"
+    }
+    if (head == "mcall") { return genGpuMethodCallExpr(node, prog, declared, pkg, pos) }
+    if (head == "call") { return genGpuCallExpr(node, prog, declared, pkg, pos) }
+    if (head == "mget") { return genGpuExpr(nodeChild(node, 1), prog, declared, pkg, pos) + "." + nodeChild(node, 2) }
+    fail("unsupported construct '" + head + "' inside @Kernel/@Device", pos)
+    return ""
+}
+
+method genGpuMethodCallExpr(string node, map<string, string> prog, map<string, string> declared, string pkg, string pos): string {
+    var recv = nodeChild(node, 1)
+    var fname = nodeChild(node, 2)
+    if (recv == "gpu") {
+        if (GPU_INTRINSICS.has(fname)) { return GPU_INTRINSICS[fname] }
+        if (fname == "syncThreads") { return "__syncthreads()" }
+        if (fname == "atomicAdd" && nodeCount(node) == 6) {
+            return "atomicAdd(&(" + genGpuExpr(nodeChild(node, 3), prog, declared, pkg, pos) + "[" +
+                genGpuExpr(nodeChild(node, 4), prog, declared, pkg, pos) + "]), " +
+                genGpuExpr(nodeChild(node, 5), prog, declared, pkg, pos) + ")"
+        }
+        fail("unsupported gpu intrinsic 'gpu." + fname + "()' inside @Kernel/@Device", pos)
+    }
+    var args = []
+    var i = 3
+    while (i < nodeCount(node)) { args.append(genGpuExpr(nodeChild(node, i), prog, declared, pkg, pos)); i = i + 1 }
+    if (recv == "math" && GPU_MATH_FNS.has(fname)) { return GPU_MATH_FNS[fname] + "(" + args.join(", ") + ")" }
+    if (isList(recv) == false && prog.has("devicefn:" + recv + "." + fname)) {
+        return gpuDeviceCName(recv + "." + fname) + "(" + args.join(", ") + ")"
+    }
+    return genGpuExpr(recv, prog, declared, pkg, pos) + "." + fname + "(" + args.join(", ") + ")"
+}
+
+method genGpuCallExpr(string node, map<string, string> prog, map<string, string> declared, string pkg, string pos): string {
+    var name = nodeChild(node, 1)
+    var castType = gpuScalarCType(name)
+    if (castType != "" && nodeCount(node) == 3) {
+        return "static_cast<" + castType + ">(" + genGpuExpr(nodeChild(node, 2), prog, declared, pkg, pos) + ")"
+    }
+    var args = []
+    var i = 2
+    while (i < nodeCount(node)) { args.append(genGpuExpr(nodeChild(node, i), prog, declared, pkg, pos)); i = i + 1 }
+    if (pkg != "" && prog.has("devicefn:" + pkg + "." + name)) {
+        return gpuDeviceCName(pkg + "." + name) + "(" + args.join(", ") + ")"
+    }
+    if (prog.has("devicefn:" + name)) { return gpuDeviceCName(name) + "(" + args.join(", ") + ")" }
+    if (prog.has("unqdev:" + name) && prog["unqdev:" + name].contains(" ") == false) {
+        return gpuDeviceCName(prog["unqdev:" + name]) + "(" + args.join(", ") + ")"
+    }
+    return name + "(" + args.join(", ") + ")"
+}

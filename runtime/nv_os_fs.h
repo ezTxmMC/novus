@@ -185,7 +185,15 @@ static nv nv_os_remove_all(nv p) {
     return nv_bool(remove(path) == 0);
 }
 
-static nv nv_os_rename(nv from, nv to) { return nv_bool(rename(nv_display(from), nv_display(to)) == 0); }
+static nv nv_os_rename(nv from, nv to) {
+    const char *src = nv_display(from);
+    const char *dst = nv_display(to);
+#ifdef _WIN32
+    return nv_bool(MoveFileExA(src, dst, MOVEFILE_REPLACE_EXISTING) != 0);
+#else
+    return nv_bool(rename(src, dst) == 0);
+#endif
+}
 
 static nv nv_os_copy(nv from, nv to) {
     FILE *in = fopen(nv_display(from), "rb");

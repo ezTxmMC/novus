@@ -31,6 +31,7 @@ method defaultNativeAlias(string header): string {
     if (clean.startsWith("<") && clean.endsWith(">")) {
         clean = clean.substring(1, clean.length() - 1)
     }
+    clean = clean.replace("\\", "/")
     if (clean.contains("/")) {
         var slashParts = clean.split("/")
         clean = slashParts[slashParts.length() - 1]
@@ -59,22 +60,28 @@ method defaultNativeAlias(string header): string {
 }
 
 method parseNativeImportClause(array<string> tokens, integer pos, map<string, object> state): integer {
+    if (tokKind(tokens[pos]) != "IDENT") {
+        return pos
+    }
     var word = tokVal(tokens[pos])
-    if (isIdentNamed(tokens, pos, "as")) {
+    if (word == "as") {
+        if (atEnd(tokens, pos + 1) || tokKind(tokens[pos + 1]) != "IDENT") {
+            return pos
+        }
         var after = expectIdent(tokens, pos + 1, "alias name after 'as'")
         state["alias"] = tokVal(tokens[after - 1])
         return after
     }
-    if (isIdentNamed(tokens, pos, "namespace")) {
-        if (tokKind(tokens[pos + 1]) != "STRING") {
-            fail("expected namespace string after 'namespace'", posOf(tokens, pos))
+    if (word == "namespace") {
+        if (atEnd(tokens, pos + 1) || tokKind(tokens[pos + 1]) != "STRING") {
+            return pos
         }
         state["ns"] = tokVal(tokens[pos + 1])
         return pos + 2
     }
     if (word == "link" || word == "include" || word == "libpath" || word == "flag" || word == "pkgconfig") {
-        if (tokKind(tokens[pos + 1]) != "STRING") {
-            fail("expected string literal after '" + word + "'", posOf(tokens, pos))
+        if (atEnd(tokens, pos + 1) || tokKind(tokens[pos + 1]) != "STRING") {
+            return pos
         }
         state[word].append(sexpStr(tokVal(tokens[pos + 1])))
         return pos + 2

@@ -51,30 +51,37 @@ method genCBlockDeclaration(string node, map<string, string> prog, map<string, s
 
 // The block with every `$name` replaced; `$$` is one `$`, a `$` that no name follows stays.
 method expandCBlock(string text, map<string, string> prog, map<string, string> ctx, map<string, string> locals, bool inMethod): string {
-    var out = ""
+    var parts = []
+    var chunkStart = 0
     var i = 0
     var n = text.length()
     while (i < n) {
-        var c = text.charAt(i)
-        i = i + 1
-        if (c != DOLLAR || i >= n) {
-            out = out + c
-            continue
-        }
-        if (text.charAt(i) == DOLLAR) {
-            out = out + DOLLAR
+        if (text.charAt(i) != DOLLAR || i + 1 >= n) {
             i = i + 1
             continue
         }
-        if (isCNameStart(text.charAt(i)) == false) {
-            out = out + c
+        var next = text.charAt(i + 1)
+        if (next == DOLLAR) {
+            if (i > chunkStart) { parts.append(text.substring(chunkStart, i)) }
+            parts.append(DOLLAR)
+            i = i + 2
+            chunkStart = i
             continue
         }
-        var end = cNameEnd(text, i)
-        out = out + cBlockVariable(text.substring(i, end), prog, ctx, locals, inMethod)
+        if (isCNameStart(next) == false) {
+            i = i + 1
+            continue
+        }
+        if (i > chunkStart) { parts.append(text.substring(chunkStart, i)) }
+        var end = cNameEnd(text, i + 1)
+        parts.append(cBlockVariable(text.substring(i + 1, end), prog, ctx, locals, inMethod))
         i = end
+        chunkStart = i
     }
-    return out
+    if (chunkStart < n) {
+        parts.append(text.substring(chunkStart, n))
+    }
+    return parts.join("")
 }
 
 method isCNameStart(string c): bool {

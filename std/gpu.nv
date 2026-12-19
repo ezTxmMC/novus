@@ -29,14 +29,27 @@ method gridDimZ(): integer { return 1 }
 method globalIdX(): integer { return 0 }
 method globalIdY(): integer { return 0 }
 method globalIdZ(): integer { return 0 }
+method warpSize(): integer { return 64 }
 method syncThreads() {}
 
-// Block-shared memory declarations inside @Kernel methods.
+// Static block-shared memory declarations inside @Kernel methods.
 method sharedFloat32(integer count): object { return null }
 method sharedFloat64(integer count): object { return null }
 method sharedInt32(integer count): object { return null }
+method sharedInt64(integer count): object { return null }
 method sharedUint8(integer count): object { return null }
+method sharedUint16(integer count): object { return null }
+method sharedUint32(integer count): object { return null }
 method sharedBf16(integer count): object { return null }
+method sharedFp8(integer count): object { return null }
+
+// Dynamic block-shared memory (`extern __shared__ T name[]`, sized by launchStream).
+method dynamicSharedFloat32(): object { return null }
+method dynamicSharedFloat64(): object { return null }
+method dynamicSharedInt32(): object { return null }
+method dynamicSharedUint8(): object { return null }
+method dynamicSharedBf16(): object { return null }
+method dynamicSharedFp8(): object { return null }
 
 // Device atomic add (`atomicAdd(&ptr[index], value)`).
 method atomicAdd(object ptr, integer index, object value): object { return value }

@@ -71,7 +71,7 @@ method nextExportVariant(map<string, integer> seen, string key): integer {
 }
 
 method shouldExportMethod(string decl, string fnName, map<string, string> prog, bool exportAll, bool exportStd): bool {
-    if (fnName == "main") {
+    if (fnName == "main" || isGpuMethod(decl)) {
         return false
     }
     if (isNativeMethod(decl)) {

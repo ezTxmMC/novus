@@ -157,7 +157,7 @@ method testGpuKernelCodegenEmit() {
     test.assertContains(code, "#include <hip/hip_fp8.h>", "auto hip_fp8 header")
     test.assertContains(code, "__device__ static float nv_dev_helper", "emits unboxed @Device fn")
     test.assertContains(code, "__global__ void nv_kern_tileKernel", "emits unboxed @Kernel fn")
-    test.assertContains(code, "__shared__ float tile[64];", "emits __shared__ tile")
+    test.assertContains(code, "__shared__ float nv_u_tile[64];", "emits __shared__ tile")
     test.assertContains(code, "__syncthreads();", "emits __syncthreads")
     test.assertContains(code, "hipLaunchKernelGGL(nv_kern_tileKernel", "emits hipLaunchKernelGGL")
 }

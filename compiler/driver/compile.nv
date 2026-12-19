@@ -346,8 +346,8 @@ method rejectCacheConflicts(map<string, string> options) {
     }
 }
 
-// Writes `code` next to `output`, compiles it and removes it again (kept
-// with --keep-c or when the C/C++ compiler fails).
+// Writes `code` to an intermediate file (or `<stem>.c`/`.cpp` when `--keep-c`
+// is set), compiles it and cleans it up unless kept or compilation fails.
 method compileProgram(string code, string output, map<string, string> options) {
     var searchDir = ""
     if (options.has("--source-path")) {
@@ -364,7 +364,10 @@ method compileProgram(string code, string output, map<string, string> options) {
     if (output.endsWith(".exe")) {
         stem = output.substring(0, output.length() - 4)
     }
-    var cFile = stem + ext
+    var cFile = stem + ".nvtmp." + os.pid() + ext
+    if (options.has("--keep-c") || isStagingFile(output)) {
+        cFile = stem + ext
+    }
     writeFile(cFile, code)
     var resFile = ""
     if (options.has("--resolved-icon")) {
@@ -374,15 +377,23 @@ method compileProgram(string code, string output, map<string, string> options) {
     if (resFile != "") {
         extraObj = " " + quoted(resFile)
     }
-    var flags = cFlags(options)
-    if (plan["cflags"] != "") {
-        flags = flags + " " + plan["cflags"]
+    var compileOpts = options
+    if (plan["hipkernel"] == "1" && options.has("--opt") && options["--opt"] == RUN_OPTIMIZATION && env("NOVUS_RUN_OPT") == "") {
+        compileOpts = {}
+        for (k in options) { compileOpts[k] = options[k] }
+        compileOpts["--opt"] = BUILD_OPTIMIZATION
     }
-    var libs = cLibraries(options)
+    var flags = cFlagsForPlan(compileOpts, plan)
+    var libs = ""
     if (plan["ldflags"] != "") {
-        libs = libs + " " + plan["ldflags"]
+        libs = " " + plan["ldflags"]
     }
-    var command = compiler + " " + flags + " " + quoted(cFile) + extraObj + " -o " + quoted(output) + libs
+    libs = libs + cLibraries(options)
+    var inputArg = quoted(cFile)
+    if (plan["hipkernel"] == "1" && isHipCompiler(compiler)) {
+        inputArg = "-x hip " + inputArg + " -x none"
+    }
+    var command = compilerCmdPrefix(compiler) + " " + flags + " " + inputArg + extraObj + " -o " + quoted(output) + libs
     var rc = 0
     var captured = ""
     if (progressIsActive()) {
@@ -410,6 +421,38 @@ method compileProgram(string code, string output, map<string, string> options) {
     if (options.has("--keep-c") == false) {
         removeFile(cFile)
     }
+}
+
+method compilerCmdPrefix(string compiler): string {
+    if (compiler.contains(" ") && os.isFile(compiler)) {
+        return quoted(compiler)
+    }
+    return compiler
+}
+
+method cFlagsForPlan(map<string, string> options, map<string, string> plan): string {
+    var level = BUILD_OPTIMIZATION
+    if (options.has("--opt")) {
+        level = options["--opt"]
+    }
+    var floatFlags = FLOAT_FLAGS
+    if (plan["hipkernel"] == "1" && isHipCompiler("" + plan["compiler"])) {
+        floatFlags = "-Xarch_host -ffp-contract=off -fno-math-errno"
+    }
+    var flags = "-O" + level + " " + floatFlags
+    if (isLinux(options) || isAndroid(options) || isMacos(options) || isIos(options)) {
+        flags = flags + " -ffunction-sections -fdata-sections"
+    }
+    if (plan["cflags"] != "") {
+        flags = flags + " " + plan["cflags"]
+    }
+    if (env("NOVUS_CFLAGS") != "") {
+        flags = flags + " " + env("NOVUS_CFLAGS")
+    }
+    if (options.has("--cflags")) {
+        flags = flags + " " + options["--cflags"]
+    }
+    return flags
 }
 
 method compilerLabelFor(string compiler, map<string, string> options, string output): string {

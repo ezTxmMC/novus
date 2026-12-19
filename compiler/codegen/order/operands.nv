@@ -82,14 +82,31 @@ method isValueTarget(string target, map<string, string> prog, map<string, string
 }
 
 method methodCallPaths(string node, map<string, string> prog, map<string, string> ctx, map<string, string> locals): array<array<integer>> {
-    var paths = []
-    if (isValueTarget(nodeChild(node, 1), prog, ctx, locals)) {
-        paths.append([1])
+    var target = nodeChild(node, 1)
+    var fn = nodeChild(node, 2)
+    if (isValueTarget(target, prog, ctx, locals)) {
+        var paths = [[1]]
+        for (path in childPaths(node, 3)) {
+            paths.append(path)
+        }
+        return paths
     }
-    for (path in childPaths(node, 3)) {
-        paths.append(path)
+    if (target == "gpu" && prog.has("pkg:gpu") && (fn == "launch" || fn == "launchSync" || fn == "launchStream")) {
+        return childPaths(node, 4)
     }
-    return paths
+    if (prog.has("clib:" + target) && isNativeIntrinsicName(fn)) {
+        var paths = []
+        var i = 3
+        var count = nodeCount(node)
+        while (i < count) {
+            if (isNativeIntrinsicMetaArg(fn, i - 3) == false) {
+                paths.append([i])
+            }
+            i = i + 1
+        }
+        return paths
+    }
+    return childPaths(node, 3)
 }
 
 // `a[i] = v` evaluates a, then i, then v; `o.f = v` evaluates o, then v.

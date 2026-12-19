@@ -4,179 +4,184 @@ import ast
 import codegen/emit
 import codegen/index
 
-// Lowers `@Kernel` and `@Device` Novus method ASTs directly into unboxed
-// `__global__` / `__device__` HIP C++ functions (zero boxing, zero GC).
+// Statement and declaration lowering for `@Kernel` and `@Device` methods into
+// unboxed `__global__` / `__device__` HIP C++ functions (zero boxing, zero GC).
 //
 // NOTE: this file is part of the bootstrap chain: it must stay compilable
 // by the previous compiler snapshot (bootstrap/novusc.c).
 
-method genGpuMethodUnit(string m, map<string, string> prog): string {
+method gpuLocalCName(string name): string {
+    return "nv_u_" + cName(name)
+}
+
+method gpuCloneScope(map<string, string> src): map<string, string> {
+    var copy = {}
+    for (k in src.keys()) { copy[k] = src[k] }
+    return copy
+}
+
+method genGpuMethodSignature(string m, map<string, string> prog): string {
     var name = methodName(m)
+    var pos = "GPU method " + name
+    var isKern = isKernelMethod(m)
+    if (isKern && methodRet(m) != "void" && methodRet(m) != "") {
+        fail("@Kernel '" + name + "' must have void return type (got '" + methodRet(m) + "')", pos)
+    }
     var params = paramsNode(m)
-    var body = nodeChild(m, 5)
     var cParams = []
     var i = 1
     var count = nodeCount(params)
     while (i < count) {
         var param = nodeChild(params, i)
-        cParams.append(gpuParamCType(nodeChild(param, 1)) + " " + nodeChild(param, 2))
+        cParams.append(gpuParamCType(nodeChild(param, 1), isKern, pos) + " " + gpuLocalCName(nodeChild(param, 2)))
         i = i + 1
     }
-    var sig = gpuAutoHeaders(m, prog)
-    if (isKernelMethod(m)) {
-        sig = sig + "__global__ void " + gpuKernelCName(name) + "(" + cParams.join(", ") + ") {" + nl()
-    } else {
-        var retType = gpuParamCType(methodRet(m))
-        if (methodRet(m) == "void" || methodRet(m) == "") { retType = "void" }
-        sig = sig + "__device__ static " + retType + " " + gpuDeviceCName(name) + "(" + cParams.join(", ") + ") {" + nl()
+    if (isKern) {
+        return "__global__ void " + gpuKernelCName(name) + "(" + cParams.join(", ") + ")"
     }
-    var declared = {}
-    return sig + genGpuBlock(body, "    ", prog, declared) + "}" + nl()
+    var retType = gpuParamCType(methodRet(m), false, pos)
+    if (methodRet(m) == "void" || methodRet(m) == "") { retType = "void" }
+    return "__device__ static " + retType + " " + gpuDeviceCName(name) + "(" + cParams.join(", ") + ")"
 }
 
-method genGpuBlock(string block, string indent, map<string, string> prog, map<string, string> declared): string {
+method genGpuMethodProto(string m, map<string, string> prog): string {
+    return gpuAutoHeaders(m, prog) + genGpuMethodSignature(m, prog) + ";" + nl()
+}
+
+method genGpuMethodUnit(string m, map<string, string> prog): string {
+    var name = methodName(m)
+    var pkg = packageOf(name)
+    var params = paramsNode(m)
+    var declared = {}
+    var i = 1
+    var count = nodeCount(params)
+    while (i < count) {
+        var pname = nodeChild(nodeChild(params, i), 2)
+        declared[pname] = gpuLocalCName(pname)
+        i = i + 1
+    }
+    var body = nodeChild(m, 5)
+    var sig = gpuAutoHeaders(m, prog) + genGpuMethodSignature(m, prog) + " {" + nl()
+    return sig + genGpuBlock(body, "    ", prog, declared, pkg, "GPU method " + name) + "}" + nl()
+}
+
+method genGpuBlock(string block, string indent, map<string, string> prog, map<string, string> declared, string pkg, string pos): string {
     var out = ""
     var i = 1
     var count = nodeCount(block)
     while (i < count) {
         var item = nodeChild(block, i)
         if (isList(item) && nodeHead(item) == "at") {
+            pos = sexpUnescape(nodeChild(item, 1))
             item = nodeChild(item, 2)
         }
-        out = out + genGpuStmt(item, indent, prog, declared)
+        out = out + genGpuStmt(item, indent, prog, declared, pkg, pos)
         i = i + 1
     }
     return out
 }
 
-method genGpuStmt(string node, string indent, map<string, string> prog, map<string, string> declared): string {
-    if (isList(node) == false) { return indent + genGpuExpr(node, prog) + ";" + nl() }
+method genGpuStmt(string node, string indent, map<string, string> prog, map<string, string> declared, string pkg, string pos): string {
+    if (isList(node) == false) { return indent + genGpuExpr(node, prog, declared, pkg, pos) + ";" + nl() }
     var head = nodeHead(node)
     if (head == "nop") { return "" }
-    if (head == "block") { return indent + "{" + nl() + genGpuBlock(node, indent + "    ", prog, {}) + indent + "}" + nl() }
-    if (head == "var") { return genGpuVarStmt(node, indent, prog, declared) }
-    if (head == "tvar") { return genGpuTypedVarStmt(node, indent, prog, declared) }
-    if (head == "assign") { return indent + nodeChild(node, 1) + " = " + genGpuExpr(nodeChild(node, 2), prog) + ";" + nl() }
-    if (head == "setexpr") { return genGpuSetStmt(node, indent, prog) }
-    if (head == "compound") { return genGpuCompoundStmt(node, indent, prog) }
-    if (head == "if") { return genGpuIfStmt(node, indent, prog) }
-    if (head == "while") { return indent + "while (" + genGpuExpr(nodeChild(node, 1), prog) + ") {" + nl() + genGpuBlock(nodeChild(node, 2), indent + "    ", prog, {}) + indent + "}" + nl() }
-    if (head == "forrange") { return genGpuForRangeStmt(node, indent, prog) }
+    if (head == CBLOCK_NODE || head == CPPBLOCK_NODE) { return indent + "{" + nl() + sexpUnescape(nodeChild(node, 1)) + nl() + indent + "}" + nl() }
+    if (head == "block") { return indent + "{" + nl() + genGpuBlock(node, indent + "    ", prog, gpuCloneScope(declared), pkg, pos) + indent + "}" + nl() }
+    if (head == "var") { return genGpuVarStmt(node, indent, prog, declared, pkg, pos) }
+    if (head == "tvar") { return genGpuTypedVarStmt(node, indent, prog, declared, pkg, pos) }
+    if (head == "assign") {
+        var target = nodeChild(node, 1)
+        return indent + declared.get(target, target) + " = " + genGpuExpr(nodeChild(node, 2), prog, declared, pkg, pos) + ";" + nl()
+    }
+    if (head == "setexpr") { return genGpuSetStmt(node, indent, prog, declared, pkg, pos) }
+    if (head == "compound") {
+        var op = nodeChild(node, 1)
+        return indent + genGpuExpr(nodeChild(node, 2), prog, declared, pkg, pos) + " " + op + "= " + genGpuExpr(nodeChild(node, 3), prog, declared, pkg, pos) + ";" + nl()
+    }
+    if (head == "if") { return genGpuIfStmt(node, indent, prog, declared, pkg, pos) }
+    if (head == "while") {
+        return indent + "while (" + genGpuExpr(nodeChild(node, 1), prog, declared, pkg, pos) + ") {" + nl() +
+            genGpuBlock(nodeChild(node, 2), indent + "    ", prog, gpuCloneScope(declared), pkg, pos) + indent + "}" + nl()
+    }
+    if (head == "forrange") { return genGpuForRangeStmt(node, indent, prog, declared, pkg, pos) }
     if (head == "break") { return indent + "break;" + nl() }
     if (head == "continue") { return indent + "continue;" + nl() }
     if (head == "return") {
         if (nodeCount(node) <= 1) { return indent + "return;" + nl() }
-        return indent + "return " + genGpuExpr(nodeChild(node, 1), prog) + ";" + nl()
+        return indent + "return " + genGpuExpr(nodeChild(node, 1), prog, declared, pkg, pos) + ";" + nl()
     }
-    return indent + genGpuExpr(node, prog) + ";" + nl()
+    return indent + genGpuExpr(node, prog, declared, pkg, pos) + ";" + nl()
 }
 
-method genGpuVarStmt(string node, string indent, map<string, string> prog, map<string, string> declared): string {
+method genGpuVarStmt(string node, string indent, map<string, string> prog, map<string, string> declared, string pkg, string pos): string {
     var name = nodeChild(node, 1)
+    var cname = gpuLocalCName(name)
     if (nodeCount(node) > 2) {
         var rhs = nodeChild(node, 2)
-        if (isList(rhs) && nodeHead(rhs) == "mcall" && nodeChild(rhs, 1) == "gpu" && GPU_SHARED_TYPES.has(nodeChild(rhs, 2))) {
-            declared[name] = "1"
-            return indent + "__shared__ " + GPU_SHARED_TYPES[nodeChild(rhs, 2)] + " " + name + "[" + genGpuExpr(nodeChild(rhs, 3), prog) + "];" + nl()
+        if (isList(rhs) && nodeHead(rhs) == "mcall" && nodeChild(rhs, 1) == "gpu") {
+            var fn = nodeChild(rhs, 2)
+            if (GPU_SHARED_TYPES.has(fn) && nodeCount(rhs) == 4) {
+                declared[name] = cname
+                return indent + "__shared__ " + GPU_SHARED_TYPES[fn] + " " + cname + "[" + genGpuExpr(nodeChild(rhs, 3), prog, declared, pkg, pos) + "];" + nl()
+            }
+            if (GPU_DYN_SHARED_TYPES.has(fn) && nodeCount(rhs) == 3) {
+                declared[name] = cname
+                return indent + "extern __shared__ " + GPU_DYN_SHARED_TYPES[fn] + " " + cname + "[];" + nl()
+            }
         }
-        var rhsCode = genGpuExpr(rhs, prog)
-        if (declared.has(name)) { return indent + name + " = " + rhsCode + ";" + nl() }
-        declared[name] = "1"
-        return indent + "auto " + name + " = " + rhsCode + ";" + nl()
+        var rhsCode = genGpuExpr(rhs, prog, declared, pkg, pos)
+        if (declared.has(name)) { return indent + declared[name] + " = " + rhsCode + ";" + nl() }
+        declared[name] = cname
+        return indent + "auto " + cname + " = " + rhsCode + ";" + nl()
     }
-    declared[name] = "1"
-    return indent + "long long " + name + " = 0;" + nl()
+    if (declared.has(name)) { return indent + declared[name] + " = 0;" + nl() }
+    declared[name] = cname
+    return indent + "long long " + cname + " = 0;" + nl()
 }
 
-method genGpuTypedVarStmt(string node, string indent, map<string, string> prog, map<string, string> declared): string {
-    var ct = gpuParamCType(nodeChild(node, 1))
+method genGpuTypedVarStmt(string node, string indent, map<string, string> prog, map<string, string> declared, string pkg, string pos): string {
+    var ct = gpuParamCType(nodeChild(node, 1), false, pos)
     var name = nodeChild(node, 2)
-    declared[name] = "1"
-    if (nodeCount(node) <= 3) { return indent + ct + " " + name + " = {};" + nl() }
-    return indent + ct + " " + name + " = static_cast<" + ct + ">(" + genGpuExpr(nodeChild(node, 3), prog) + ");" + nl()
-}
-
-method genGpuSetStmt(string node, string indent, map<string, string> prog): string {
-    var lhs = nodeChild(node, 1)
-    var val = genGpuExpr(nodeChild(node, 2), prog)
-    if (nodeHead(lhs) == "idx") {
-        return indent + genGpuExpr(nodeChild(lhs, 1), prog) + "[(size_t)(" + genGpuExpr(nodeChild(lhs, 2), prog) + ")] = " + val + ";" + nl()
+    var cname = gpuLocalCName(name)
+    var initVal = "{}"
+    if (nodeCount(node) > 3) {
+        initVal = "static_cast<" + ct + ">(" + genGpuExpr(nodeChild(node, 3), prog, declared, pkg, pos) + ")"
     }
-    return indent + genGpuExpr(lhs, prog) + " = " + val + ";" + nl()
+    if (declared.has(name)) { return indent + declared[name] + " = " + initVal + ";" + nl() }
+    declared[name] = cname
+    return indent + ct + " " + cname + " = " + initVal + ";" + nl()
 }
 
-method genGpuCompoundStmt(string node, string indent, map<string, string> prog): string {
-    var op = nodeChild(node, 1)
-    var lhs = nodeChild(node, 2)
-    var rhs = genGpuExpr(nodeChild(node, 3), prog)
-    return indent + genGpuExpr(lhs, prog) + " " + op + "= " + rhs + ";" + nl()
+method genGpuSetStmt(string node, string indent, map<string, string> prog, map<string, string> declared, string pkg, string pos): string {
+    var lhs = nodeChild(node, 1)
+    var val = genGpuExpr(nodeChild(node, 2), prog, declared, pkg, pos)
+    if (nodeHead(lhs) == "idx") {
+        return indent + genGpuExpr(nodeChild(lhs, 1), prog, declared, pkg, pos) + "[" + genGpuExpr(nodeChild(lhs, 2), prog, declared, pkg, pos) + "] = " + val + ";" + nl()
+    }
+    return indent + genGpuExpr(lhs, prog, declared, pkg, pos) + " = " + val + ";" + nl()
 }
 
-method genGpuIfStmt(string node, string indent, map<string, string> prog): string {
-    var out = indent + "if (" + genGpuExpr(nodeChild(node, 1), prog) + ") {" + nl()
-    out = out + genGpuBlock(nodeChild(node, 2), indent + "    ", prog, {}) + indent + "}"
+method genGpuIfStmt(string node, string indent, map<string, string> prog, map<string, string> declared, string pkg, string pos): string {
+    var out = indent + "if (" + genGpuExpr(nodeChild(node, 1), prog, declared, pkg, pos) + ") {" + nl()
+    out = out + genGpuBlock(nodeChild(node, 2), indent + "    ", prog, gpuCloneScope(declared), pkg, pos) + indent + "}"
     if (nodeCount(node) > 3) {
         var tail = nodeChild(node, 3)
-        if (nodeHead(tail) == "if") { return out + " else " + genGpuIfStmt(tail, indent, prog).trim() + nl() }
-        return out + " else {" + nl() + genGpuBlock(tail, indent + "    ", prog, {}) + indent + "}" + nl()
+        if (nodeHead(tail) == "if") { return out + " else " + genGpuIfStmt(tail, indent, prog, declared, pkg, pos).trim() + nl() }
+        return out + " else {" + nl() + genGpuBlock(tail, indent + "    ", prog, gpuCloneScope(declared), pkg, pos) + indent + "}" + nl()
     }
     return out + nl()
 }
 
-method genGpuForRangeStmt(string node, string indent, map<string, string> prog): string {
+method genGpuForRangeStmt(string node, string indent, map<string, string> prog, map<string, string> declared, string pkg, string pos): string {
     var v = nodeChild(node, 1)
-    var startCode = genGpuExpr(nodeChild(node, 2), prog)
-    var endCode = genGpuExpr(nodeChild(node, 3), prog)
+    var cv = gpuLocalCName(v)
+    var startCode = genGpuExpr(nodeChild(node, 2), prog, declared, pkg, pos)
+    var endCode = genGpuExpr(nodeChild(node, 3), prog, declared, pkg, pos)
     var cmp = "<"
     if (nodeChild(node, 4) == "1") { cmp = "<=" }
-    var out = indent + "for (long long " + v + " = (" + startCode + "); " + v + " " + cmp + " (" + endCode + "); ++" + v + ") {" + nl()
-    return out + genGpuBlock(nodeChild(node, 5), indent + "    ", prog, {}) + indent + "}" + nl()
-}
-
-method genGpuExpr(string node, map<string, string> prog): string {
-    if (isList(node) == false) {
-        if (node == "null") { return "nullptr" }
-        return node
-    }
-    var head = nodeHead(node)
-    if (head == "idx") { return genGpuExpr(nodeChild(node, 1), prog) + "[(size_t)(" + genGpuExpr(nodeChild(node, 2), prog) + ")]" }
-    if (head == "neg") { return "(-(" + genGpuExpr(nodeChild(node, 1), prog) + "))" }
-    if (head == "!") { return "(!(" + genGpuExpr(nodeChild(node, 1), prog) + "))" }
-    if (head == "~") { return "(~(" + genGpuExpr(nodeChild(node, 1), prog) + "))" }
-    if (head == "tern") { return "((" + genGpuExpr(nodeChild(node, 1), prog) + ") ? (" + genGpuExpr(nodeChild(node, 2), prog) + ") : (" + genGpuExpr(nodeChild(node, 3), prog) + "))" }
-    if (GPU_BINOPS.has(head)) { return "(" + genGpuExpr(nodeChild(node, 1), prog) + " " + GPU_BINOPS[head] + " " + genGpuExpr(nodeChild(node, 2), prog) + ")" }
-    if (head == "mcall") { return genGpuMethodCallExpr(node, prog) }
-    if (head == "call") { return genGpuCallExpr(node, prog) }
-    if (head == "mget") { return genGpuExpr(nodeChild(node, 1), prog) + "." + nodeChild(node, 2) }
-    return node
-}
-
-method genGpuMethodCallExpr(string node, map<string, string> prog): string {
-    var recv = nodeChild(node, 1)
-    var fname = nodeChild(node, 2)
-    if (recv == "gpu") {
-        if (GPU_INTRINSICS.has(fname)) { return GPU_INTRINSICS[fname] }
-        if (fname == "syncThreads") { return "__syncthreads()" }
-        if (fname == "atomicAdd" && nodeCount(node) == 6) {
-            return "atomicAdd(&(" + genGpuExpr(nodeChild(node, 3), prog) + "[(size_t)(" + genGpuExpr(nodeChild(node, 4), prog) + ")]), " + genGpuExpr(nodeChild(node, 5), prog) + ")"
-        }
-    }
-    var args = []
-    var i = 3
-    while (i < nodeCount(node)) { args.append(genGpuExpr(nodeChild(node, i), prog)); i = i + 1 }
-    if (recv == "math" && GPU_MATH_FNS.has(fname)) { return GPU_MATH_FNS[fname] + "(" + args.join(", ") + ")" }
-    return genGpuExpr(recv, prog) + "." + fname + "(" + args.join(", ") + ")"
-}
-
-method genGpuCallExpr(string node, map<string, string> prog): string {
-    var name = nodeChild(node, 1)
-    var castType = gpuScalarCType(name)
-    if (castType != "" && nodeCount(node) == 3) {
-        return "static_cast<" + castType + ">(" + genGpuExpr(nodeChild(node, 2), prog) + ")"
-    }
-    var args = []
-    var i = 2
-    while (i < nodeCount(node)) { args.append(genGpuExpr(nodeChild(node, i), prog)); i = i + 1 }
-    if (prog.has("devicefn:" + name)) { return gpuDeviceCName(name) + "(" + args.join(", ") + ")" }
-    return name + "(" + args.join(", ") + ")"
+    var inner = gpuCloneScope(declared)
+    inner[v] = cv
+    var endVar = "_nv_end_" + cName(v)
+    var out = indent + "{ auto " + endVar + " = (" + endCode + "); for (decltype(" + endVar + ") " + cv + " = (" + startCode + "); " + cv + " " + cmp + " " + endVar + "; ++" + cv + ") {" + nl()
+    return out + genGpuBlock(nodeChild(node, 5), indent + "    ", prog, inner, pkg, pos) + indent + "} }" + nl()
 }

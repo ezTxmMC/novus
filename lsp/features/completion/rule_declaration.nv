@@ -117,8 +117,11 @@ method completionInsideComment(array<Token> comments, integer offset): bool {
     return offset < comment.end || (offset == comment.end && completionIsClosedBlock(comment) == false)
 }
 
-// The lexer keeps an unclosed block comment as a comment (and reports it as an issue): it is closed when `*/` ends it.
+// The lexer keeps an unclosed block comment as a comment (and reports it as an issue): it is closed when `*/` or `}` ends it.
 method completionIsClosedBlock(Token comment): bool {
+    if (lexingIsCBlock(comment)) {
+        return comment.text.endsWith("}")
+    }
     return comment.text.length() >= COMPLETION_BLOCK_MINIMUM && comment.text.endsWith("*/")
 }
 

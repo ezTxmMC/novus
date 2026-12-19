@@ -104,7 +104,7 @@ method genAtom(string node, map<string, string> prog, map<string, string> ctx, m
         return nv_fieldSlotCode(prog, ctx, node)
     }
     if (prog.has("clibconst:" + node)) {
-        return prog["clibconst:" + node]
+        return resolveCExternConst(node, prog)
     }
     failUnknownName(node, prog, ctx)
     return ""

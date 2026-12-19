@@ -43,7 +43,7 @@ method nativeScanDirective(string line, string headerPath, array<string> include
         }
         return
     }
-    if (rest.startsWith("define ") == false) {
+    if (rest.startsWith("define ") == false && rest.startsWith("define\t") == false) {
         return
     }
     var after = rest.substring(7, rest.length()).trim()
@@ -79,7 +79,8 @@ method nativeScanEnums(string body, string headerPath, array<NativeSymbol> symbo
         if (prevOk == false || nextOk == false) { continue }
         var open = body.indexOf("{", cursor)
         var semi = body.indexOf(";", cursor)
-        if (open < 0 || (semi >= 0 && semi < open)) { continue }
+        var paren = body.indexOf("(", cursor)
+        if (open < 0 || (semi >= 0 && semi < open) || (paren >= 0 && paren < open)) { continue }
         var close = nativeFindMatch(body, open, "{", "}")
         if (close < 0) { return }
         nativeParseEnumEntries(body.substring(open + 1, close), headerPath, symbols, seen)
@@ -110,7 +111,16 @@ method nativeScanDecls(string body, string headerPath, array<NativeSymbol> symbo
         if (ch == "{") {
             if (depth == 0) {
                 var headerHead = body.substring(start, i).trim()
-                if (headerHead.contains("extern") && headerHead.contains("\"C\"")) { start = i + 1; i = i + 1; continue }
+                if (headerHead.contains("extern") && (headerHead.contains("\"C\"") || headerHead.contains("\"C++\""))) {
+                    start = i + 1
+                    i = i + 1
+                    continue
+                }
+                if (headerHead.startsWith("namespace ") || headerHead == "namespace") {
+                    start = i + 1
+                    i = i + 1
+                    continue
+                }
                 nativeTryFunction(headerHead, headerPath, symbols, seen)
             }
             depth = depth + 1
@@ -133,8 +143,7 @@ method nativeScanDecls(string body, string headerPath, array<NativeSymbol> symbo
 
 method nativeTryFunction(string rawDecl, string headerPath, array<NativeSymbol> symbols, map<string, bool> seen) {
     var clean = nativeStripNoise(rawDecl)
-    if (clean == "" || clean.startsWith("typedef ") || clean.startsWith("using ") || clean.startsWith("enum ")) { return }
-    if (clean.startsWith("struct ") || clean.startsWith("class ") || clean.startsWith("union ") || clean.startsWith("namespace ")) { return }
+    if (clean == "" || clean.startsWith("typedef ") || clean.startsWith("using ") || clean.startsWith("namespace ") || clean.startsWith("class ")) { return }
     var open = clean.indexOf("(")
     if (open <= 1) { return }
     var close = nativeFindMatch(clean, open, "(", ")")

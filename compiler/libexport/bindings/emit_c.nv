@@ -47,11 +47,11 @@ method emitCWrapper(string sym, array<object> params, bool hasSelf, string retKi
     out.append("    jmp_buf nv_here;" + nl())
     out.append("    jmp_buf *nv_prev = nv_trap;" + nl())
     if (retKind != "void") {
-        out.append("    " + cReturnType(retKind) + " nv_out = " + cDefaultExpr(retKind) + ";" + nl())
+        out.append("    " + cReturnType(retKind) + " volatile nv_out = " + cDefaultExpr(retKind) + ";" + nl())
     }
-    out.append("    nv_export_enter(&nv_sm);" + nl())
     out.append("    nv_trap = &nv_here;" + nl())
     out.append("    if (setjmp(nv_here) == 0) {" + nl())
+    out.append("        nv_export_enter(&nv_sm);" + nl())
     out.append(callStmt)
     out.append("    } else {" + nl())
     out.append("        nv_export_capture_err();" + nl())

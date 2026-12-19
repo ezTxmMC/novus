@@ -107,11 +107,11 @@ method genQualifiedCall(string module, string fname, string node, integer from, 
         }
         return genResolvedCall(name, nargs, genArgs(node, from, prog, ctx, locals), prog)
     }
-    if (prog.has("clib:" + module)) {
-        return genNativeLibCall(module, fname, node, from, prog, ctx, locals)
-    }
     if (prog.has("hasfunc:" + name)) {
         fail("no overload of " + name + "() takes " + nargs + " argument(s)", ctx["pos"])
+    }
+    if (prog.has("clib:" + module)) {
+        return genNativeLibCall(module, fname, node, from, prog, ctx, locals)
     }
     if (prog.has("pkg:" + module)) {
         fail("module '" + module + "' has no function '" + fname + "'", ctx["pos"])
@@ -131,11 +131,8 @@ method genNativeLibCall(string module, string fname, string node, integer from, 
         while (j < total) {
             var child = nodeChild(node, j)
             var idx = j - from
-            var isMeta = (idx == 0 && (fname == "sizeof" || fname == "offsetof" || fname == "allocStruct")) ||
-                (idx == 1 && (fname == "offsetof" || fname == "field" || fname == "fieldPtr" || fname == "setField" || fname == "elemPtr")) ||
-                (idx == 2 && (fname == "field" || fname == "fieldPtr" || fname == "setField"))
             argNodes.append(child)
-            if (isMeta) {
+            if (isNativeIntrinsicMetaArg(fname, idx)) {
                 argExprs.append("")
             } else {
                 argExprs.append(genExpr(child, prog, ctx, locals))

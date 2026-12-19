@@ -87,10 +87,13 @@ method addDeclsFor(array<string> decls, string dir, string root, string qualifie
             if (resolvedDir != "") {
                 resolvedDir = path.absolute(resolvedDir)
                 var header = sexpUnescape(nodeChild(d, 2))
-                if (header.startsWith("<") == false && path.isAbsolute(header) == false) {
-                    var candidate = path.join(resolvedDir, header)
+                if (header.startsWith("<") == false) {
+                    var candidate = header
+                    if (path.isAbsolute(header) == false) {
+                        candidate = path.join(resolvedDir, header)
+                    }
                     if (os.isFile(candidate)) {
-                        loaded["file:" + candidate] = "1"
+                        loaded[path.absolute(candidate)] = "1"
                     }
                 }
             }

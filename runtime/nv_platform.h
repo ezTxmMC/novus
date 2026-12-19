@@ -33,6 +33,7 @@
 #include <setjmp.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -102,6 +103,7 @@
 #define NV_NORETURN __attribute__((noreturn))
 #define NV_LIKELY(x) __builtin_expect(!!(x), 1)
 #define NV_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#define NV_RESTRICT __restrict__
 #define NV_COMPILER_BARRIER() __asm__ __volatile__("" ::: "memory")
 #elif defined(_MSC_VER)
 #define NV_UNUSED
@@ -110,6 +112,7 @@
 #define NV_NORETURN __declspec(noreturn)
 #define NV_LIKELY(x) (x)
 #define NV_UNLIKELY(x) (x)
+#define NV_RESTRICT __restrict
 #define NV_COMPILER_BARRIER() ((void)0)
 #else
 #define NV_UNUSED
@@ -118,6 +121,7 @@
 #define NV_NORETURN
 #define NV_LIKELY(x) (x)
 #define NV_UNLIKELY(x) (x)
+#define NV_RESTRICT
 #define NV_COMPILER_BARRIER() ((void)0)
 #endif
 

@@ -44,6 +44,8 @@ define class CembedScope {
     array<CembedInclude> includes
     array<CembedSymbol> locals
     array<NativeSymbol> headerSymbols
+    map<string, CembedSymbol> localMap
+    map<string, NativeSymbol> headerMap
     map<string, array<CembedSymbol>> structMembers
     map<string, string> varTypes
 
@@ -54,23 +56,30 @@ define class CembedScope {
         this.includes = []
         this.locals = []
         this.headerSymbols = []
+        this.localMap = {}
+        this.headerMap = {}
         this.structMembers = {}
         this.varTypes = {}
     }
 
-    method findLocal(string name): CembedSymbol {
-        var i = this.locals.length() - 1
-        while (i >= 0) {
-            if (this.locals[i].name == name) { return this.locals[i] }
-            i = i - 1
+    method buildIndexes() {
+        for (sym in this.locals) {
+            this.localMap[sym.name] = sym
         }
+        for (hsym in this.headerSymbols) {
+            if (this.headerMap.has(hsym.name) == false) {
+                this.headerMap[hsym.name] = hsym
+            }
+        }
+    }
+
+    method findLocal(string name): CembedSymbol {
+        if (this.localMap.has(name)) { return this.localMap[name] }
         return nothing()
     }
 
     method findHeaderSymbol(string name): NativeSymbol {
-        for (sym in this.headerSymbols) {
-            if (sym.name == name) { return sym }
-        }
+        if (this.headerMap.has(name)) { return this.headerMap[name] }
         return nothing()
     }
 
@@ -100,6 +109,7 @@ method cembedCollectScope(FileContext context, CembedBlock target): CembedScope 
     }
     cembedScanBlockSymbols(target, scope, rawHeaders)
     scope.headerSymbols = nativeSymbolsForHeaders(rawHeaders, sourcePath, searchDirs)
+    scope.buildIndexes()
     return scope
 }
 

@@ -110,9 +110,6 @@ method buildNativePlan(string code, map<string, string> options, string defaultC
             extraCflags.append("-Wno-c99-designator")
         }
     }
-    if (meta["hipkernel"] && isHipCompiler(compiler)) {
-        extraCflags.append("-x hip")
-    }
     for (inc in meta["includes"]) {
         extraCflags.append("-I" + os.shellQuote(inc))
     }
@@ -126,10 +123,12 @@ method buildNativePlan(string code, map<string, string> options, string defaultC
         }
     }
     for (lib in meta["links"]) {
-        if (lib.startsWith("-") || lib.endsWith(".a") || lib.endsWith(".so") || lib.endsWith(".dylib") || lib.endsWith(".lib")) {
+        if (lib.startsWith("-")) {
+            extraLdflags.append(lib)
+        } else if (lib.endsWith(".a") || lib.endsWith(".so") || lib.contains(".so.") || lib.endsWith(".dylib") || lib.endsWith(".lib") || lib.endsWith(".dll")) {
             extraLdflags.append(os.shellQuote(lib))
         } else {
-            extraLdflags.append("-l" + lib)
+            extraLdflags.append("-l" + os.shellQuote(lib))
         }
     }
     for (lf in meta["ldflags"]) {

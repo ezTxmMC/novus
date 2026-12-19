@@ -60,11 +60,16 @@ method hoverNativeMember(FileContext context, string alias, Token token): HoverI
     if (isNone(sym)) {
         return nothing()
     }
+    var imp = nativeImportNamed(context.syntax, alias)
+    var fence = "c"
+    if (isSome(imp) && imp.lang == "cpp") {
+        fence = "cpp"
+    }
     var sourceNote = "Native `" + alias + "` symbol."
     if (sym.headerPath != "") {
         sourceNote = "Native `" + alias + "` symbol from `" + hoverBaseName(sym.headerPath) + "`."
     }
-    return HoverInfo("```c\n" + sym.signature + "\n```\n\n" + sourceNote, token.span())
+    return HoverInfo("```" + fence + "\n" + sym.signature + "\n```\n\n" + sourceNote, token.span())
 }
 
 method hoverNativeSignatures(FileContext context, string alias, string name): array<SignatureInfo> {

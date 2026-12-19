@@ -199,7 +199,9 @@ method splitRuntimePreamble(string code): map<string, string> {
     for (line in lines) {
         var trimmed = line.trim()
         if (trimmed.startsWith("#")) {
-            declLines.append(line)
+            if (skipFn == false && skipVar == false) {
+                declLines.append(line)
+            }
             implLines.append(line)
             continue
         }
@@ -309,10 +311,12 @@ method ensurePrecompiledRuntime(string preamble, string directory, map<string, s
         os.remove(tmpC)
         return {"ok": "0"}
     }
-    if (os.rename(tmpHdr, hdr) == false && os.isFile(hdr) == false) {
-        os.remove(tmpHdr)
-        os.remove(tmpC)
-        return {"ok": "0"}
+    if (os.isFile(hdr) == false) {
+        if (os.rename(tmpHdr, hdr) == false && os.isFile(hdr) == false) {
+            os.remove(tmpHdr)
+            os.remove(tmpC)
+            return {"ok": "0"}
+        }
     }
     os.remove(tmpHdr)
     var nullOut = "/dev/null"

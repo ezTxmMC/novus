@@ -49,32 +49,37 @@ method nativeSkipQuoted(string text, integer from): integer {
 
 method nativeStripComments(string text): string {
     var parts = []
+    var chunkStart = 0
     var i = 0
     var total = text.length()
     while (i < total) {
         var ch = text.charAt(i)
         if (ch == "\"" || ch == "'") {
-            var end = nativeSkipQuoted(text, i)
-            parts.append(text.substring(i, end))
-            i = end
+            i = nativeSkipQuoted(text, i)
             continue
         }
         if (ch == "/" && i + 1 < total && text.charAt(i + 1) == "/") {
+            if (i > chunkStart) { parts.append(text.substring(chunkStart, i)) }
             var nlAt = text.indexOf("\n", i + 2)
             if (nlAt < 0) { return parts.join("") }
             parts.append("\n")
             i = nlAt + 1
+            chunkStart = i
             continue
         }
         if (ch == "/" && i + 1 < total && text.charAt(i + 1) == "*") {
+            if (i > chunkStart) { parts.append(text.substring(chunkStart, i)) }
             var close = text.indexOf("*/", i + 2)
             if (close < 0) { return parts.join("") }
             parts.append(" ")
             i = close + 2
+            chunkStart = i
             continue
         }
-        parts.append(ch)
         i = i + 1
+    }
+    if (chunkStart < total) {
+        parts.append(text.substring(chunkStart, total))
     }
     return parts.join("")
 }
@@ -100,22 +105,27 @@ method nativeFindMatch(string text, integer openAt, string openCh, string closeC
 }
 
 method nativeCompactSpaces(string text): string {
-    var cleaned = text.replace("\t", " ").replace("\r", " ").replace("\n", " ")
     var out = []
-    var prevSpace = true
+    var total = text.length()
     var i = 0
-    while (i < cleaned.length()) {
-        var ch = cleaned.charAt(i)
-        if (ch == " ") {
-            if (prevSpace == false) { out.append(" "); prevSpace = true }
+    var needSpace = false
+    while (i < total) {
+        var ch = text.charAt(i)
+        if (ch == " " || ch == "\t" || ch == "\r" || ch == "\n") {
             i = i + 1
             continue
         }
-        out.append(ch)
-        prevSpace = false
-        i = i + 1
+        if (needSpace) { out.append(" ") }
+        var start = i
+        while (i < total) {
+            var cur = text.charAt(i)
+            if (cur == " " || cur == "\t" || cur == "\r" || cur == "\n") { break }
+            i = i + 1
+        }
+        out.append(text.substring(start, i))
+        needSpace = true
     }
-    return out.join("").trim()
+    return out.join("")
 }
 
 method nativeStripAttrCalls(string text, string marker): string {
@@ -123,18 +133,36 @@ method nativeStripAttrCalls(string text, string marker): string {
     var guard = 0
     while (out.contains(marker) && guard < 24) {
         var idx = out.indexOf(marker)
-        var open = out.indexOf("(", idx + marker.length())
-        if (open < 0) { break }
-        var close = nativeFindMatch(out, open, "(", ")")
-        if (close < 0) { break }
-        out = out.substring(0, idx) + " " + out.substring(close + 1, out.length())
+        var tokStart = idx
+        while (tokStart > 0 && nativeIsWordChar(out.charAt(tokStart - 1))) {
+            tokStart = tokStart - 1
+        }
+        var tokEnd = idx + marker.length()
+        while (tokEnd < out.length() && nativeIsWordChar(out.charAt(tokEnd))) {
+            tokEnd = tokEnd + 1
+        }
+        var scan = tokEnd
+        while (scan < out.length() && (out.charAt(scan) == " " || out.charAt(scan) == "\t" || out.charAt(scan) == "\n")) {
+            scan = scan + 1
+        }
+        if (scan < out.length() && out.charAt(scan) == "(") {
+            var close = nativeFindMatch(out, scan, "(", ")")
+            if (close < 0) { break }
+            out = out.substring(0, tokStart) + " " + out.substring(close + 1, out.length())
+            guard = guard + 1
+            continue
+        }
+        out = out.substring(0, tokStart) + " " + out.substring(tokEnd, out.length())
         guard = guard + 1
     }
     return out
 }
 
 method nativeStripNoise(string raw): string {
-    var text = nativeStripAttrCalls(nativeStripAttrCalls(nativeStripAttrCalls(nativeStripAttrCalls(raw, "__attribute__"), "__declspec"), "DEPRECATED"), "__DEPRECATED")
+    var text = nativeCompactSpaces(raw)
+    text = nativeStripAttrCalls(text, "__attribute__")
+    text = nativeStripAttrCalls(text, "__declspec")
+    text = nativeStripAttrCalls(text, "DEPRECATED")
     for (marker in NATIVE_API_MARKERS) {
         text = text.replace(marker, " ")
     }

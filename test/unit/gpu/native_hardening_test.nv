@@ -1,0 +1,141 @@
+package main
+
+import ffi
+import math
+import os
+import path
+import test
+
+// Regression tests for native FFI safety/math, struct intrinsics, local-header cache
+// invalidation, modular runtime, mixed extern c + C++17, and @Kernel/@Device codegen.
+
+method hardNovuscBin(): string {
+    var envBin = os.env("NOVUSC")
+    if (envBin != "" && os.isFile(envBin)) { return envBin }
+    var ext = ""
+    if (os.platform() == "windows") { ext = ".exe" }
+    var local = path.join(os.cwd(), "build", "novusc" + ext)
+    if (os.isFile(local)) { return local }
+    return "novusc" + ext
+}
+
+method testFp8E4m3HighRangeAndSafetyBounds() {
+    test.assertEqual(ffi.fp8e4m3FromFloat(256.0), 0x78, "fp8 256.0 == 0x78")
+    test.assertEqual(ffi.fp8e4m3FromFloat(320.0), 0x7a, "fp8 320.0 == 0x7a")
+    test.assertEqual(ffi.fp8e4m3FromFloat(448.0), 0x7e, "fp8 448.0 == 0x7e")
+    test.assertEqual(ffi.fp8e4m3FromFloat(600.0), 0x7e, "fp8 overflow saturates to 448")
+    test.assertNear(ffi.fp8e4m3ToFloat(0x78), 256.0, 0.001, "fp8 decode 256.0")
+    test.assertNear(ffi.fp8e4m3ToFloat(0x7a), 320.0, 0.001, "fp8 decode 320.0")
+    test.assertNear(ffi.fp8e4m3ToFloat(0x01), 0.001953125, 0.00001, "fp8 subnormal min")
+    test.assertTrue(math.isNan(ffi.fp8e4m3ToFloat(0x7f)), "fp8 0x7f is NaN")
+
+    var arr = ffi.float32Array(3)
+    defer { arr.free() }
+    arr.set(0, 1.0)
+    arr.set(1, ffi.float32FromBits(0x7fc00000))
+    arr.set(2, 1.0)
+    test.assertFalse(arr.allFinite(), "allFinite detects NaN")
+    test.assertTrue(math.isNan(arr.maxAbsDiff(1.0)), "maxAbsDiff propagates NaN")
+
+    var trapped = 0
+    try { arr.fromArray([1.0, 2.0, 3.0, 4.0]) } catch { trapped = trapped + 1 }
+    try { arr.get(9) } catch { trapped = trapped + 1 }
+    try { ffi.float32Array(-2) } catch { trapped = trapped + 1 }
+    try { ffi.free("immutable") } catch { trapped = trapped + 1 }
+    var buf = ffi.buffer(3)
+    defer { buf.free() }
+    try { buf.writeBytes("toolong") } catch { trapped = trapped + 1 }
+    test.assertEqual(trapped, 5, "all 5 FFI safety guards trap cleanly")
+}
+
+method testStructCharSetFieldEvalOrderAndMixedExtern() {
+    var bin = hardNovuscBin()
+    var dir = test.tempDir("nv-hard-struct")
+    var hdr = "#pragma once\n#include <stdint.h>\n" +
+        "typedef struct { char name[12]; int32_t vals[2]; } Rec;\n" +
+        "static inline int32_t sum_two(const int32_t *p) { return p[0] + p[1]; }\n"
+    os.writeFile(path.join(dir, "rec.h"), hdr)
+    var prog = "import ffi\nimport c \"rec.h\" as rc\nimport cpp \"<cmath>\" as cm namespace \"std\"\n" +
+        "extern c rc { method sumTwo(pointer p): integer native \"sum_two\" }\n" +
+        "extern cpp cm { method hypot(float a, float b): float; method abs(int32 x): int32 }\n" +
+        "var trace = []\n" +
+        "method getPtr(integer p): integer { trace.append(\"P\"); return p }\n" +
+        "method getVal(): integer { trace.append(\"V\"); return 42 }\n" +
+        "method main() {\n" +
+        "    var arr = rc.allocStruct(\"Rec\", 2)\n    defer { ffi.free(arr) }\n" +
+        "    var p1 = rc.elemPtr(arr, \"Rec\", 1)\n    var p0 = rc.elemPtr(p1, \"Rec\", -1)\n" +
+        "    rc.setField(p0, \"Rec\", \"name\", \"novus-gpu-ok\")\n" +
+        "    rc.setField(getPtr(p0), \"Rec\", \"vals[0]\", getVal())\n" +
+        "    rc.setField(p0, \"Rec\", \"vals[1]\", 8)\n" +
+        "    var vp = rc.fieldPtr(p0, \"Rec\", \"vals\")\n" +
+        "    var nullTrapped = false\n    try { rc.field(ffi.NULL, \"Rec\", \"vals[0]\") } catch { nullTrapped = true }\n" +
+        "    println rc.field(p0, \"Rec\", \"name\") + \"|\" + trace.join(\"\") + \"|\" + rc.sumTwo(vp) + \"|\" + nullTrapped + \"|\" + cm.abs(-7) + \"|\" + cm.hypot(3.0, 4.0)\n}\n"
+    var src = path.join(dir, "main.nv")
+    os.writeFile(src, prog)
+    var res = os.spawn(bin, ["run", src])
+    test.assertEqual(res["code"], 0, "mixed extern c + C++17 + struct intrinsics exits 0")
+    test.assertStartsWith(("" + res["stdout"]).trim(), "novus-gpu-o|PV|50|true|7|5.0", "char[N] setField, PV eval order, extern c/cpp overloads, null trap")
+}
+
+method testLocalHeaderCacheInvalidationAndTempCFileSafety() {
+    var bin = hardNovuscBin()
+    var dir = test.tempDir("nv-hard-cache")
+    var hdr = path.join(dir, "val.h")
+    var src = path.join(dir, "app.nv")
+    var userC = path.join(dir, "app.c")
+    os.writeFile(userC, "/* user file must survive build */\n")
+    os.writeFile(hdr, "#pragma once\nstatic inline int get_v(void) { return 100; }\n")
+    os.writeFile(src, "import c \"val.h\" as vh\nprintln vh.get_v()\n")
+
+    var r1 = os.spawn(bin, ["run", src])
+    test.assertEqual(r1["code"], 0, "first run exits 0")
+    test.assertEqual(("" + r1["stdout"]).trim(), "100", "first header value")
+
+    os.writeFile(hdr, "#pragma once\nstatic inline int get_v(void) { return 200; }\n")
+    var r2 = os.spawn(bin, ["run", src])
+    test.assertEqual(r2["code"], 0, "second run after header edit exits 0")
+    test.assertEqual(("" + r2["stdout"]).trim(), "200", "cache invalidated on same-size header edit")
+
+    var outBin = path.join(dir, "app")
+    if (os.platform() == "windows") { outBin = outBin + ".exe" }
+    var bld = os.spawn(bin, ["build", src, "-o", outBin])
+    test.assertEqual(bld["code"], 0, "build exits 0")
+    test.assertTrue(os.isFile(userC), "existing app.c next to app.nv is NOT deleted")
+    test.assertContains(os.readFile(userC), "user file must survive", "existing app.c content intact")
+
+    var emitted = path.join(dir, "emitted.cpp")
+    var em = os.spawn(bin, ["emit", src, "-o", emitted])
+    test.assertEqual(em["code"], 0, "emit exits 0")
+    var code = os.readFile(emitted)
+    test.assertContains(code, "#define NV_MODULAR_RT 1", "native import uses modular runtime")
+    test.assertTrue(code.length() < 450000, "modular runtime stays compact (< 450 KB)")
+}
+
+method testGpuForwardDeviceFp32LiteralsAndConstRestrict() {
+    var bin = hardNovuscBin()
+    var dir = test.tempDir("nv-hard-gpu")
+    var src = path.join(dir, "k.nv")
+    var outC = path.join(dir, "k.cpp")
+    var prog = "import ffi\nimport gpu\nimport math\n" +
+        "@Kernel method runKern(constPtr<float32> inp, ptr<float32> out, int32 n) {\n" +
+        "    var dyn = gpu.dynamicSharedFloat32()\n" +
+        "    var class = gpu.globalIdX()\n" +
+        "    if (class < n) {\n" +
+        "        var acc = 0.0\n" +
+        "        for (k in 0..4) { acc = acc + belowFn(inp[class], 0.5) }\n" +
+        "        out[class] = math.min(acc, 10.0) + dyn[0]\n" +
+        "    }\n}\n" +
+        "@Device method belowFn(float32 x, float32 s): float32 { return x * s + 1.0 }\n" +
+        "method main() {\n    var p = ffi.NULL\n    gpu.launchStream(runKern, 1, 64, 256, p, p, p, 64)\n}\n"
+    os.writeFile(src, prog)
+    var em = os.spawn(bin, ["emit", src, "-o", outC])
+    test.assertEqual(em["code"], 0, "emit forward @Device + FP32 literals exits 0")
+    var code = os.readFile(outC)
+    test.assertContains(code, "const float * __restrict__ nv_u_inp", "constPtr emits const T * __restrict__")
+    test.assertContains(code, "float * __restrict__ nv_u_out", "ptr emits T * __restrict__")
+    test.assertContains(code, "extern __shared__ float nv_u_dyn[];", "dynamicShared emits extern __shared__")
+    test.assertContains(code, "auto nv_u_class =", "C++ keyword local safely prefixed")
+    test.assertContains(code, "0.5f", "GPU float literal uses FP32 f-suffix")
+    test.assertContains(code, "nv_gpu_min(", "GPU math.min uses overloaded helper")
+    test.assertTrue(code.indexOf("__device__ static float nv_dev_belowFn(") < code.indexOf(") {\n    extern __shared__"), "forward @Device prototype precedes @Kernel body")
+}

@@ -54,11 +54,27 @@ method fp8e4m3ToFloat(integer bits): float native "nv_ffi_fp8e4m3_to_f32"
 method fp8e4m3ToFloat32(integer srcPtr, integer dstPtr, integer count) native "nv_ffi_fp8e4m3_to_f32_arr"
 method float32ToFp8e4m3(integer srcPtr, integer dstPtr, integer count) native "nv_ffi_f32_to_fp8e4m3_arr"
 method loadFloat32Array(integer dstPtr, array<float> values): integer native "nv_ffi_load_f32_arr"
+method loadFloat32ArrayBounded(integer dstPtr, integer maxCount, array<float> values): integer native "nv_ffi_load_f32_arr_n"
 method dumpFloat32Array(integer srcPtr, integer count): array<float> native "nv_ffi_dump_f32_arr"
 
 method readString(integer ptr): string native "nv_ffi_read_cstr"
 method readBytes(integer ptr, integer byteCount): string native "nv_ffi_read_bytes"
 method writeBytes(integer ptr, string data): integer native "nv_ffi_write_bytes"
+method writeBytesBounded(integer ptr, integer maxBytes, string data): integer native "nv_ffi_write_bytes_n"
+method ffiTrap(string message) native "nv_ffi_trap"
+
+method checkFfiBounds(integer index, integer count, string op) {
+    if (index < 0 || index >= count) {
+        ffiTrap("${op}: index ${index} out of bounds for length ${count}")
+    }
+}
+
+method checkFfiCount(integer count, string op): integer {
+    if (count < 0) {
+        ffiTrap("${op}: negative length ${count}")
+    }
+    return count
+}
 
 method isNull(integer ptr): bool {
     return ptr == 0
@@ -160,11 +176,22 @@ define class FfiUint8Array {
     method ptr(): integer { return this.raw }
     method length(): integer { return this.count }
     method byteLength(): integer { return this.count }
-    method get(integer index): integer { return readUint8(this.raw, index) }
-    method set(integer index, integer value) { writeUint8(this.raw, index, value) }
+    method get(integer index): integer {
+        checkFfiBounds(index, this.count, "FfiUint8Array.get")
+        return readUint8(this.raw, index)
+    }
+    method set(integer index, integer value) {
+        checkFfiBounds(index, this.count, "FfiUint8Array.set")
+        writeUint8(this.raw, index, value)
+    }
     method fill(integer value) { fillUint8(this.raw, this.count, value) }
     method zero() { memset(this.raw, 0, this.count) }
-    method toFloat32Fp8(FfiFloat32Array dst) { fp8e4m3ToFloat32(this.raw, dst.ptr(), this.count) }
+    method toFloat32Fp8(FfiFloat32Array dst) {
+        if (dst.length() < this.count) {
+            ffiTrap("FfiUint8Array.toFloat32Fp8: destination length ${dst.length()} < ${this.count}")
+        }
+        fp8e4m3ToFloat32(this.raw, dst.ptr(), this.count)
+    }
     method free() { if (this.raw != 0) { free(this.raw); this.raw = 0; this.count = 0 } }
 }
 
@@ -175,11 +202,22 @@ define class FfiUint16Array {
     method ptr(): integer { return this.raw }
     method length(): integer { return this.count }
     method byteLength(): integer { return this.count * 2 }
-    method get(integer index): integer { return readUint16(this.raw, index) }
-    method set(integer index, integer value) { writeUint16(this.raw, index, value) }
+    method get(integer index): integer {
+        checkFfiBounds(index, this.count, "FfiUint16Array.get")
+        return readUint16(this.raw, index)
+    }
+    method set(integer index, integer value) {
+        checkFfiBounds(index, this.count, "FfiUint16Array.set")
+        writeUint16(this.raw, index, value)
+    }
     method fill(integer value) { fillUint16(this.raw, this.count, value) }
     method zero() { memset(this.raw, 0, this.count * 2) }
-    method toFloat32Bf16(FfiFloat32Array dst) { bf16ToFloat32(this.raw, dst.ptr(), this.count) }
+    method toFloat32Bf16(FfiFloat32Array dst) {
+        if (dst.length() < this.count) {
+            ffiTrap("FfiUint16Array.toFloat32Bf16: destination length ${dst.length()} < ${this.count}")
+        }
+        bf16ToFloat32(this.raw, dst.ptr(), this.count)
+    }
     method free() { if (this.raw != 0) { free(this.raw); this.raw = 0; this.count = 0 } }
 }
 
@@ -190,8 +228,14 @@ define class FfiInt32Array {
     method ptr(): integer { return this.raw }
     method length(): integer { return this.count }
     method byteLength(): integer { return this.count * 4 }
-    method get(integer index): integer { return readInt32(this.raw, index) }
-    method set(integer index, integer value) { writeInt32(this.raw, index, value) }
+    method get(integer index): integer {
+        checkFfiBounds(index, this.count, "FfiInt32Array.get")
+        return readInt32(this.raw, index)
+    }
+    method set(integer index, integer value) {
+        checkFfiBounds(index, this.count, "FfiInt32Array.set")
+        writeInt32(this.raw, index, value)
+    }
     method fill(integer value) { fillInt32(this.raw, this.count, value) }
     method zero() { memset(this.raw, 0, this.count * 4) }
     method free() {
@@ -206,14 +250,20 @@ define class FfiFloat32Array {
     method ptr(): integer { return this.raw }
     method length(): integer { return this.count }
     method byteLength(): integer { return this.count * 4 }
-    method get(integer index): float { return readFloat32(this.raw, index) }
-    method set(integer index, float value) { writeFloat32(this.raw, index, value) }
+    method get(integer index): float {
+        checkFfiBounds(index, this.count, "FfiFloat32Array.get")
+        return readFloat32(this.raw, index)
+    }
+    method set(integer index, float value) {
+        checkFfiBounds(index, this.count, "FfiFloat32Array.set")
+        writeFloat32(this.raw, index, value)
+    }
     method fill(float value) { fillFloat32(this.raw, this.count, value) }
     method zero() { memset(this.raw, 0, this.count * 4) }
     method allFinite(): bool { return allFiniteFloat32(this.raw, this.count) }
     method maxAbsDiff(float expected): float { return maxAbsDiffFloat32(this.raw, this.count, expected) }
     method allEqual(float expected): bool { return allEqualFloat32(this.raw, this.count, expected) }
-    method fromArray(array<float> values): integer { return loadFloat32Array(this.raw, values) }
+    method fromArray(array<float> values): integer { return loadFloat32ArrayBounded(this.raw, this.count, values) }
     method toArray(): array<float> { return dumpFloat32Array(this.raw, this.count) }
     method free() {
         if (this.raw != 0) { free(this.raw); this.raw = 0; this.count = 0 }
@@ -227,8 +277,14 @@ define class FfiFloat64Array {
     method ptr(): integer { return this.raw }
     method length(): integer { return this.count }
     method byteLength(): integer { return this.count * 8 }
-    method get(integer index): float { return readFloat64(this.raw, index) }
-    method set(integer index, float value) { writeFloat64(this.raw, index, value) }
+    method get(integer index): float {
+        checkFfiBounds(index, this.count, "FfiFloat64Array.get")
+        return readFloat64(this.raw, index)
+    }
+    method set(integer index, float value) {
+        checkFfiBounds(index, this.count, "FfiFloat64Array.set")
+        writeFloat64(this.raw, index, value)
+    }
     method fill(float value) { fillFloat64(this.raw, this.count, value) }
     method zero() { memset(this.raw, 0, this.count * 8) }
     method free() {
@@ -246,7 +302,7 @@ define class FfiBuffer {
     method zero() { memset(this.raw, 0, this.size) }
     method readString(): string { return readString(this.raw) }
     method readBytes(): string { return readBytes(this.raw, this.size) }
-    method writeBytes(string data): integer { return writeBytes(this.raw, data) }
+    method writeBytes(string data): integer { return writeBytesBounded(this.raw, this.size, data) }
     method free() {
         if (this.raw != 0) { free(this.raw); this.raw = 0; this.size = 0 }
     }
@@ -277,11 +333,13 @@ method uint64Box(integer initial): FfiUint64Box {
 }
 
 method uint8Array(integer count): FfiUint8Array {
-    return FfiUint8Array(calloc(count, 1), count)
+    var n = checkFfiCount(count, "ffi.uint8Array")
+    return FfiUint8Array(calloc(n, 1), n)
 }
 
 method uint16Array(integer count): FfiUint16Array {
-    return FfiUint16Array(calloc(count, 2), count)
+    var n = checkFfiCount(count, "ffi.uint16Array")
+    return FfiUint16Array(calloc(n, 2), n)
 }
 
 method int32Box(integer initial): FfiInt32Box {
@@ -313,19 +371,23 @@ method ptrBox(): FfiPtrBox {
 }
 
 method int32Array(integer count): FfiInt32Array {
-    return FfiInt32Array(calloc(count, 4), count)
+    var n = checkFfiCount(count, "ffi.int32Array")
+    return FfiInt32Array(calloc(n, 4), n)
 }
 
 method float32Array(integer count): FfiFloat32Array {
-    return FfiFloat32Array(calloc(count, 4), count)
+    var n = checkFfiCount(count, "ffi.float32Array")
+    return FfiFloat32Array(calloc(n, 4), n)
 }
 
 method float64Array(integer count): FfiFloat64Array {
-    return FfiFloat64Array(calloc(count, 8), count)
+    var n = checkFfiCount(count, "ffi.float64Array")
+    return FfiFloat64Array(calloc(n, 8), n)
 }
 
 method buffer(integer byteCount): FfiBuffer {
-    return FfiBuffer(calloc(byteCount + 1, 1), byteCount)
+    var n = checkFfiCount(byteCount, "ffi.buffer")
+    return FfiBuffer(calloc(n + 1, 1), n)
 }
 
 method fromBytes(string data): FfiBuffer {

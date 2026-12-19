@@ -44,8 +44,8 @@ define class NovuscRunner {
             this.skip(result, "the shadow copy of the project could not be written")
             return
         }
+        defer { tree.cleanup() }
         this.checkIn(request, tree.entryFile, tree.directory, result)
-        tree.cleanup()
         this.noteSkippedOverlays(tree, result)
     }
 

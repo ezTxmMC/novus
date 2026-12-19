@@ -91,6 +91,13 @@ define class SemtokNames {
         if (semtokIsNone(type) == false) {
             return type
         }
+        for (fnSym in this.resolver.index.functionsNamed(token.text)) {
+            for (anno in fnSym.decl.annotations) {
+                if (anno.name == "Kernel" || anno.name == "kernel") {
+                    return semtokSymbolSpan(token.span(), fnSym)
+                }
+            }
+        }
         return this.qualifierOrPrimitive(stream, index)
     }
 

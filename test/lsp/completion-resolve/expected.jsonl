@@ -1,4 +1,4 @@
-{"id":1,"jsonrpc":"2.0","result":{"capabilities":"@CAPABILITIES@","serverInfo":{"name":"novus-lsp","version":"0.1.0-beta.2"}}}
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":"@CAPABILITIES@","serverInfo":{"name":"novus-lsp","version":"0.1.0-beta.3"}}}
 {"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"diagnostics":[],"uri":"@ROOTURI@/main.nv","version":1}}
 {"id":2,"jsonrpc":"2.0","result":{"data":"@ROOTURI@/main.nv|Function|@ROOT@/deps/github.com/acme/geo@v1.0.0/lib.nv|40","detail":"import \"github.com/acme/geo\"","documentation":{"kind":"markdown","value":"```novus\nmethod distance(float first, float second): float\n```\n\nDistance between two numbers."},"kind":3,"label":"distance"}}
 {"id":3,"jsonrpc":"2.0","result":{"data":"@ROOTURI@/main.nv|Class|@ROOT@/deps/github.com/acme/geo@v1.0.0/lib.nv|152","detail":"define class Point","documentation":{"kind":"markdown","value":"```novus\ndefine class Point\n```\n\nA point of the plane."},"kind":7,"label":"Point","labelDetails":{"description":"github.com/acme/geo"},"sortText":"73_point"}}

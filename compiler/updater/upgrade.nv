@@ -16,7 +16,7 @@ method printUpgradeUsage() {
     println ""
     println "options:"
     println "  --check           check whether a newer release is available without installing"
-    println "  --version <tag>   install a specific release tag (e.g. v0.1.0-pre.alpha.12)"
+    println "  --version <tag>   install a specific release tag (e.g. v0.1.0-pre.alpha.13)"
     println "  --from-source     clone and bootstrap novusc + novus-lsp from git source"
     println "  --ref <branch>    git branch or tag to use with --from-source (default: master)"
     println "  --dir <path>      target bin directory (default: directory of current novusc)"

@@ -27,7 +27,7 @@ icon "assets/icon.png"                    // optional: native window & installer
 identifier "com.example.app"              // optional: reverse-DNS bundle identifier
 author "Your Name"                        // optional: app author / publisher
 description "Short app description"       // optional: installer package description
-novus "0.1.0-pre.alpha.12"                // minimum compiler version
+novus "0.1.0-pre.alpha.13"                // minimum compiler version
 
 // Optional native C/C++/HIP build configuration
 cc "hipcc"                                // override C/C++ compiler

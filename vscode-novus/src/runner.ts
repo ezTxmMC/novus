@@ -9,9 +9,11 @@ export type ProjectCommand = 'test' | 'lint' | 'init' | 'deps' | 'update' | 'cac
 const NV_ONLY_MODES = new Set<FileMode>(['test', 'watch', 'fmt']);
 const NVH_ONLY_MODES = new Set<FileMode>(['runWindow', 'buildWindow']);
 
+const terminalCwds = new WeakMap<vscode.Terminal, string>();
+
 export function shellQuote(value: string): string {
   if (/^[\w./\\:-]+$/.test(value)) return value;
-  if (process.platform === 'win32') return `"${value.replace(/"/g, '\\"')}"`;
+  if (process.platform === 'win32') return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
@@ -37,7 +39,15 @@ export async function resolveVerifiedCompiler(document?: vscode.TextDocument): P
 
 export function novusTerminal(cwd: string, name = 'Novus'): vscode.Terminal {
   const existing = vscode.window.terminals.find(terminal => terminal.name === name);
-  const terminal = existing ?? vscode.window.createTerminal({ name, cwd });
+  if (existing && terminalCwds.get(existing) === cwd) {
+    existing.show(true);
+    return existing;
+  }
+  if (existing) {
+    existing.dispose();
+  }
+  const terminal = vscode.window.createTerminal({ name, cwd });
+  terminalCwds.set(terminal, cwd);
   terminal.show(true);
   return terminal;
 }

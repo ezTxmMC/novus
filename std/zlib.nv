@@ -21,6 +21,7 @@ method gzipCompress(string data): string native "nv_zlib_gzip_compress"
 method gzipDecompress(string data, integer limit): string native "nv_zlib_gzip_decompress"
 
 method failed(): bool native "nv_zlib_failed"
+method clearError() native "nv_zlib_clear_error"
 
 // Decompression without an output limit.
 method inflate(string data): string {

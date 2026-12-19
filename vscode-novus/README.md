@@ -39,8 +39,10 @@ snippets comes from `novus-lsp`. Other editors (Neovim, Helix, JetBrains, ...) n
   (`project`, `version`, `main`, `lib`, `output`, `novus`, `mode`, `title`, `width`, `height`, `icon`, `identifier`,
   `author`, `description`, `cc`, `link`, `include`, `libpath`, `cflag`, `ldflag`, `pkgconfig`, `require`, `replace`),
   methods (with or without parameter parens), `define class|enum|interface|abstract|annotation`, `based`, constructors,
-  annotations, accessors (`: get, set`), generics (`array<T>`, `map<K, array<V>>`, `object`), hex literals (`0xFF`),
-  string interpolation (`${…}`), cascades (`..`), ranges (`0..n`, `0..=n`), compound assignments (`+=`..`%=`),
+  annotations, accessors (`: get, set`), generics (`array<T>`, `map<K, array<V>>`, `object`), GPU/FFI primitive types
+  (`float32`/`f32`, `float64`/`f64`, `int32`/`i32`, `int64`/`i64`, `uint8`/`u8`..`uint64`/`u64`, `bf16`, `fp16`, `fp8`,
+  `ptr<T>`, `constPtr<T>`, `@Kernel`, `@Device`), hex/binary/octal/scientific numeric literals (`0xFF`, `0b1010`, `0o755`,
+  `1.5e-3`), string interpolation (`${…}`), cascades (`..`), ranges (`0..n`, `0..=n`), compound assignments (`+=`..`%=`),
   null-safety (`null`, `??`, `?.`, `?.[i]`, `?:`), error handling (`try`/`catch`/`throw`, `defer`), bitwise operators
   (`<<`, `>>`, `&`, `|`, `^`) and embedded `c { ... }` / `cpp { ... }` blocks.
 - **Semantic highlighting** – classes, enums, interfaces, methods, fields, parameters, locals and modules
@@ -115,9 +117,9 @@ The full list with every `novus.pureline.*` key is on the documentation site, pa
 Novus is self-hosting: `novusc`, written in Novus, compiles Novus (and itself) to C/C++ and supports standalone native
 binaries, Rust/Java/C shared libraries (`novusc lib`), native C/C++/HIP interop (`import c`/`import cpp`, `extern`, `cpp {}`),
 and fast cached scripting (`#!/usr/bin/env novusc`, top-level statements without `method main`, `novusc script.nv`, and
-`novusc -e '<code>'`). It includes 36 standard library modules (`os`, `path`, `io`, `json`, `toml`, `yaml`, `properties`,
-`config`, `csv`, `http`, `net`, `web`, `bridge`, `hardware`, `thread`, `crypto`, `hash`, `zlib`, `bytes`, `bits`, `arrays`,
-`maps`, `strings`, `unicode`, `regex`, `term`, `math`, `tensor`, `ffi`, `random`, `time`, `fmt`, `cli`, `log`, `base64`,
+`novusc -e '<code>'`). It includes 38 standard library modules (`os`, `path`, `io`, `json`, `toml`, `yaml`, `properties`,
+`config`, `csv`, `http`, `url`, `net`, `web`, `bridge`, `hardware`, `thread`, `crypto`, `hash`, `zlib`, `bytes`, `bits`, `arrays`,
+`maps`, `strings`, `unicode`, `regex`, `term`, `math`, `tensor`, `gpu`, `ffi`, `random`, `time`, `fmt`, `cli`, `log`, `base64`,
 `test`) plus the synthetic `project` module and free builtins (`readFile`, `writeFile`, `fileExists`, `removeFile`,
 `readLine`, `args`, `parseInt`, `parseFloat`, `chr`, `ord`, `typeOf`, `exec`, `env`, `exit`, `platform`).
 

@@ -42,10 +42,16 @@ method appendCaseSnippet(array<string> out, string name, map<string, object> hoo
     out.append("        try {")
     if (hooks.has("beforeEach")) { out.append("            beforeEach()") }
     out.append("            " + name + "()")
-    if (hooks.has("afterEach")) { out.append("            afterEach()") }
     out.append("        } catch (__nvErr) {")
     out.append("            test.fail(\"uncaught error: \" + __nvErr)")
     out.append("        }")
+    if (hooks.has("afterEach")) {
+        out.append("        try {")
+        out.append("            afterEach()")
+        out.append("        } catch (__nvTeardownErr) {")
+        out.append("            test.fail(\"afterEach error: \" + __nvTeardownErr)")
+        out.append("        }")
+    }
     out.append("        var __ms = (os.monotonic() - __t0) * 1000.0")
     out.append("        if (test.caseHadFailure()) {")
     out.append("            __nvCasesFailed = __nvCasesFailed + 1")

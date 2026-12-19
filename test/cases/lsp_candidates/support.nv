@@ -12,6 +12,8 @@ import "novus/lsp/syntax/outline"
 import "novus/lsp/syntax/parsing"
 
 // One program in memory with the three source classes over it; a case writes its context by hand.
+private final CA_MAIN = "/p/main.nv"
+
 define class CaWorld {
     map<string, string> files
     FileCache cache

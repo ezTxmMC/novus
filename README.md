@@ -122,6 +122,8 @@ novusc <file.nv> [args...]         run a script directly (same as `novusc run`)
 novusc -e '<code>' [args...]       evaluate an inline Novus snippet
 novusc run [file.nv] [args...]     compile (cached) and run it
 novusc build [file.nv] [options]   compile to a native executable (parallel multi-TU & cached runtime)
+novusc lib [file.nv] [options]     compile to shared/static library with Rust, Java JNI & C/C++ bindings
+novusc convert <file> [options]    convert C/C++/H/HPP headers or sources to Novus (.nv)
 novusc bundle [file.nv] [options]  package installers & archives (deb, rpm, AppImage, exe, msi, msix, pkg, dmg, apk, ipa, zip)
 novusc export [file.nv] [options]  alias for `novusc bundle`
 novusc emit [file.nv] [-o out.c]   write the generated C (single file, runtime included)
@@ -340,8 +342,8 @@ right - the generated code does not leave it to either):
   after `n = 0`, `n + bump()` adds the old `n`. (Two operands that only read
   have nothing to order: no code runs between them.)
 
-There are no assignment expressions and no compound assignment (`+=`), so a
-statement `x = e` has nothing else to order. Operands that cannot have an effect
+There are no assignment expressions (`x = e` and compound assignments `+=`,
+`-=`, `*=`, `/=`, `%=` are statements). Operands that cannot have an effect
 (literals, locals, arithmetic on them) are not ordered and cost nothing: the
 compiler only splits an operand list up when an operand contains a call, a
 method call, `await` or `thread`/`virtual` and another operand is not a
@@ -349,14 +351,15 @@ literal or a local. When several operands that have no effect fail at run time
 (`a[9] + b[9]`, both out of range), which of the errors is reported is not
 defined.
 
-Values are dynamically typed at run time. Integers are 64 bit and wrap around
-on overflow; a small one (62 bit) is a tagged pointer and never allocated, and
-so is a float whose magnitude lies between 2^-126 and 2^127 (it sits in the word
-of the value itself; NaN, the infinities, `-0.0` and the extreme magnitudes are
-16 byte heap cells, and both forms behave the same). Arrays, maps and objects
-are passed by reference. Objects are one block of value, header and field slots
-(32 bytes for a one-field class), string literals are static values the
-compiler lays down rather than something the runtime boxes, and
+Values are dynamically typed at run time. On 64-bit platforms, values use
+**offset NaN-boxing** (`runtime/nv_values.h`): every IEEE-754 `double` (including
+`NaN`, `Infinity`, `-0.0` and subnormals) and every 51-bit signed integer lives
+directly in the 64-bit `nv` word without heap allocation, while larger 64-bit
+integers fall back to a 16-byte heap cell (integers are 64-bit signed and wrap
+around on overflow, and typed loops unbox them to raw C `long long`/`double`).
+Arrays, maps and objects are passed by reference. Objects are one block of value,
+header and field slots (32 bytes for a two-field class), string literals are
+static values the compiler lays down rather than something the runtime boxes, and
 maps are hash indexed but always iterate in key order (`remove` is O(1);
 adding a key out of order to a map that was already iterated costs a binary
 search at the next iteration, not a sort of the map; removing a key from a
@@ -776,8 +779,10 @@ implemented by the C runtime, everything else is plain Novus you can read.
 | ------ | ---- |
 | [os](std/os.nv) | files and directories (`mkdir`, `listDir`, `removeAll`, `copy`, `realpath`, `isSymlink`, `modified`/`modifiedMillis`, ...), processes (`exec`, `output` - they inherit stdin; `run` -> `{code, output}` with stdin closed; `shellQuote`/`shellQuoteFor`), environment, `time`/`clock`/`sleep`, `hasCommand`, `envOr` |
 | [path](std/path.nv) | `join`, `absolute`, `normalize`, `relative`, `dirname`/`basename`/`stem`/`extension`, `withExtension`, `segments`, `exists`/`isDir`/`isFile` |
-| [json](std/json.nv) | `stringify`, `pretty`, `parse`, `tryParse` (null instead of aborting), `parseOr`, `isValid` (strict), `load`, `save`; surrogate pairs decode to real UTF-8, nesting is limited to 256 levels, the writer always emits valid JSON (ill-formed UTF-8 becomes U+FFFD, NaN/Infinity become `null`) |
+| [json](std/json.nv) | `stringify`, `pretty`, `parse`, `tryParse` (null instead of aborting), `parseOr`, `isValid` (strict), `load`, `save` (2-arg or 3-arg); surrogate pairs decode to real UTF-8, nesting is limited to 256 levels, the writer always emits valid JSON (ill-formed UTF-8 becomes U+FFFD, NaN/Infinity become `null`) |
 | [http](std/http.nv) | `get`/`post`/`put`/`delete`, `request` -> `{status, ok, body, headers, error}`, `download`, `getJson`, `postJson` (driven by `curl`, https included) |
+| [url](std/url.nv) | RFC 3986 URL `parse`, `format`, `resolve`, `normalizePath`, `encode`/`encodeComponent`, `decode`/`decodeQuery`, `parseQuery`, `buildQuery` |
+| [net](std/net.nv) | TCP sockets (`connect`, `listen`, `accept`, `read`, `write`, `close`, `setTimeout`) with `SOCK_CLOEXEC` |
 | [strings](std/strings.nv) | `repeat`, `padLeft`/`padRight`, `reverse`, `lines`, `words`, `count`, `lastIndexOf`, `capitalize`, `isDigit`/`isAlpha`/`isSpace`/`isNumeric`, `chars`, `stripPrefix`/`stripSuffix`, `truncate`, `compare` |
 | [arrays](std/arrays.nv) | `sort`/`sortDesc`, `reverse`, `unique` (linear for arrays of strings or of numbers - NaN is always kept and costs nothing extra - pairwise like `contains` for other mixes), `range`, `slice`, `concat`, `sum`/`min`/`max`, `first`/`last`, `countOf`, `copy`, `chunk` |
 | [maps](std/maps.nv) | `merge`, `fromPairs`, `invert`, `copy`, `entries`, `countValues` |
@@ -788,7 +793,13 @@ implemented by the C runtime, everything else is plain Novus you can read.
 | [log](std/log.nv) | `debug`/`info`/`warn`/`error` to stderr with levels and timestamps |
 | [cli](std/cli.nv) | `parse(args)` -> positional arguments and `--options`, `option`, `flag`, `argument` |
 | [base64](std/base64.nv) | `encode`, `decode` |
+| [crypto](std/crypto.nv) | `sha256`, `sha512`, `hmacSha256`, `hkdfSha256`, `timingSafeEqual`, `sha1`, `md5`, `uuid3`, `uuid4`, `randomBytes`, `aesCfb8Encrypt`/`aesCfb8Decrypt`, `rsaVerifyPkcs1Sha256` |
 | [hash](std/hash.nv) | `fnv1a`, `crc32`, `bucket`, `hex` |
+| [zlib](std/zlib.nv) | `compress`/`decompress`, `deflate`/`inflate`, `adler32`, `failed`/`clearError` |
+| [bytes](std/bytes.nv) | NUL-safe binary buffer reads/writes (`u8`..`i64`, `f32`/`f64`, `varInt`/`varLong`, `slice`, `join`, `hex`/`fromHex`) |
+| [bits](std/bits.nv) | bitwise utilities (`band`, `bor`, `bxor`, `bnot`, `shl`, `shr`, `ushr`, `popcount`, `clz`, `ctz`) |
+| [regex](std/regex.nv) | linear-time PikeVM regular expressions (`match`, `find`, `findAll`, `replace`, `replaceAll`, `split`, `captures`) |
+| [term](std/term.nv) | ANSI colors, styles, cursor movement, TTY detection (`isTty`), terminal dimensions |
 | [csv](std/csv.nv) | `parse`/`parseWith`, `stringify`/`stringifyWith` |
 | [io](std/io.nv) | `readLine`, `readAll`, `readLines`, `readBytes(n)` (exactly n bytes, NUL safe - protocol framing), `eof` (both block a virtual thread's carrier: read on an OS `thread`), `write`, `writeErr`, `flush`, `prompt` |
 | [unicode](std/unicode.nv) | UTF-8 text and UTF-16 positions: `utf16Length`, `byteToUtf16`, `utf16ToByte`, `codePointAt`, `fromCodePoint`, `isValidUtf8`, `charLength` |
@@ -798,8 +809,11 @@ implemented by the C runtime, everything else is plain Novus you can read.
 | [properties](std/properties.nv) | `.properties`/`.cfg`/`.ini` files: `parse` (flat, `[section]` prefixes keys), `sections`, `stringify`, `stringifySections`, `load`, `loadSections`, `save` |
 | [config](std/config.nv) | any of them by extension: `load`/`save` (`.json`, `.toml`, `.yaml`, `.yml`, `.properties`, `.cfg`, `.ini`), `parse`/`stringify` by format, `get(value, "server.port", fallback)` |
 | [web](std/web.nv) | `.nvh` pages and the live HTTP server: `page`, `files`, `tick`, `serve`, `port`; `view`/`render`/`trigger`/`input`/`document` for rendering without a server |
+| [bridge](std/bridge.nv) | bidirectional `nv <-> nvh` service registry and event bus for native `--window` apps and web views |
+| [hardware](std/hardware.nv) | CPU/GPU/RAM/thermal telemetry, Serial/UART, GPIO, I2C, SPI, `mmap`/MMIO, clipboard, audio, HID |
 | [thread](std/thread.nv) | tasks (`join`, `joinAll`, `done`), `sleep`/`yield`, locks (`mutex`, `lock`, `tryLock`), channels (`channel`, `send`, `recv`, `close`), counters, groups, `cpus`/`parallelism` |
-| [ffi](std/ffi.nv) | native C/C++ memory helpers for `import c` / `import cpp`: `alloc`/`calloc`/`free`/`offset`/`copy`, mutable out-parameter boxes (`int32Box`, `int64Box`, `float32Box`, `float64Box`, `ptrBox`), contiguous typed arrays (`int32Array`, `float32Array`, `float64Array`), raw byte `buffer`/`fromBytes` |
+| [ffi](std/ffi.nv) | native C/C++ memory helpers for `import c` / `import cpp`: `alloc`/`calloc`/`free`/`offset`/`copy`, null-checked mutable out-parameter boxes (`int32Box`, `int64Box`, `float32Box`, `float64Box`, `ptrBox`), contiguous typed arrays (`int32Array`, `int64Array`, `uint32Array`, `uint64Array`, `float32Array`, `float64Array`, `ptrArray`), raw byte `buffer`/`fromBytes` |
+| [gpu](std/gpu.nv) | native HIP/GPU `@Kernel`/`@Device` thread/block intrinsics (`threadIdxX/Y/Z`, `blockIdxX/Y/Z`, `blockDimX/Y/Z`, `globalIdX`, `syncThreads`), typed shared memory (`sharedFloat32`, `sharedFloat64`, `sharedInt32`), `launch`/`launchSync`/`launchStream`, `gridDim` |
 | [tensor](std/tensor.nv) | 64-byte-aligned GC-managed f32/f64 tensors with runtime-dispatched **AVX-512 / AVX2+FMA / NEON** SIMD and GotoBLAS/BLIS cache-blocked GEMM (`matmul`, `matmulT`, `matmulAdd`, `matmulInto`, `matvec`, multi-threaded via `setThreads`), elementwise/FMA (`add`/`sub`/`mul`/`div`/`axpyInPlace`/`axpbyInPlace`), vectorized fast-exp activations & gradients (`relu`, `leakyRelu`, `sigmoid`, `silu`, `gelu`, `tanh`, `softplus`, `elu`, `mish`), fused `softmax`/`logSoftmax`, `rmsNorm`, `layerNorm`, Scaled Dot-Product `attention`, `mseLoss`, `crossEntropy`, `sgdStep`, `adamwStep`, zero-copy `dataPtr()` for HIP/C++ interop |
 
 `io`, `json` and `os` carry what a protocol server (a language server speaking

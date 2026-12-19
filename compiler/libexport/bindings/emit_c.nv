@@ -46,6 +46,8 @@ method emitCWrapper(string sym, array<object> params, bool hasSelf, string retKi
     out.append("    volatile char nv_sm = 0;" + nl())
     out.append("    jmp_buf nv_here;" + nl())
     out.append("    jmp_buf *nv_prev = nv_trap;" + nl())
+    out.append("    int nv_sync_d = nv_sync_depth_get();" + nl())
+    out.append("    int nv_trace_d = nv_trace_depth_get();" + nl())
     if (retKind != "void") {
         out.append("    " + cReturnType(retKind) + " volatile nv_out = " + cDefaultExpr(retKind) + ";" + nl())
     }
@@ -54,6 +56,8 @@ method emitCWrapper(string sym, array<object> params, bool hasSelf, string retKi
     out.append("        nv_export_enter(&nv_sm);" + nl())
     out.append(callStmt)
     out.append("    } else {" + nl())
+    out.append("        nv_sync_unwind_to(nv_sync_d);" + nl())
+    out.append("        nv_trace_unwind_to(nv_trace_d);" + nl())
     out.append("        nv_export_capture_err();" + nl())
     if (retKind != "void") {
         out.append("        nv_out = " + cDefaultExpr(retKind) + ";" + nl())

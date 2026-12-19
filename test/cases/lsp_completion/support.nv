@@ -10,6 +10,9 @@ import "novus/lsp/projects/workspace"
 import "novus/lsp/services/snippets"
 
 // One program in memory with the engine over it; the cursor of a case is written as the marker `<|>` in the text.
+private final CX_MAIN = "/p/main.nv"
+private final CX_MANIFEST = "/p/project.nv"
+
 define class CxWorld {
     map<string, string> files
     FileCache cache

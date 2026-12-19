@@ -20,10 +20,23 @@ main "main.nv"                            // entry file (default main.nv; may be
 lib "lib.nv"                              // entry when used as a dependency
 output "app"                              // executable name
 mode "window"                             // optional: "window" or "serve" for .nvh entries
-title "My Novus App"                      // optional: native window title
+title "My Novus App"                      // optional: native window / bundle title
 width "1200"                              // optional: native window width in px
 height "800"                              // optional: native window height in px
-novus "0.1.0-pre.alpha.3"                 // minimum compiler version
+icon "assets/icon.png"                    // optional: native window & installer icon
+identifier "com.example.app"              // optional: reverse-DNS bundle identifier
+author "Your Name"                        // optional: app author / publisher
+description "Short app description"       // optional: installer package description
+novus "0.1.0-pre.alpha.12"                // minimum compiler version
+
+// Optional native C/C++/HIP build configuration
+cc "hipcc"                                // override C/C++ compiler
+include "/opt/rocm/include"               // extra header include directory
+libpath "/opt/rocm/lib"                   // extra library search directory
+link "amdhip64"                           // library to link (-l)
+cflag "-O3"                               // extra compile flag
+ldflag "-Wl,-rpath,/opt/rocm/lib"         // extra linker flag
+pkgconfig "gtk+-3.0"                      // pkg-config dependency
 
 require "github.com/user/geo" "v1.2.0"    // dependency
 replace "github.com/user/geo" "../geo"    // use a local checkout instead
@@ -39,8 +52,15 @@ replace "github.com/user/geo" "../geo"    // use a local checkout instead
 | `lib` | entry file when this project is imported (default: `main`) |
 | `output` | binary name for `novusc build` (default: last path segment) |
 | `mode` | entry mode for `.nvh` projects: `"window"` (native GUI executable) or `"serve"` (HTTP server) |
-| `title` | default window title in `"window"` mode |
+| `title` | default window and bundle display title |
 | `width` / `height` | default window dimensions in pixels for `"window"` mode |
+| `icon` | native window & application bundle icon (`.png`, `.ico`, `.icns`, `.svg`) |
+| `identifier` | reverse-DNS bundle identifier (e.g. `com.example.app`) for installers / mobile |
+| `author` / `description` | publisher and short description metadata for native installers |
+| `cc` | preferred C/C++/HIP compiler for this project |
+| `include` / `libpath` | extra native header and library search directories |
+| `link` / `pkgconfig` | native libraries (`-l`) and `pkg-config` packages to link |
+| `cflag` / `ldflag` | validated extra compiler and linker flags |
 | `novus` | minimum compiler version, informational |
 | `require` | dependency: module path plus git tag, branch, commit or `latest` |
 | `replace` | develop against a local directory instead of fetching |

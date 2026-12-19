@@ -1,0 +1,218 @@
+package url
+
+import arrays
+import bytes
+import strings
+
+// RFC 3986 URL parsing, formatting, relative resolution, percent-encoding, and query helpers.
+
+private final URL_HEX = "0123456789ABCDEF"
+
+method isUnreservedByte(integer code): bool {
+    if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122) || (code >= 48 && code <= 57)) { return true }
+    return code == 45 || code == 46 || code == 95 || code == 126
+}
+
+method hexVal(integer code): integer {
+    if (code >= 48 && code <= 57) { return code - 48 }
+    if (code >= 65 && code <= 70) { return code - 55 }
+    if (code >= 97 && code <= 102) { return code - 87 }
+    return -1
+}
+
+// Percent-encodes every byte except RFC 3986 unreserved characters (A-Z a-z 0-9 - . _ ~).
+method encode(string text): string {
+    var parts = []
+    var i = 0
+    var total = bytes.size(text)
+    while (i < total) {
+        var octet = bytes.u8(text, i)
+        if (isUnreservedByte(octet)) { parts.append(bytes.slice(text, i, i + 1)) }
+        else { parts.append("%" + URL_HEX.charAt(octet >> 4) + URL_HEX.charAt(octet & 15)) }
+        i = i + 1
+    }
+    return bytes.join(parts)
+}
+
+method encodeComponent(string text): string { return encode(text) }
+
+// Percent-decodes `%XX` escapes into raw UTF-8 bytes; leaves malformed `%` sequences intact.
+method decodeImpl(string text, bool plusAsSpace): string {
+    var parts = []
+    var i = 0
+    var total = bytes.size(text)
+    while (i < total) {
+        var octet = bytes.u8(text, i)
+        if (plusAsSpace && octet == 43) {
+            parts.append(" ")
+            i = i + 1
+            continue
+        }
+        if (octet == 37 && i + 2 < total) {
+            var hi = hexVal(bytes.u8(text, i + 1))
+            var lo = hexVal(bytes.u8(text, i + 2))
+            if (hi >= 0 && lo >= 0) {
+                parts.append(bytes.putU8((hi << 4) | lo))
+                i = i + 3
+                continue
+            }
+        }
+        parts.append(bytes.slice(text, i, i + 1))
+        i = i + 1
+    }
+    return bytes.join(parts)
+}
+
+method decode(string text): string { return decodeImpl(text, false) }
+method decodeQuery(string text): string { return decodeImpl(text, true) }
+
+// Parses `"a=1&b=hello+world"` (optional leading `"?"`) into a string map.
+method parseQuery(string query): map<string, string> {
+    var out = {}
+    var raw = strings.stripPrefix(query, "?")
+    if (raw == "") { return out }
+    for (pair in raw.split("&")) {
+        if (pair == "") { continue }
+        var eq = pair.indexOf("=")
+        if (eq < 0) { out[decodeQuery(pair)] = "" }
+        else { out[decodeQuery(pair.substring(0, eq))] = decodeQuery(pair.substring(eq + 1, pair.length())) }
+    }
+    return out
+}
+
+// Builds a deterministic sorted query string (`"a=1&b=two"`).
+method buildQuery(map<string, object> params): string {
+    var parts = []
+    for (key in arrays.sort(params.keys())) {
+        parts.append(encode(key) + "=" + encode("" + params[key]))
+    }
+    return parts.join("&")
+}
+
+method parseAuthority(string authority): map<string, string> {
+    var userinfo = ""
+    var host = authority
+    var port = ""
+    var at = host.indexOf("@")
+    if (at >= 0) {
+        userinfo = host.substring(0, at)
+        host = host.substring(at + 1, host.length())
+    }
+    if (host.startsWith("[")) {
+        var closeBr = host.indexOf("]")
+        if (closeBr > 0) {
+            if (closeBr + 2 <= host.length() && host.charAt(closeBr + 1) == ":") {
+                port = host.substring(closeBr + 2, host.length())
+            }
+            host = host.substring(0, closeBr + 1)
+        }
+        return {"userinfo": userinfo, "host": host, "port": port}
+    }
+    var colon = strings.lastIndexOf(host, ":")
+    if (colon >= 0) {
+        port = host.substring(colon + 1, host.length())
+        host = host.substring(0, colon)
+    }
+    return {"userinfo": userinfo, "host": host, "port": port}
+}
+
+// Parses a URL into {scheme, userinfo, host, port, path, query, fragment, origin}.
+method parse(string raw): map<string, object> {
+    var rest = raw.trim()
+    var scheme = ""
+    var auth = {"userinfo": "", "host": "", "port": ""}
+    var fragment = ""
+    var query = ""
+    var hashIdx = rest.indexOf("#")
+    if (hashIdx >= 0) {
+        fragment = rest.substring(hashIdx + 1, rest.length())
+        rest = rest.substring(0, hashIdx)
+    }
+    var qIdx = rest.indexOf("?")
+    if (qIdx >= 0) {
+        query = rest.substring(qIdx + 1, rest.length())
+        rest = rest.substring(0, qIdx)
+    }
+    var schemeEnd = rest.indexOf("://")
+    if (schemeEnd > 0) {
+        scheme = rest.substring(0, schemeEnd).toLower()
+        var after = rest.substring(schemeEnd + 3, rest.length())
+        var slash = after.indexOf("/")
+        var authority = after
+        rest = ""
+        if (slash >= 0) {
+            authority = after.substring(0, slash)
+            rest = after.substring(slash, after.length())
+        }
+        auth = parseAuthority(authority)
+    }
+    var origin = ""
+    if (scheme != "" && auth["host"] != "") {
+        origin = scheme + "://" + auth["host"]
+        if (auth["port"] != "") { origin = origin + ":" + auth["port"] }
+    }
+    return {
+        "scheme": scheme, "userinfo": auth["userinfo"], "host": auth["host"], "port": auth["port"],
+        "path": rest, "query": query, "fragment": fragment, "origin": origin
+    }
+}
+
+// Reconstructs a URL string from a map produced by `parse()`.
+method format(map<string, object> parts): string {
+    var out = ""
+    var scheme = "" + parts.get("scheme", "")
+    var userinfo = "" + parts.get("userinfo", "")
+    var port = "" + parts.get("port", "")
+    var query = "" + parts.get("query", "")
+    var fragment = "" + parts.get("fragment", "")
+    if (scheme != "") { out = scheme + "://" }
+    if (userinfo != "") { out = out + userinfo + "@" }
+    out = out + parts.get("host", "")
+    if (port != "") { out = out + ":" + port }
+    out = out + parts.get("path", "")
+    if (query != "") { out = out + "?" + query }
+    if (fragment != "") { out = out + "#" + fragment }
+    return out
+}
+
+method normalizePath(string urlPath): string {
+    var leading = urlPath.startsWith("/")
+    var trailing = urlPath.endsWith("/") && urlPath.length() > 1
+    var stack = []
+    for (seg in urlPath.split("/")) {
+        if (seg == "" || seg == ".") { continue }
+        if (seg == "..") {
+            if (stack.length() > 0) { stack.pop() }
+            continue
+        }
+        stack.append(seg)
+    }
+    var joined = stack.join("/")
+    if (leading) { joined = "/" + joined }
+    if (trailing && joined.endsWith("/") == false) { joined = joined + "/" }
+    return joined
+}
+
+// Resolves a relative reference `rel` against `baseUrl`.
+method resolve(string baseUrl, string rel): string {
+    if (rel.contains("://")) { return rel }
+    var base = parse(baseUrl)
+    var ref = parse(rel)
+    var basePath = "" + base["path"]
+    var refPath = "" + ref["path"]
+    var finalPath = basePath
+    if (refPath != "") {
+        if (refPath.startsWith("/")) { finalPath = normalizePath(refPath) }
+        else {
+            var slash = strings.lastIndexOf(basePath, "/")
+            var prefix = "/"
+            if (slash >= 0) { prefix = basePath.substring(0, slash + 1) }
+            finalPath = normalizePath(prefix + refPath)
+        }
+    }
+    base["path"] = finalPath
+    if (ref["query"] != "" || rel.contains("?")) { base["query"] = ref["query"] }
+    else if (refPath != "") { base["query"] = "" }
+    base["fragment"] = ref["fragment"]
+    return format(base)
+}

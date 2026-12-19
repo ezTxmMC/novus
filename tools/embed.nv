@@ -152,14 +152,14 @@ method escapeChar(string c): string {
 }
 
 method escapeNovus(string text): string {
-    var out = ""
+    var parts = []
     var i = 0
     var n = text.length()
     while (i < n) {
-        out = out + escapeChar(text.charAt(i))
+        parts.append(escapeChar(text.charAt(i)))
         i = i + 1
     }
-    return out
+    return parts.join("")
 }
 
 method inlineIncludes(string file, map<string, string> seen): string {
@@ -168,7 +168,7 @@ method inlineIncludes(string file, map<string, string> seen): string {
         return ""
     }
     var dir = path.dirname(file)
-    var out = ""
+    var parts = []
     var lines = text.split("\n")
     var i = 0
     var n = lines.length()
@@ -176,15 +176,15 @@ method inlineIncludes(string file, map<string, string> seen): string {
         var name = quotedInclude(lines[i])
         i = i + 1
         if (name != "") {
-            out = out + includedPart(path.join(dir, name), file, seen)
+            parts.append(includedPart(path.join(dir, name), file, seen))
             continue
         }
-        out = out + lines[i - 1]
+        parts.append(lines[i - 1])
         if (i < n) {
-            out = out + "\n"
+            parts.append("\n")
         }
     }
-    return out
+    return parts.join("")
 }
 
 method includedPart(string target, string includer, map<string, string> seen): string {

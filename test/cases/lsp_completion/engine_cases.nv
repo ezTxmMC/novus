@@ -6,7 +6,6 @@ import "novus/lsp/features/candidates"
 import "novus/lsp/features/completion"
 import @support
 
-private final CX_MAIN = "/p/main.nv"
 
 method cxItemNamed(CompletionList list, string label, string detailPart): CompletionItem {
     for (item in list.items) {

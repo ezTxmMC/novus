@@ -35,6 +35,9 @@ method bool(): bool {
 }
 
 method pick(array<object> items): object {
+    if (items.length() == 0) {
+        return null
+    }
     return items[int(0, items.length() - 1)]
 }
 

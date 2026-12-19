@@ -9,25 +9,26 @@ import @components/Callout
 ?>
 <DocLayout slug={slug} title={title} description={description}>
 
-`novus-lsp` is the language server of Novus. It is written in Novus (about 36
-packages under `lsp/`), compiles with `novusc build lsp/main.nv`, and
-speaks LSP 3.17 over stdio. How to install it and wire it into an editor is on
-the [Editor support](/docs/projects/editor) page.
+`novus-lsp` is the language server of Novus. It is written in Novus (under `lsp/`),
+compiles with `make lsp`, speaks LSP 3.17 over stdio, and also ships independent
+pre-built releases (`lsp-v*` tags) with built-in self-updating (`novus-lsp upgrade`)
+and standalone CLI modes (`--fmt`, `--fmt-check`, `--lint`). How to install it and
+wire it into an editor is on the [Editor support](/docs/projects/editor) page.
 
 ## What it does
 
 | Feature | Notes |
 |---|---|
-| Completion | context aware (top level, class body, statement, after `.`, after `:`, after `@`, imports); sorted by distance; auto import of a package the file does not import yet; dependency modules and std modules; snippets |
-| Hover and signature help | declarations with their `///` documentation, std and built-in members, overloads |
-| Definition, references, highlights | across the program, into dependencies and into std sources, `<Tag>` in `.nvh` files |
+| Completion | context aware (top level, class body, statement, after `.`, after `:`, after `@`, imports); sorted by distance; auto import of a package the file does not import yet; dependency modules, std modules, native `import c`/`import cpp` headers, embedded `c { }` / `cpp { }` blocks, and 113 verified snippets |
+| Hover and signature help | declarations with their `///` documentation, std and built-in members, native C/C++/HIP header signatures, embedded C/C++ symbols, overloads |
+| Definition, references, highlights | across the program, into dependencies, into std sources, into native C/C++ headers, and `<Tag>` in `.nvh` files |
 | Rename | across the workspace; refuses std, built-in and dependency symbols and ambiguous members |
 | Document and workspace symbols, folding, document links | imports are links |
 | Semantic tokens | full and range; lexical first, resolved refinement second (see below) |
-| Formatting | whole document and range, whitespace only, idempotent |
+| Formatting | whole document and range, whitespace only, idempotent; CLI via `novus-lsp --fmt` / `--fmt-check` |
 | Code actions | *Import 'x'*, *Organize imports*, *Fetch dependencies* |
-| Diagnostics | three layers: the server's own, `novusc check`, Pureline (see below) |
-| Commands | `novus.fetchDependencies`, `novus.rerunChecks` |
+| Diagnostics | four layers: the server's own, `novusc check`, embedded C/C++ syntax/semantic check (`cc`/`c++`/`hipcc`), and Pureline (`novus-lsp --lint`) |
+| Commands & Upgrades | `novus.fetchDependencies`, `novus.rerunChecks`, plus standalone `novus-lsp upgrade [--check] [--force]` |
 
 ### Diagnostics
 

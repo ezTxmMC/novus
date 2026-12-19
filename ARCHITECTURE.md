@@ -71,13 +71,19 @@ Both are generated; edit the sources (`runtime/`, `std/`) and run
 | `compiler/loader/` | Program loading: packages, `@` file imports, modules |
 | `compiler/manifest/` | `project.nv` manifests and git dependencies |
 | `compiler/nvh/` | `.nvh` components: template -> Novus class |
-| `compiler/codegen/` | Novus -> C, including the typed/unboxed code path |
+| `compiler/codegen/` | Novus -> C/C++/HIP, typed/unboxed codegen, and native `@Kernel`/`@Device` GPU compilation |
+| `compiler/nativebuild/` | C/C++/HIP native header bindings, validated compiler/linker flag handling, and pkg-config integration |
+| `compiler/bundle/` | Native desktop & mobile installer/archive packager (`.deb`, `.rpm`, `.AppImage`, `.exe`, `.msi`, `.msix`, `.pkg`, `.dmg`, `.apk`, `.ipa`, `.zip`) |
+| `compiler/libexport/` | Shared/static library compiler (`novusc lib`) generating C/C++ headers, safe Rust crates, and Java JNI bindings |
+| `compiler/convert/` | C/C++/H/HPP to Novus (`.nv`) header binding generator and source transpiler (`novusc convert`) |
+| `compiler/tester/` | Built-in test runner (`novusc test`) with parallel execution, filters, JSON output, and auto-generated test harnesses |
+| `compiler/progress/` | Animated CLI step progress renderer for build/check/bundle commands |
 | `compiler/runtime/` | The C runtime, embedded as a string |
-| `compiler/std/` | The `std/` modules, embedded as strings |
-| `compiler/driver/` | The `novusc` command line, build/run steps, the program cache |
+| `compiler/std/` | The 38 `std/` modules, embedded as strings |
+| `compiler/driver/` | The `novusc` command line, build/run steps, the program cache, and self-upgrade |
 | `compiler/main.nv` | Entry point |
-| `runtime/` | The C runtime every compiled program embeds (`novus_rt.h` + one header per subsystem: `nv_values.h`, `nv_memory.h` — allocator and GC, `nv_classes.h`, `nv_typed.h`, `nv_threads.h`, `nv_json.h`, ...) |
-| `std/` | The standard library, one Novus module per file |
+| `runtime/` | Modular C runtime (`novus_rt.h` + subsystem headers: `nv_values.h` Offset-NaN-boxing, `nv_memory.h` slab allocator & mark-sweep GC, `nv_tensor*.h` AVX-512/AVX2/NEON SIMD + MT GEMM, `nv_classes.h`, `nv_typed.h`, `nv_threads.h`, `nv_crypto.h`, `nv_regex.h`, `nv_zlib.h`, `nv_json.h`, ...) |
+| `std/` | The standard library — 38 Novus modules, one per file |
 | `scripts/` | `bootstrap.sh`/`.cmd`/`.ps1`, `snapshot.sh`, `cross.sh` |
 | `test/` | Golden tests (`run_tests.sh`) and the self-hosting ladder (`selfhost.sh`) |
 | `examples/` | 258 example programs ([overview](examples/README.md)) |

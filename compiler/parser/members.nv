@@ -78,8 +78,6 @@ method parseMethodDecl(array<string> tokens, integer pos, string annos): map<str
     return { "node": node, "pos": parseInt(b["pos"]) }
 }
 
-private final NO_ANNOTATIONS = "(annos)"
-
 // Class or enum body up to (not including) the closing '}'.
 // Returns node "(fields ...) (ctor ...)|(noctor) (methods ...)".
 method parseMembers(array<string> tokens, integer pos): map<string, string> {

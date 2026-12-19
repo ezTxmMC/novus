@@ -82,6 +82,20 @@
       "importmod"
     ]
   },
+  "Import a native C header with typed auto-bindings": {
+    "body": [
+      "import c \"<${1:math.h}>\" as ${2:cmath}"
+    ],
+    "description": "Import a native C header with typed auto-bindings",
+    "prefix": "importc"
+  },
+  "Import a native C++ or HIP header with typed auto-bindings": {
+    "body": [
+      "import cpp \"<${1:cmath}>\" as ${2:cppmath}"
+    ],
+    "description": "Import a native C++ or HIP header with typed auto-bindings",
+    "prefix": "importcpp"
+  },
   "Top-level constant": {
     "body": [
       "private final ${1:NAME} = ${2:0}"
@@ -135,6 +149,35 @@
     "prefix": [
       "methoda",
       "async"
+    ]
+  },
+  "Native GPU @Kernel method launchable via gpu.launch": {
+    "body": [
+      "@Kernel",
+      "method ${1:scale}(ptr<float32> data, integer count) {",
+      "\tvar idx = gpu.globalIdX()",
+      "\tif (idx < count) {",
+      "\t\t$0",
+      "\t}",
+      "}"
+    ],
+    "description": "Native GPU @Kernel method launchable via gpu.launch",
+    "prefix": [
+      "kernel",
+      "gpukernel"
+    ]
+  },
+  "Native GPU @Device helper callable from @Kernel methods": {
+    "body": [
+      "@Device",
+      "method ${1:helper}(float32 value): float32 {",
+      "\treturn ${2:value}",
+      "}"
+    ],
+    "description": "Native GPU @Device helper callable from @Kernel methods",
+    "prefix": [
+      "device",
+      "gpudevice"
     ]
   },
   "Run a task so that a runtime error becomes a value": {
@@ -1021,6 +1064,26 @@
     "prefix": [
       "stdin",
       "readline"
+    ]
+  },
+  "Allocate a zero-copy float32 FFI buffer": {
+    "body": [
+      "var ${1:buf} = ffi.float32Array(${2:16})"
+    ],
+    "description": "Allocate a zero-copy float32 FFI buffer",
+    "prefix": [
+      "ffibuf",
+      "f32arr"
+    ]
+  },
+  "Parse a URL into scheme, host, path, and query parts": {
+    "body": [
+      "var ${1:parsed} = url.parse(\"${2:https://example.com/path?a=1}\")"
+    ],
+    "description": "Parse a URL into scheme, host, path, and query parts",
+    "prefix": [
+      "urlparse",
+      "url"
     ]
   }
 }

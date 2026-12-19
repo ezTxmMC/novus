@@ -14,6 +14,10 @@ novusc <file.nv> [args...]         run a script directly (shorthand for run)
 novusc -e '<code>' [args...]       evaluate an inline Novus snippet
 novusc run [file.nv] [args...]     compile (cached) and run it
 novusc build [file.nv] [options]   compile to a native executable
+novusc lib [file.nv] [options]     compile shared/static library with Rust, Java JNI & C/C++ bindings
+novusc convert <file> [options]    convert C/C++/H/HPP headers or sources to Novus (.nv)
+novusc bundle [file.nv] [options]  package installers & archives (deb, rpm, AppImage, exe, msi, msix, pkg, dmg, apk, ipa, zip)
+novusc export [file.nv] [options]  alias for `novusc bundle`
 novusc emit [file.nv] [-o out.c]   write the generated C
 novusc check [file.nv]             parse and analyze only
 novusc fmt [--check] [paths...]    format .nv files via novus-lsp
@@ -45,12 +49,15 @@ novusc -e 'println 21 * 2'                # quick one-liner
 
 `run` keeps compiled executables in the run cache (`$NOVUS_CACHE`) and precompiles the shared runtime once (`rt.o` + precompiled header), giving ~30 ms cold script compiles and ~1-4 ms warm restarts; the exit code is passed through. Set `NOVUS_TRACE=1` to inspect per-stage timings.
 
-### build
+### build, lib, convert and bundle
 
 ```bash
 novusc build app.nv -o app
 novusc build app.nv --target aarch64-macos -o app-mac
 novusc build app.nv --cflags "-O3 -march=native"
+novusc lib math_api.nv --rust --java --c -o out/       # shared lib + Rust, Java JNI & C bindings
+novusc convert /usr/include/zlib.h -o zlib_ffi.nv      # generate typed FFI bindings or transpile C/C++
+novusc bundle App.nvh --formats deb,AppImage,zip       # export native installers & archives
 ```
 
 ### emit
@@ -120,6 +127,8 @@ novusc upgrade --from-source      # clone and bootstrap from git master
 | Option | Meaning |
 |---|---|
 | `-o <path>` | output file (default: the source stem, or `output` from project.nv) |
+| `-j` / `--jobs <N>` | parallel C compilation workers for large multi-TU builds (also `$NOVUS_JOBS`) |
+| `--icon <path>` | native window & application bundle icon (`.png`, `.ico`, `.icns`, `.svg`) |
 | `--cc <compiler>` | C compiler to use (default `$NOVUS_CC`, then `cc`) |
 | `--cflags <flags>` | extra flags for the C compiler (also `$NOVUS_CFLAGS`) |
 | `--target <triple>` | cross compile through `zig cc -target <triple>` (Linux, Windows, macOS, Android, iOS on `x86_64` & `arm64`) |
@@ -134,7 +143,7 @@ novusc upgrade --from-source      # clone and bootstrap from git master
 
 <Callout type="tip">
 The C compiler matters more than one might expect: `gcc -O2` optimizes the
-generated tagged-integer code markedly better than clang (8 ms versus 25 ms on
+generated Offset-NaN-boxed code markedly better than clang (8 ms versus 25 ms on
 a ten million iteration loop, same C). `novusc` prefers `gcc` when it is
 installed; `NOVUS_CC` overrides that.
 </Callout>

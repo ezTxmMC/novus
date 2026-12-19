@@ -24,10 +24,11 @@ export function isManifestFileName(fileName: string): boolean {
   return base === 'project.nv';
 }
 
-/** Strips line/block comments and string bodies from one line, updating block-comment state. */
+/** Strips line/block comments, string literals, and char literals from one line, updating block-comment state. */
 function stripLineComments(line: string, state: { inBlock: boolean }): string {
   let out = '';
   let inStr = false;
+  let inChar = false;
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
     const next = line[i + 1] ?? '';
@@ -46,6 +47,14 @@ function stripLineComments(line: string, state: { inBlock: boolean }): string {
       if (ch === '"') inStr = false;
       continue;
     }
+    if (inChar) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === "'") inChar = false;
+      continue;
+    }
     if (ch === '/' && next === '/') break;
     if (ch === '/' && next === '*') {
       state.inBlock = true;
@@ -54,6 +63,10 @@ function stripLineComments(line: string, state: { inBlock: boolean }): string {
     }
     if (ch === '"') {
       inStr = true;
+      continue;
+    }
+    if (ch === "'") {
+      inChar = true;
       continue;
     }
     out += ch;

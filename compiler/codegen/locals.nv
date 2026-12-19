@@ -110,6 +110,7 @@ method genDeferBlock(string block, string indent, map<string, string> prog, map<
     var outerTrapVar = "nv_dto" + id
     ctx["defdepth"] = intToStr(depth + 1)
     ctx["defcode:" + depth] = cleanup
+    ctx["defsync:" + depth] = syncHeld(ctx)
     ctx["defqueue:" + depth] = flagNames.join(" ")
     ctx["defpos:" + depth] = "0"
     if (outerTraps == "") {

@@ -16,7 +16,11 @@ method gpuLocalCName(string name): string {
 
 method gpuCloneScope(map<string, string> src): map<string, string> {
     var copy = {}
-    for (k in src.keys()) { copy[k] = src[k] }
+    for (k in src.keys()) {
+        if (k.startsWith("local:") == false) {
+            copy[k] = src[k]
+        }
+    }
     return copy
 }
 
@@ -58,6 +62,7 @@ method genGpuMethodUnit(string m, map<string, string> prog): string {
     while (i < count) {
         var pname = nodeChild(nodeChild(params, i), 2)
         declared[pname] = gpuLocalCName(pname)
+        declared["local:" + pname] = "1"
         i = i + 1
     }
     var body = nodeChild(m, 5)
@@ -72,7 +77,7 @@ method genGpuBlock(string block, string indent, map<string, string> prog, map<st
     while (i < count) {
         var item = nodeChild(block, i)
         if (isList(item) && nodeHead(item) == "at") {
-            pos = sexpUnescape(nodeChild(item, 1))
+            pos = nodeChild(item, 1)
             item = nodeChild(item, 2)
         }
         out = out + genGpuStmt(item, indent, prog, declared, pkg, pos)
@@ -122,20 +127,24 @@ method genGpuVarStmt(string node, string indent, map<string, string> prog, map<s
             var fn = nodeChild(rhs, 2)
             if (GPU_SHARED_TYPES.has(fn) && nodeCount(rhs) == 4) {
                 declared[name] = cname
+                declared["local:" + name] = "1"
                 return indent + "__shared__ " + GPU_SHARED_TYPES[fn] + " " + cname + "[" + genGpuExpr(nodeChild(rhs, 3), prog, declared, pkg, pos) + "];" + nl()
             }
             if (GPU_DYN_SHARED_TYPES.has(fn) && nodeCount(rhs) == 3) {
                 declared[name] = cname
+                declared["local:" + name] = "1"
                 return indent + "extern __shared__ " + GPU_DYN_SHARED_TYPES[fn] + " " + cname + "[];" + nl()
             }
         }
         var rhsCode = genGpuExpr(rhs, prog, declared, pkg, pos)
-        if (declared.has(name)) { return indent + declared[name] + " = " + rhsCode + ";" + nl() }
+        if (declared.has("local:" + name)) { return indent + declared[name] + " = " + rhsCode + ";" + nl() }
         declared[name] = cname
+        declared["local:" + name] = "1"
         return indent + "auto " + cname + " = " + rhsCode + ";" + nl()
     }
-    if (declared.has(name)) { return indent + declared[name] + " = 0;" + nl() }
+    if (declared.has("local:" + name)) { return indent + declared[name] + " = 0;" + nl() }
     declared[name] = cname
+    declared["local:" + name] = "1"
     return indent + "long long " + cname + " = 0;" + nl()
 }
 
@@ -147,8 +156,9 @@ method genGpuTypedVarStmt(string node, string indent, map<string, string> prog, 
     if (nodeCount(node) > 3) {
         initVal = "static_cast<" + ct + ">(" + genGpuExpr(nodeChild(node, 3), prog, declared, pkg, pos) + ")"
     }
-    if (declared.has(name)) { return indent + declared[name] + " = " + initVal + ";" + nl() }
+    if (declared.has("local:" + name)) { return indent + declared[name] + " = " + initVal + ";" + nl() }
     declared[name] = cname
+    declared["local:" + name] = "1"
     return indent + ct + " " + cname + " = " + initVal + ";" + nl()
 }
 

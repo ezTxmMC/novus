@@ -2,7 +2,7 @@
   "name": "novus-language",
   "displayName": "Novus Language",
   "description": "Full language support for the self-hosting Novus programming language (.nv), native/web components (.nvh), and Markdown pages (.nvmd): syntax highlighting (incl. C/C++/HIP FFI), IntelliSense, Pureline lint, diagnostics, navigation, testing, Rust/Java library export, C/C++ conversion, installer bundling, and novusc toolchain commands.",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "publisher": "NovusLang",
   "author": "ezTxmMC",
   "repository": {

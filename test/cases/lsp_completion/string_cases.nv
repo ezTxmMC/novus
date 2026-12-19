@@ -2,8 +2,6 @@ package main
 
 import @support
 
-private final CX_MAIN = "/p/main.nv"
-private final CX_MANIFEST = "/p/project.nv"
 
 // The lexer lets a string that is open on its line run on to a later quote; accepting an item must not swallow the
 // code in between, and a key of several segments replaces what is left of the string.

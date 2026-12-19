@@ -479,6 +479,17 @@ console.log('codelens targets');
 
   const nvhTargets = findCodeLensTargets('<div>Hello</div>\n', '/p/App.nvh', 'novus-html');
   check(nvhTargets.length === 1 && nvhTargets[0].kind === 'component' && nvhTargets[0].line === 0, 'nvh component gets line-0 component CodeLens');
+
+  const cCharSrc = [
+    'c {',
+    "  char open = '{';",
+    '}',
+    'method main {',
+    '  println "ok"',
+    '}',
+  ].join('\n');
+  const cCharTargets = findCodeLensTargets(cCharSrc, '/p/cchar.nv', 'novus');
+  check(cCharTargets.length === 1 && cCharTargets[0].kind === 'main' && cCharTargets[0].line === 3, `char-literal brace inside c{} does not break CodeLens (got ${JSON.stringify(cCharTargets)})`);
 }
 
 console.log(`\n${checks - failures}/${checks} checks passed`);

@@ -73,7 +73,7 @@ context: importTarget prefix=[] replace=[]
   21_lib lib (Folder) package folder
   21_other other (Folder) package folder
   41_arrays arrays (Module) std module
-items: 43 incomplete=false
+items: 44 incomplete=false
 == importTarget with a prefix
 context: importTarget prefix=[ge] replace=[ge]
   21_geo geo (Folder) package folder
@@ -170,7 +170,7 @@ context: expression prefix=[] replace=[]
   21_color Color (Enum) define enum Color
   21_describe describe (Function) method describe(Shape shape): string => describe($1)
   21_geo geo (Module) package
-items: 77 incomplete=false
+items: 78 incomplete=false
 == the brace of a body is no object literal
 context: statement prefix=[] replace=[]
   21_a A (Class) define class A => A($1)
@@ -436,7 +436,7 @@ context: topLevel prefix=[] replace=[]
   61_abstractclass abstractclass (Snippet) Abstract class => define abstract ${1:Name} {\n    abstract method ${2:name}(): ${3:string}\n\n    $0\n}
   61_anno anno (Snippet) Annotation definition (the braces are required) => define annotation ${1:Name} {\n    $0\n}
   61_annotation annotation (Snippet) Annotation definition (the braces are required) => define annotation ${1:Name} {\n    $0\n}
-items: 56 incomplete=false
+items: 62 incomplete=false
 == top level after a modifier
 context: topLevel prefix=[fin] replace=[fin]
   53_define define (Keyword) keyword
@@ -486,7 +486,8 @@ context: statement prefix=[parse] replace=[parse]
   51_parseint parseInt (Function) method parseInt(string text): integer => parseInt($1)
   63_jparse jparse (Snippet) Parse JSON text (aborts on invalid input) => var ${1:data} = json.parse(${2:text}) +edit@14[import json\n\n]
   63_jsonparse jsonparse (Snippet) Parse JSON text (aborts on invalid input) => var ${1:data} = json.parse(${2:text}) +edit@14[import json\n\n]
-items: 4 incomplete=false
+  63_urlparse urlparse (Snippet) Parse a URL into scheme, host, path, and query parts => var ${1:parsed} = url.parse("${2:https://example.com/path?a=1}") +edit@14[import url\n\n]
+items: 5 incomplete=false
 == statement offers an unimported package class
 context: statement prefix=[Thin] replace=[Thin]
   71_thing Thing (Class) import other => Thing($1) +edit@14[import other\n\n]

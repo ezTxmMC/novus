@@ -85,10 +85,10 @@ method nodeUsesIdent(string node, string target): bool {
         return false
     }
     var count = nodeCount(node)
-    if (head == "mget" || head == "omget") {
+    if (head == "mget" || head == "optmget") {
         return count > 1 && nodeUsesIdent(nodeChild(node, 1), target)
     }
-    if (head == "mcall" || head == "omcall") {
+    if (head == "mcall" || head == "optmcall") {
         if (count > 1 && nodeUsesIdent(nodeChild(node, 1), target)) {
             return true
         }

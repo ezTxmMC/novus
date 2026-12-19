@@ -42,12 +42,16 @@ method genControlStatement(string node, string head, string indent, map<string, 
             fail("'" + head + "' can only be used inside a loop", ctx["pos"])
         }
         var leaveTrap = trapUnwind(trapHeld(ctx), trapLoopHeld(ctx))
-        var leaveSync = syncUnwind(syncHeld(ctx), syncLoopHeld(ctx))
-        var leaveDefer = deferUnwind(ctx, deferLoopDepth(ctx))
-        if (leaveDefer != "") {
+        if (deferDepth(ctx) > deferLoopDepth(ctx)) {
             var inner = indent + INDENT_STEP
-            return indent + "{" + nl() + inner + leaveTrap + nl() + leaveDefer + inner + leaveSync + head + ";" + nl() + indent + "}" + nl()
+            var out = indent + "{" + nl()
+            if (leaveTrap != "") {
+                out = out + inner + leaveTrap + nl()
+            }
+            out = out + deferSyncUnwind(ctx, deferLoopDepth(ctx), syncLoopHeld(ctx), inner)
+            return out + inner + head + ";" + nl() + indent + "}" + nl()
         }
+        var leaveSync = syncUnwind(syncHeld(ctx), syncLoopHeld(ctx))
         return indent + leaveTrap + leaveSync + head + ";" + nl()
     }
     return genExpressionStatement(node, indent, prog, ctx, locals)

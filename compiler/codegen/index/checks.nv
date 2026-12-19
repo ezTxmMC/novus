@@ -31,10 +31,25 @@ method checkClass(string d, map<string, string> prog) {
     if (classIsAbstract(d)) {
         return
     }
-    if (prog.has("iface:" + base)) {
-        checkInterface(name, base, where, prog)
-    }
+    checkInterfacesAlongChain(name, base, where, prog)
     checkAbstractMethods(name, where, prog)
+}
+
+method checkInterfacesAlongChain(string name, string startBase, string where, map<string, string> prog) {
+    var cur = startBase
+    var depth = 0
+    while (cur != "" && depth < MAX_BASE_DEPTH) {
+        if (prog.has("iface:" + cur)) {
+            checkInterface(name, cur, where, prog)
+            return
+        }
+        var node = typeNode(prog, cur)
+        if (node == "") {
+            return
+        }
+        cur = classBase(node)
+        depth = depth + 1
+    }
 }
 
 method checkInheritanceCycle(string name, string where, map<string, string> prog) {

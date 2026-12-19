@@ -105,7 +105,21 @@ method envOr(string name, string fallback): string {
 ```
 
 Using a module without importing it is a compile-time error that names the
-missing import. The standard modules are `arrays`, `base64`, `bits`, `bridge`, `bytes`, `cli`, `config`, `crypto`, `csv`, `fmt`, `hardware`, `hash`, `http`, `io`, `json`, `log`, `maps`, `math`, `net`, `os`, `path`, `properties`, `random`, `strings`, `test`, `thread`, `time`, `toml`, `unicode`, `web`, `yaml` and `zlib`.
+missing import. The 38 standard modules are `arrays`, `base64`, `bits`, `bridge`,
+`bytes`, `cli`, `config`, `crypto`, `csv`, `ffi`, `fmt`, `gpu`, `hardware`,
+`hash`, `http`, `io`, `json`, `log`, `maps`, `math`, `net`, `os`, `path`,
+`properties`, `random`, `regex`, `strings`, `tensor`, `term`, `test`, `thread`,
+`time`, `toml`, `unicode`, `url`, `web`, `yaml` and `zlib`.
+
+## Native C / C++ headers
+
+Native system or library headers are imported with `import c` or `import cpp`
+(see [C, C++ & GPU interop](/docs/language/c-blocks)):
+
+```nv
+import c "<zlib.h>" as cz link "z"
+import cpp "<hip/hip_runtime.h>" as hip link "amdhip64" include "/opt/rocm/include"
+```
 
 ## Dependency modules
 

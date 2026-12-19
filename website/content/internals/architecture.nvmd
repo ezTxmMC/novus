@@ -33,14 +33,20 @@ one .c file  ──►  cc  ──►  native binary
 
 | Package | Job |
 |---|---|
-| `lexer/` | characters to tokens (`tokens.nv`, `chars.nv`, `lexer.nv`) |
+| `lexer/` | characters to tokens (`tokens.nv`, `chars.nv`, `lexer.nv`, `cblock.nv`) |
 | `parser/` | tokens to an s-expression AST (`expressions`, `statements`, `members`, `declarations`) |
 | `ast/` | navigating the string AST (`nodeChild`, `nodeCount`, ...) |
-| `loader/` | `import` resolution: files, std modules, dependencies |
-| `codegen/` | program index, checks, expressions, statements, methods, whole program |
-| `project/` | `project.nv` manifests and git dependencies |
-| `std/` | the standard library, embedded as strings |
-| `driver/` | the command line and the call into the C compiler |
+| `loader/` | `import` resolution: files, std modules, dependencies, native headers |
+| `nvh/` | `.nvh` component transpilation to Novus classes |
+| `codegen/` | program index, checks, typed/unboxed codegen, `@Kernel`/`@Device` GPU emission, whole program |
+| `nativebuild/` | C/C++/HIP native header bindings, validated compiler/linker flags, pkg-config |
+| `bundle/` | native desktop & mobile installer/archive packaging (`deb`, `rpm`, `AppImage`, `exe`, `msi`, `msix`, `pkg`, `dmg`, `apk`, `ipa`, `zip`) |
+| `libexport/` | shared/static library export (`novusc lib`) with C/C++, Rust, and Java JNI bindings |
+| `convert/` | C/C++/H/HPP to Novus converter (`novusc convert`) |
+| `tester/` | built-in test discovery, auto-harness generation, and parallel runner (`novusc test`) |
+| `manifest/` | `project.nv` manifests and git dependencies |
+| `std/` | the 38 standard library modules, embedded as strings |
+| `driver/` | the command line, run cache, parallel C compilation, and self-upgrade |
 
 ## Everything is a string
 

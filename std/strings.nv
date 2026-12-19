@@ -36,8 +36,9 @@ method padLeftWith(string s, integer width, string fill): string {
     if (flen == 0 || s.length() >= width) {
         return s
     }
-    var count = (width - s.length() + flen - 1) / flen
-    return repeat(fill, count) + s
+    var need = width - s.length()
+    var count = (need + flen - 1) / flen
+    return repeat(fill, count).substring(0, need) + s
 }
 
 method padRightWith(string s, integer width, string fill): string {
@@ -45,8 +46,9 @@ method padRightWith(string s, integer width, string fill): string {
     if (flen == 0 || s.length() >= width) {
         return s
     }
-    var count = (width - s.length() + flen - 1) / flen
-    return s + repeat(fill, count)
+    var need = width - s.length()
+    var count = (need + flen - 1) / flen
+    return s + repeat(fill, count).substring(0, need)
 }
 
 // UTF-8-aware O(n) reverse (keeps multi-byte UTF-8 code points intact).

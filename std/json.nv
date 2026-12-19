@@ -43,6 +43,23 @@ method isValid(string text): bool native "nv_json_is_valid"
 method load(string file): object native "nv_json_load"
 method save(object value, string dir, string file) native "nv_json_save"  // creates dir, pretty printed
 
+// Convenience 2-argument save: creates parent directory if needed and writes pretty JSON.
+method save(object value, string filePath) {
+    var sep = filePath.length() - 1
+    while (sep >= 0 && filePath.charAt(sep) != "/" && filePath.charAt(sep) != "\\") {
+        sep = sep - 1
+    }
+    if (sep < 0) {
+        save(value, ".", filePath)
+        return
+    }
+    var dir = filePath.substring(0, sep)
+    if (dir == "") {
+        dir = "/"
+    }
+    save(value, dir, filePath.substring(sep + 1, filePath.length()))
+}
+
 // Parses text, or returns `fallback` when it is not valid JSON.
 //
 // The contract is the strict one: the text must pass isValid. That makes it

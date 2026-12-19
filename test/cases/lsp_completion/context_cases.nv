@@ -2,8 +2,6 @@ package main
 
 import @support
 
-private final CX_MAIN = "/p/main.nv"
-private final CX_MANIFEST = "/p/project.nv"
 
 method runSuppressedCases() {
     println("#### suppressed")

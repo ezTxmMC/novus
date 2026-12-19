@@ -4,11 +4,11 @@ import data
 method features(): array {
     return [
         ["Self-hosting fixpoint", "The compiler is written in Novus and compiles itself byte-identically from a checked-in C snapshot. Only dependency: cc.", "/docs/bootstrapping"],
-        ["Native speed & OS threads", "Compiles to portable single-file C with NaN-boxing, bump-pointer TLABs, and real OS & virtual threads across 6 benchmark categories.", "/benchmarks"],
+        ["Native speed & OS threads", "Compiles to portable single-file C with Offset-NaN-boxing, bump-pointer TLABs, AVX-512/AVX2/NEON SIMD tensors, and real OS & virtual threads across 7 benchmark categories.", "/benchmarks"],
         ["Native desktop & mobile apps", "Compile .nvh UI directly into standalone native binaries using WebKitGTK, WebView2, WKWebView, or Android JNI - zero Electron bloat.", "/docs/web/native-apps"],
         ["Bidirectional nv <-> nvh bridge", "Expose Novus services, stream thread-safe events from OS threads, and sync reactive state over direct WebView IPC or HTTP/SSE.", "/docs/web/native-bridge"],
         ["Direct native hardware access", "Built-in std/hardware: CPU/GPU/RAM/thermal telemetry, Serial/UART, GPIO, I2C, SPI, mmap/MMIO, clipboard, audio, and HID.", "/docs/language/hardware"],
-        ["Batteries included & inline C", "Classes, interfaces, enums, cascades (..), raw c { ... } blocks, 34 built-in std modules, .nvmd Markdown, and Tailwind 4.3.", "/docs/language/modules"]
+        ["Batteries included & native C/C++/GPU", "Classes, interfaces, enums, try/catch/defer, cascades (..), import c/cpp, @Kernel GPU methods, 38 built-in std modules, .nvmd Markdown, and Tailwind 4.3.", "/docs/language/modules"]
     ]
 }
 
@@ -58,7 +58,7 @@ method novusMemWins(): integer {
                 </div>
                 <dl class="mt-12 flex flex-wrap gap-x-10 gap-y-6">
                     <div><dt class="eyebrow">benchmarks</dt><dd class="font-mono text-2xl font-semibold text-ink-50">{data.benchWorkloads().length()}</dd></div>
-                    <div><dt class="eyebrow">std modules</dt><dd class="font-mono text-2xl font-semibold text-ink-50">34</dd></div>
+                    <div><dt class="eyebrow">std modules</dt><dd class="font-mono text-2xl font-semibold text-ink-50">38</dd></div>
                     <div><dt class="eyebrow">lines of compiler</dt><dd class="font-mono text-2xl font-semibold text-ink-50">{data.compilerKiloLines()}</dd></div>
                     <div><dt class="eyebrow">dependency</dt><dd class="font-mono text-2xl font-semibold text-ink-50">cc</dd></div>
                 </dl>

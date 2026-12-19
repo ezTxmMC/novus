@@ -1,6 +1,6 @@
 ---
-title: "C blocks"
-description: "Raw C inside Novus: c blocks and $name"
+title: "C, C++ & GPU interop"
+description: "Native import c/cpp, extern blocks, c/cpp blocks, and @Kernel GPU methods"
 slug: "c-blocks"
 ---
 <?nv
@@ -9,9 +9,68 @@ import @components/Callout
 ?>
 <DocLayout slug={slug} title={title} description={description}>
 
-`c { ... }` is raw C inside Novus - for a system call, a library or a hot
-loop that the language does not offer. The text up to the matching brace is
-copied into the generated C unchanged (braces in C strings, character literals
+Novus gives you four progressively lower-level ways to integrate native C, C++,
+and HIP/GPU libraries:
+
+## 1. Native header imports (`import c` / `import cpp`)
+
+Import any C, C++, or HIP header directly and call its functions, constants, and
+struct intrinsics in idiomatic Novus style (`novus-lsp` indexes the header
+automatically for completion and hover):
+
+```nv
+import ffi
+import cpp "<hip/hip_runtime.h>" as hip link "amdhip64" include "/opt/rocm/include"
+
+method main {
+    var count = ffi.int32Box(0)
+    var status = hip.hipGetDeviceCount(count.addr())
+    if (status == hip.hipSuccess) {
+        println "GPU devices: ${count.get()}"
+    }
+}
+```
+
+Supported clauses: `as <alias>`, `namespace "<ns>"`, `link "<lib>"`,
+`include "<dir>"`, `libpath "<dir>"`, `flag "<flag>"`, `pkgconfig "<pkg>"`.
+Struct intrinsics (`alias.sizeof("Type")`, `alias.offsetof("Type", "field")`,
+`alias.field(...)`, `alias.setField(...)`, `alias.fieldPtr(...)`,
+`alias.elemPtr(...)`) let you inspect and mutate native C/C++ structs without
+writing raw wrapper code.
+
+## 2. Typed `extern` declarations
+
+```nv
+extern c cmath {
+    method hypot(float x, float y): float
+}
+```
+
+## 3. Native `@Kernel` and `@Device` GPU methods
+
+Write HIP/GPU kernels directly in Novus with `std/gpu` intrinsics (`gpu.globalIdX()`,
+`gpu.syncThreads()`, `gpu.sharedFloat32(...)`, `gpu.launch(...)`) and GPU scalar/pointer
+types (`float32`/`f32`, `float64`/`f64`, `int32`/`i32`, `int64`/`i64`, `uint8`..`uint64`,
+`bf16`, `fp16`, `fp8`, `ptr<T>`, `constPtr<T>`):
+
+```nv
+import gpu
+
+@Kernel
+method scale(ptr<float32> data, float32 factor, integer count) {
+    var idx = gpu.globalIdX()
+    if (idx < count) {
+        data[idx] = data[idx] * factor
+    }
+}
+```
+
+## 4. Inline `c { ... }` and `cpp { ... }` blocks
+
+`c { ... }` and `cpp { ... }` embed raw C11 or C++17 code directly inside Novus
+(with full embedded C/C++/HIP completion, hover, and compiler diagnostics inside
+`novus-lsp`). The text up to the matching brace is copied into the generated
+source unchanged (braces inside strings, char literals, C++ raw strings `R"(...)"`,
 and comments do not count):
 
 ```nv
@@ -38,14 +97,11 @@ method bump(integer by) {
 `$name` is the value (an `nv`) of a variable, parameter, field or global of the
 program, written exactly like Novus reads it, so it can be assigned to as well;
 `$$` is a dollar sign. An unknown name is a compile error. A method that
-contains a C block keeps all its variables boxed, so `$x = ...` always works.
-Outside of methods there are no variables: only `$$`. The runtime that every
-program embeds is in scope (`runtime/novus_rt.h`): `nv` is the value type,
-`nv_int(long long)`/`nv_ival(nv)`, `nv_float(double)`/`nv_fval(nv)`,
-`nv_str(const char *)`, `nv_bool(int)`, `nv_nil`, `nv_println(nv)`. The C is not
-checked by Novus: its mistakes are the C compiler's, and a program with C
-blocks is exactly as safe as the C in it. `novusc check --offline` does not
-compile it and `novusc emit` prints it as it is. In a `.nvh` header the same
-`c { }` works inside its methods.
+contains a `c`/`cpp` block keeps all its variables boxed, so `$x = ...` always
+works. The runtime that every program embeds is in scope (`runtime/novus_rt.h`):
+`nv` is the value type, `nv_int(long long)`/`nv_ival(nv)`,
+`nv_float(double)`/`nv_fval(nv)`, `nv_str(const char *)`, `nv_bool(int)`,
+`nv_nil`, `nv_println(nv)`. Raw `c { }` / `cpp { }` blocks are checked by the C/C++
+compiler rather than Novus's type system, and work inside `.nvh` method headers too.
 
 </DocLayout>

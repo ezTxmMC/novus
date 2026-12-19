@@ -6,7 +6,6 @@ import "novus/lsp/features/candidates"
 import "novus/lsp/projects/modules"
 import @support
 
-private final CA_MAIN = "/p/main.nv"
 private final CA_MANIFEST = "/p/project.nv"
 
 method caPathContext(string kind, string typeName, string prefix): CompletionContext {

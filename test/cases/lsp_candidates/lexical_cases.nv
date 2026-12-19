@@ -5,7 +5,6 @@ import "novus/lsp/base/model"
 import "novus/lsp/features/candidates"
 import @support
 
-private final CA_MAIN = "/p/main.nv"
 
 method caKind(string kind): CompletionContext {
     return caContext(kind, "", 14)

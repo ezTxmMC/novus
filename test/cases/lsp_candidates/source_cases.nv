@@ -8,7 +8,6 @@ import "novus/lsp/syntax/lexing"
 import "novus/lsp/syntax/scanning"
 import @support
 
-private final CA_MAIN = "/p/main.nv"
 
 method caMember(CaWorld world, FileContext context, string receiverText, string prefix, integer offset): array<CompletionItem> {
     var tokens = lexText(receiverText).tokens

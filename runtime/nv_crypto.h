@@ -638,5 +638,219 @@ static nv nv_crypto_uuid_text(nv data) {
     return nv_strn(out, at);
 }
 
+/* ---- SHA-512 (FIPS 180-4), HMAC-SHA256 (RFC 2104), HKDF-SHA256 (RFC 5869), timingSafeEqual ---- */
+
+static const uint64_t nv_sha512_k[80] = {
+    0x428a2f98d728ae22ULL, 0x7137449123ef65cdULL, 0xb5c0fbcfec4d3b2fULL, 0xe9b5dba58189dbbcULL,
+    0x3956c25bf348b538ULL, 0x59f111f1b605d019ULL, 0x923f82a4af194f9bULL, 0xab1c5ed5da6d8118ULL,
+    0xd807aa98a3030242ULL, 0x12835b0145706fbeULL, 0x243185be4ee4b28cULL, 0x550c7dc3d5ffb4e2ULL,
+    0x72be5d74f27b896fULL, 0x80deb1fe3b1696b1ULL, 0x9bdc06a725c71235ULL, 0xc19bf174cf692694ULL,
+    0xe49b69c19ef14ad2ULL, 0xefbe4786384f25e3ULL, 0x0fc19dc68b8cd5b5ULL, 0x240ca1cc77ac9c65ULL,
+    0x2de92c6f592b0275ULL, 0x4a7484aa6ea6e483ULL, 0x5cb0a9dcbd41fbd4ULL, 0x76f988da831153b5ULL,
+    0x983e5152ee66dfabULL, 0xa831c66d2db43210ULL, 0xb00327c898fb213fULL, 0xbf597fc7beef0ee4ULL,
+    0xc6e00bf33da88fc2ULL, 0xd5a79147930aa725ULL, 0x06ca6351e003826fULL, 0x142929670a0e6e70ULL,
+    0x27b70a8546d22ffcULL, 0x2e1b21385c26c926ULL, 0x4d2c6dfc5ac42aedULL, 0x53380d139d95b3dfULL,
+    0x650a73548baf63deULL, 0x766a0abb3c77b2a8ULL, 0x81c2c92e47edaee6ULL, 0x92722c851482353bULL,
+    0xa2bfe8a14cf10364ULL, 0xa81a664bbc423001ULL, 0xc24b8b70d0f89791ULL, 0xc76c51a30654be30ULL,
+    0xd192e819d6ef5218ULL, 0xd69906245565a910ULL, 0xf40e35855771202aULL, 0x106aa07032bbd1b8ULL,
+    0x19a4c116b8d2d0c8ULL, 0x1e376c085141ab53ULL, 0x2748774cdf8eeb99ULL, 0x34b0bcb5e19b48a8ULL,
+    0x391c0cb3c5c95a63ULL, 0x4ed8aa4ae3418acbULL, 0x5b9cca4f7763e373ULL, 0x682e6ff3d6b2b8a3ULL,
+    0x748f82ee5defb2fcULL, 0x78a5636f43172f60ULL, 0x84c87814a1f0ab72ULL, 0x8cc702081a6439ecULL,
+    0x90befffa23631e28ULL, 0xa4506cebde82bde9ULL, 0xbef9a3f7b2c67915ULL, 0xc67178f2e372532bULL,
+    0xca273eceea26619cULL, 0xd186b8c721c0c207ULL, 0xeada7dd6cde0eb1eULL, 0xf57d4f7fee6ed178ULL,
+    0x06f067aa72176fbaULL, 0x0a637dc5a2c898a6ULL, 0x113f9804bef90daeULL, 0x1b710b35131c471bULL,
+    0x28db77f523047d84ULL, 0x32caab7b40c72493ULL, 0x3c9ebe0a15c9bebcULL, 0x431d67c49c100d4cULL,
+    0x4cc5d4becb3e42b6ULL, 0x597f299cfc657e2aULL, 0x5fcb6fab3ad6faecULL, 0x6c44198c4a475817ULL
+};
+
+static inline uint64_t nv_sha512_rotr(uint64_t v, int n) { return (v >> n) | (v << (64 - n)); }
+
+static void nv_sha512_block(uint64_t *h, const unsigned char *p) {
+    uint64_t w[80], a, b, c, d, e, f, g, hh;
+    int i;
+    for (i = 0; i < 16; i++) {
+        w[i] = ((uint64_t)p[i * 8 + 0] << 56) | ((uint64_t)p[i * 8 + 1] << 48) |
+               ((uint64_t)p[i * 8 + 2] << 40) | ((uint64_t)p[i * 8 + 3] << 32) |
+               ((uint64_t)p[i * 8 + 4] << 24) | ((uint64_t)p[i * 8 + 5] << 16) |
+               ((uint64_t)p[i * 8 + 6] << 8)  | ((uint64_t)p[i * 8 + 7]);
+    }
+    for (i = 16; i < 80; i++) {
+        uint64_t s0 = nv_sha512_rotr(w[i - 15], 1) ^ nv_sha512_rotr(w[i - 15], 8) ^ (w[i - 15] >> 7);
+        uint64_t s1 = nv_sha512_rotr(w[i - 2], 19) ^ nv_sha512_rotr(w[i - 2], 61) ^ (w[i - 2] >> 6);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    a = h[0]; b = h[1]; c = h[2]; d = h[3]; e = h[4]; f = h[5]; g = h[6]; hh = h[7];
+    for (i = 0; i < 80; i++) {
+        uint64_t s1 = nv_sha512_rotr(e, 14) ^ nv_sha512_rotr(e, 18) ^ nv_sha512_rotr(e, 41);
+        uint64_t ch = (e & f) ^ (~e & g);
+        uint64_t t1 = hh + s1 + ch + nv_sha512_k[i] + w[i];
+        uint64_t s0 = nv_sha512_rotr(a, 28) ^ nv_sha512_rotr(a, 34) ^ nv_sha512_rotr(a, 39);
+        uint64_t maj = (a & b) ^ (a & c) ^ (b & c);
+        uint64_t t2 = s0 + maj;
+        hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+    }
+    h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+}
+
+static void nv_sha512(const unsigned char *data, size_t len, unsigned char *out) {
+    uint64_t h[8] = {
+        0x6a09e667f3bcc908ULL, 0xbb67ae8584caa73bULL, 0x3c6ef372fe94f82bULL, 0xa54ff53a5f1d36f1ULL,
+        0x510e527fade682d1ULL, 0x9b05688c2b3e6c1fULL, 0x1f83d9abfb41bd6bULL, 0x5be0cd19137e2179ULL
+    };
+    unsigned char tail[256];
+    size_t i, rest, total;
+    uint64_t bitsLo = (uint64_t)len * 8ULL;
+    uint64_t bitsHi = (uint64_t)len >> 61;
+    for (i = 0; i + 128 <= len; i += 128) {
+        nv_sha512_block(h, data + i);
+    }
+    rest = len - i;
+    memcpy(tail, data + i, rest);
+    tail[rest++] = 0x80;
+    total = (rest > 112) ? 256 : 128;
+    memset(tail + rest, 0, total - rest);
+    for (i = 0; i < 8; i++) {
+        tail[total - 1 - i] = (unsigned char)(bitsLo >> (i * 8));
+        tail[total - 9 - i] = (unsigned char)(bitsHi >> (i * 8));
+    }
+    nv_sha512_block(h, tail);
+    if (total == 256) {
+        nv_sha512_block(h, tail + 128);
+    }
+    for (i = 0; i < 8; i++) {
+        out[i * 8 + 0] = (unsigned char)(h[i] >> 56);
+        out[i * 8 + 1] = (unsigned char)(h[i] >> 48);
+        out[i * 8 + 2] = (unsigned char)(h[i] >> 40);
+        out[i * 8 + 3] = (unsigned char)(h[i] >> 32);
+        out[i * 8 + 4] = (unsigned char)(h[i] >> 24);
+        out[i * 8 + 5] = (unsigned char)(h[i] >> 16);
+        out[i * 8 + 6] = (unsigned char)(h[i] >> 8);
+        out[i * 8 + 7] = (unsigned char)(h[i]);
+    }
+}
+
+static nv nv_crypto_sha512(nv data) {
+    int len;
+    const char *bytes = nv_bin(data, &len);
+    unsigned char digest[64];
+    nv_sha512((const unsigned char *)bytes, (size_t)len, digest);
+    return nv_strn((const char *)digest, 64);
+}
+
+static void nv_hmac_sha256(const unsigned char *key, size_t klen, const unsigned char *msg, size_t mlen, unsigned char out[32]) {
+    unsigned char kblock[64];
+    unsigned char ipad[64], opad[64];
+    unsigned char innerHash[32];
+    unsigned char outerBuf[96];
+    unsigned char *innerBuf;
+    size_t i;
+    memset(kblock, 0, 64);
+    if (klen > 64) {
+        nv_sha256(key, klen, kblock);
+    } else if (klen > 0) {
+        memcpy(kblock, key, klen);
+    }
+    for (i = 0; i < 64; i++) {
+        ipad[i] = (unsigned char)(kblock[i] ^ 0x36u);
+        opad[i] = (unsigned char)(kblock[i] ^ 0x5cu);
+    }
+    innerBuf = (unsigned char *)malloc(64 + mlen);
+    if (!innerBuf) {
+        nv_error("out of memory in hmacSha256");
+    }
+    memcpy(innerBuf, ipad, 64);
+    if (mlen > 0) {
+        memcpy(innerBuf + 64, msg, mlen);
+    }
+    nv_sha256(innerBuf, 64 + mlen, innerHash);
+    free(innerBuf);
+    memcpy(outerBuf, opad, 64);
+    memcpy(outerBuf + 64, innerHash, 32);
+    nv_sha256(outerBuf, 96, out);
+    memset(kblock, 0, sizeof(kblock));
+    memset(ipad, 0, sizeof(ipad));
+    memset(opad, 0, sizeof(opad));
+}
+
+static nv nv_crypto_hmac_sha256(nv keyVal, nv dataVal) {
+    int klen, dlen;
+    const char *key = nv_bin(keyVal, &klen);
+    const char *data = nv_bin(dataVal, &dlen);
+    unsigned char mac[32];
+    nv_hmac_sha256((const unsigned char *)key, (size_t)klen, (const unsigned char *)data, (size_t)dlen, mac);
+    return nv_strn((const char *)mac, 32);
+}
+
+static nv nv_crypto_hkdf_sha256(nv ikmVal, nv saltVal, nv infoVal, nv lengthVal) {
+    int ikmLen, saltLen, infoLen;
+    const char *ikm = nv_bin(ikmVal, &ikmLen);
+    const char *salt = nv_bin(saltVal, &saltLen);
+    const char *info = nv_bin(infoVal, &infoLen);
+    long long want = nv_as_int(lengthVal);
+    unsigned char zeroSalt[32];
+    unsigned char prk[32];
+    unsigned char prev[32];
+    unsigned char *stepBuf;
+    char *outBuf;
+    nv res;
+    int blocks, blk, written = 0;
+    if (want <= 0) {
+        return &nv_empty_str_val;
+    }
+    if (want > 255 * 32) {
+        nv_error("crypto.hkdfSha256: length %lld exceeds max 8160 bytes", want);
+    }
+    memset(zeroSalt, 0, sizeof(zeroSalt));
+    if (saltLen > 0) {
+        nv_hmac_sha256((const unsigned char *)salt, (size_t)saltLen, (const unsigned char *)ikm, (size_t)ikmLen, prk);
+    } else {
+        nv_hmac_sha256(zeroSalt, 32, (const unsigned char *)ikm, (size_t)ikmLen, prk);
+    }
+    stepBuf = (unsigned char *)malloc(32 + (size_t)infoLen + 1);
+    if (!stepBuf) {
+        nv_error("out of memory in hkdfSha256");
+    }
+    res = nv_str_alloc_fused((int)want, &outBuf);
+    blocks = (int)((want + 31) / 32);
+    for (blk = 1; blk <= blocks; blk++) {
+        size_t pos = 0;
+        int copyLen;
+        if (blk > 1) {
+            memcpy(stepBuf, prev, 32);
+            pos = 32;
+        }
+        if (infoLen > 0) {
+            memcpy(stepBuf + pos, info, (size_t)infoLen);
+            pos += (size_t)infoLen;
+        }
+        stepBuf[pos++] = (unsigned char)blk;
+        nv_hmac_sha256(prk, 32, stepBuf, pos, prev);
+        copyLen = (int)(want - written);
+        if (copyLen > 32) {
+            copyLen = 32;
+        }
+        memcpy(outBuf + written, prev, (size_t)copyLen);
+        written += copyLen;
+    }
+    memset(prk, 0, sizeof(prk));
+    memset(prev, 0, sizeof(prev));
+    free(stepBuf);
+    return res;
+}
+
+static nv nv_crypto_timing_safe_equal(nv aVal, nv bVal) {
+    int alen, blen;
+    const unsigned char *a = (const unsigned char *)nv_bin(aVal, &alen);
+    const unsigned char *b = (const unsigned char *)nv_bin(bVal, &blen);
+    int maxLen = alen > blen ? alen : blen;
+    volatile unsigned char diff = (unsigned char)(alen != blen ? 1u : 0u);
+    int i;
+    for (i = 0; i < maxLen; i++) {
+        unsigned char ca = i < alen ? a[i] : 0u;
+        unsigned char cb = i < blen ? b[i] : 0u;
+        diff = (unsigned char)(diff | (unsigned char)(ca ^ cb));
+    }
+    return nv_bool(diff == 0);
+}
 
 #endif /* NV_CRYPTO_H */

@@ -72,12 +72,12 @@ method escapeChar(string c): string {
 }
 
 method escapeNovus(string text): string {
-    var out = ""
+    var parts = []
     var i = 0
     var n = text.length()
     while (i < n) {
-        out = out + escapeChar(text.charAt(i))
+        parts.append(escapeChar(text.charAt(i)))
         i = i + 1
     }
-    return out
+    return parts.join("")
 }

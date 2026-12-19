@@ -80,11 +80,12 @@ Serial/GPIO/I2C/SPI, `mmap`/MMIO, clipboard and HID).
 
 ## What it is not
 
-Novus is young and deliberately small. There are no closures, no generics
-beyond `array<T>`/`map<K, V>` annotations, and no exceptions - errors are
-values you check, or the program aborts with a message. Values are dynamically
-typed at run time; type annotations convert and document, they do not (yet)
-reject programs at compile time.
+Novus is young and deliberately small. There are no closures and no user-defined
+generics beyond `array<T>`, `map<K, V>`, `ptr<T>` and `constPtr<T>` annotations.
+Error handling supports both explicit values and structured `try`/`catch`/`throw`
+with LIFO `defer` cleanup. Values are dynamically typed at run time; type
+annotations convert, document and unlock unboxed native codegen, rather than
+requiring heavy ceremony everywhere.
 
 <Callout type="note">
 Missing interface or abstract methods, unknown names, unknown modules and

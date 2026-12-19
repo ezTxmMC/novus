@@ -46,20 +46,32 @@ method temporaryProgram(string source, map<string, string> options): string {
     return path.join(path.temp(), name + executableSuffix(options))
 }
 
+method watchCollect(string dir, integer depth, array<string> parts) {
+    if (depth > 8 || os.isDir(dir) == false) {
+        return
+    }
+    for (entry in os.listDir(dir)) {
+        if (entry == ".git" || entry == "build" || entry == "dist" || entry == "node_modules" || entry.startsWith(".")) {
+            continue
+        }
+        var full = path.join(dir, entry)
+        if (os.isDir(full) && os.isSymlink(full) == false) {
+            watchCollect(full, depth + 1, parts)
+            continue
+        }
+        if (entry.endsWith(".nv") || entry.endsWith(".nvh") || entry.endsWith(".h") || entry.endsWith(".hpp") || entry.endsWith(".c") || entry.endsWith(".cpp") || entry == "project.nv") {
+            parts.append(full + ":" + os.modifiedMillis(full))
+        }
+    }
+}
+
 method watchFingerprint(string source): string {
     var dir = path.dirname(source)
     if (dir == "") {
         dir = "."
     }
     var parts = [source + ":" + os.modifiedMillis(source)]
-    if (os.isDir(dir)) {
-        for (entry in os.listDir(dir)) {
-            if (entry.endsWith(".nv") || entry.endsWith(".nvh") || entry == "project.nv") {
-                var full = path.join(dir, entry)
-                parts.append(entry + ":" + os.modifiedMillis(full))
-            }
-        }
-    }
+    watchCollect(dir, 0, parts)
     return parts.join("|")
 }
 

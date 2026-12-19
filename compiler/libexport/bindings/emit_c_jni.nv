@@ -149,7 +149,7 @@ method emitJniWrapperC(string sym, array<object> params, bool hasSelf, string re
     }
     var out = []
     out.append("NV_EXTERN_C NV_EXPORT " + jniReturnType(retKind) + " NV_JNICALL " + sym + "(" + sigParams.join(", ") + ") {" + nl())
-    out.append("    volatile char nv_sm = 0;" + nl() + "    jmp_buf nv_here;" + nl() + "    jmp_buf *nv_prev = nv_trap;" + nl())
+    out.append("    volatile char nv_sm = 0;" + nl() + "    jmp_buf nv_here;" + nl() + "    jmp_buf *nv_prev = nv_trap;" + nl() + "    int nv_sync_d = nv_sync_depth_get();" + nl() + "    int nv_trace_d = nv_trace_depth_get();" + nl())
     if (retKind != "void") {
         var holderType = cReturnType(retKind)
         if (retKind == "bool") { holderType = "uint8_t" }
@@ -158,7 +158,7 @@ method emitJniWrapperC(string sym, array<object> params, bool hasSelf, string re
     out.append("    (void)env; (void)cls;" + nl())
     out.append(jniStrAcquireCode(params))
     out.append("    nv_trap = &nv_here;" + nl())
-    out.append("    if (setjmp(nv_here) == 0) {" + nl() + "        nv_export_enter(&nv_sm);" + nl() + callStmt + "    } else {" + nl() + "        nv_export_capture_err();" + nl())
+    out.append("    if (setjmp(nv_here) == 0) {" + nl() + "        nv_export_enter(&nv_sm);" + nl() + callStmt + "    } else {" + nl() + "        nv_sync_unwind_to(nv_sync_d);" + nl() + "        nv_trace_unwind_to(nv_trace_d);" + nl() + "        nv_export_capture_err();" + nl())
     if (retKind != "void") { out.append("        nv_out = " + cDefaultExpr(retKind) + ";" + nl()) }
     out.append("    }" + nl() + "    nv_trap = nv_prev;" + nl() + "    nv_export_leave();" + nl())
     out.append(jniStrReleaseCode(params))

@@ -66,15 +66,30 @@ method deferLoopDepth(map<string, string> ctx): integer {
     return 0
 }
 
-// Emits active defer cleanups from innermost frame down to `stopDepth` (LIFO).
-method deferUnwind(map<string, string> ctx, integer stopDepth): string {
+// Emits active defer cleanups and sync unlocks from innermost frame down to
+// (`stopDepth`, `outerSync`) in exact LIFO order.
+method deferSyncUnwind(map<string, string> ctx, integer stopDepth, string outerSync, string indent): string {
     var out = ""
+    var curSync = syncHeld(ctx)
     var d = deferDepth(ctx) - 1
     while (d >= stopDepth) {
+        var defSync = ""
+        if (ctx.has("defsync:" + d)) {
+            defSync = ctx["defsync:" + d]
+        }
+        var leave = syncUnwind(curSync, defSync)
+        if (leave != "") {
+            out = out + indent + leave + nl()
+            curSync = defSync
+        }
         if (ctx.has("defcode:" + d)) {
             out = out + ctx["defcode:" + d]
         }
         d = d - 1
+    }
+    var tail = syncUnwind(curSync, outerSync)
+    if (tail != "") {
+        out = out + indent + tail + nl()
     }
     return out
 }

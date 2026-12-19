@@ -45,6 +45,14 @@ method inferIntLocals(array<string> names, array<string> values, map<string, str
         changed = d1 || d2 || d3
         rounds = rounds + 1
     }
+    if (changed) {
+        for (name in ints.keys()) { view.remove("int:" + name) }
+        for (name in intBufs.keys()) { view.remove("buf:" + name) }
+        for (lv in loopInts.keys()) { view.remove("int:" + lv) }
+        ints = {}
+        intBufs = {}
+        loopInts = {}
+    }
     for (name in intBufs.keys()) {
         var kind = BUF_INT
         if (allByteLiterals(name, intBufs[name], appends)) {
@@ -182,6 +190,14 @@ method inferFloatLocals(array<string> names, array<string> values, map<string, s
         var d3 = dropStaleLoopVars(loopFloats, floatBufs, "float:", view)
         changed = d1 || d2 || d3
         rounds = rounds + 1
+    }
+    if (changed) {
+        for (name in floats.keys()) { view.remove("float:" + name) }
+        for (name in floatBufs.keys()) { view.remove("buf:" + name) }
+        for (lv in loopFloats.keys()) { view.remove("float:" + lv) }
+        floats = {}
+        floatBufs = {}
+        loopFloats = {}
     }
     for (name in floatBufs.keys()) {
         bufs[name] = BUF_FLOAT

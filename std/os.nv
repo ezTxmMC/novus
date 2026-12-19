@@ -120,21 +120,20 @@ method procKill(integer handle): bool {
 method catchInterrupt() native "nv_os_catch_interrupt"
 method interrupted(): bool native "nv_os_interrupted"
 
-// Whether a command is available on this system.
+// Whether a command is available on this system (stdin closed via os.run).
 method hasCommand(string name): bool {
     if (platform() == "windows") {
-        return exec("where " + shellQuote(name) + " > nul 2>&1") == 0
+        return run("where " + shellQuote(name) + " > nul 2>&1")["code"] == 0
     }
-    return exec("command -v " + shellQuote(name) + " > /dev/null 2>&1") == 0
+    return run("command -v " + shellQuote(name) + " > /dev/null 2>&1")["code"] == 0
 }
 
-// Environment variable or a fallback when unset.
+// Environment variable or a fallback when unset (preserves explicitly empty values).
 method envOr(string name, string fallback): string {
-    var value = env(name)
-    if (value == "") {
+    if (hasEnv(name) == false) {
         return fallback
     }
-    return value
+    return env(name)
 }
 
 // Recursively walks `dir` and returns all file paths in sorted order (does not follow directory symlinks).

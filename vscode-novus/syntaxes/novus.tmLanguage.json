@@ -473,12 +473,15 @@
       ]
     },
     "types": {
-      "match": "\\b(string|str|integer|int|float|double|doub|bool|boolean|void|array|map|object|image)\\b",
+      "match": "\\b(string|str|integer|int|float|double|doub|bool|boolean|void|array|map|object|image|float32|f32|float64|f64|int32|i32|int64|i64|uint8|u8|uint16|u16|uint32|u32|uint64|u64|bf16|fp8|fp16|ptr|constPtr)\\b",
       "name": "support.type.primitive.novus"
     },
     "numbers": {
       "patterns": [
         { "match": "\\b0[xX][0-9a-fA-F]+\\b", "name": "constant.numeric.hex.novus" },
+        { "match": "\\b0[bB][01]+\\b", "name": "constant.numeric.binary.novus" },
+        { "match": "\\b0[oO][0-7]+\\b", "name": "constant.numeric.octal.novus" },
+        { "match": "\\b\\d+(?:\\.\\d+)?[eE][+-]?\\d+\\b", "name": "constant.numeric.float.novus" },
         { "match": "\\b\\d+\\.\\d+\\b", "name": "constant.numeric.float.novus" },
         { "match": "\\b\\d+\\b", "name": "constant.numeric.integer.novus" }
       ]

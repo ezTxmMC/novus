@@ -33,9 +33,10 @@ Comments are `//` to the end of the line and `/* ... */` across lines.
 
 | Type | Literal | Notes |
 |---|---|---|
-| `integer` | `42`, `-7` | 64 bit, never allocated (tagged pointers) |
-| `float` | `2.5`, `1.0` | double precision, prints with six decimals |
+| `integer` | `42`, `-7`, `0xFF`, `0b1010`, `0o755` | 64-bit Offset-NaN-boxed (51-bit immediate, heap fallback for larger values) |
+| `float` | `2.5`, `1.0`, `1.5e-3` | IEEE-754 double precision (immediate in NaN-boxed word), prints with six decimals |
 | `bool` | `true`, `false` | no implicit truthiness |
+| `null` | `null` | absence of a value; combine with `??`, `?.`, `?.[i]` |
 | `string` | `"text"` | with `${}` interpolation and escapes |
 | `array<T>` | `[1, 2, 3]` | passed by reference |
 | `map<K, V>` | `{ "a": 1 }` | string keys, iterated in key order |
@@ -98,14 +99,12 @@ var count = 3
 println "${count} items, next is ${count + 1}"
 ```
 
-<Callout type="warning">
-`${...}` cannot contain a string literal - the quote would end the enclosing
-literal. Put the value in a variable first:
-
-```nv
-var name = person["name"]
-println "hello ${name}"
-```
+<Callout type="note">
+Compound assignments (`+=`, `-=`, `*=`, `/=`, `%=`), null-coalescing (`a ?? b`),
+optional chaining (`user?.name`, `items?.[0]`), ranges (`0..n`, `0..=n`),
+`try`/`catch`/`throw`, and LIFO `defer` cleanup are all first-class syntax.
+String literals inside `${...}` interpolation can be written with escaped
+quotes (`"${fn(\"arg\")}"`).
 </Callout>
 
 Escapes are `\n`, `\t`, `\r`, `\"` and `\\`.

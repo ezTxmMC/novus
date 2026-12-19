@@ -121,6 +121,7 @@ method genFieldRead(string node, string kind, map<string, string> prog, map<stri
 
 // `target.name()` calling an arity-0 numeric class-method worker directly when
 // `target` matches the guessed class (allowing C inlining and zero boxing).
+// Complex expressions fall back to nv_ic0 so `target` is never evaluated twice.
 method genClassMethodWorkerCall(string node, string kind, map<string, string> prog, map<string, string> ctx, map<string, string> locals): string {
     var target = nodeChild(node, 1)
     var name = nodeChild(node, 2)
@@ -129,6 +130,9 @@ method genClassMethodWorkerCall(string node, string kind, map<string, string> pr
     var recv = genExpr(target, prog, ctx, locals)
     if (isList(target) == false && locals.has("exact:" + target)) {
         return rawFn + "(" + recv + ")"
+    }
+    if (isList(target)) {
+        return unboxCode("nv_ic0(" + icSite(prog) + ", " + recv + ", " + cstr(name) + ")", kind)
     }
     return "(NV_LIKELY(nv_is_obj_of(" + recv + ", nv_cls_" + cls + ")) ? " + rawFn + "(" + recv + ") : " + unboxCode("nv_ic0(" + icSite(prog) + ", " + recv + ", " + cstr(name) + ")", kind) + ")"
 }

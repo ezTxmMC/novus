@@ -66,6 +66,9 @@ method sum(array<object> numbers): object {
 }
 
 method min(array<object> items): object {
+    if (items.length() == 0) {
+        return null
+    }
     var best = items[0]
     for (x in items) {
         if (x < best) {
@@ -76,6 +79,9 @@ method min(array<object> items): object {
 }
 
 method max(array<object> items): object {
+    if (items.length() == 0) {
+        return null
+    }
     var best = items[0]
     for (x in items) {
         if (x > best) {
@@ -86,10 +92,16 @@ method max(array<object> items): object {
 }
 
 method first(array<object> items): object {
+    if (items.length() == 0) {
+        return null
+    }
     return items[0]
 }
 
 method last(array<object> items): object {
+    if (items.length() == 0) {
+        return null
+    }
     return items[items.length() - 1]
 }
 

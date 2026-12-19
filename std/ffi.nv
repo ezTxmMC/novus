@@ -76,6 +76,12 @@ method checkFfiCount(integer count, string op): integer {
     return count
 }
 
+method checkFfiPtr(integer ptr, string op) {
+    if (ptr == 0) {
+        ffiTrap("${op}: null or freed FFI pointer")
+    }
+}
+
 method isNull(integer ptr): bool {
     return ptr == 0
 }
@@ -84,8 +90,8 @@ method isNull(integer ptr): bool {
 define class FfiInt32Box {
     integer raw
     method ptr(): integer { return this.raw }
-    method get(): integer { return readInt32(this.raw, 0) }
-    method set(integer value) { writeInt32(this.raw, 0, value) }
+    method get(): integer { checkFfiPtr(this.raw, "FfiInt32Box.get"); return readInt32(this.raw, 0) }
+    method set(integer value) { checkFfiPtr(this.raw, "FfiInt32Box.set"); writeInt32(this.raw, 0, value) }
     method free() {
         if (this.raw != 0) { free(this.raw); this.raw = 0 }
     }
@@ -95,8 +101,8 @@ define class FfiInt32Box {
 define class FfiInt64Box {
     integer raw
     method ptr(): integer { return this.raw }
-    method get(): integer { return readInt64(this.raw, 0) }
-    method set(integer value) { writeInt64(this.raw, 0, value) }
+    method get(): integer { checkFfiPtr(this.raw, "FfiInt64Box.get"); return readInt64(this.raw, 0) }
+    method set(integer value) { checkFfiPtr(this.raw, "FfiInt64Box.set"); writeInt64(this.raw, 0, value) }
     method free() {
         if (this.raw != 0) { free(this.raw); this.raw = 0 }
     }
@@ -106,8 +112,8 @@ define class FfiInt64Box {
 define class FfiFloat32Box {
     integer raw
     method ptr(): integer { return this.raw }
-    method get(): float { return readFloat32(this.raw, 0) }
-    method set(float value) { writeFloat32(this.raw, 0, value) }
+    method get(): float { checkFfiPtr(this.raw, "FfiFloat32Box.get"); return readFloat32(this.raw, 0) }
+    method set(float value) { checkFfiPtr(this.raw, "FfiFloat32Box.set"); writeFloat32(this.raw, 0, value) }
     method free() {
         if (this.raw != 0) { free(this.raw); this.raw = 0 }
     }
@@ -117,8 +123,8 @@ define class FfiFloat32Box {
 define class FfiFloat64Box {
     integer raw
     method ptr(): integer { return this.raw }
-    method get(): float { return readFloat64(this.raw, 0) }
-    method set(float value) { writeFloat64(this.raw, 0, value) }
+    method get(): float { checkFfiPtr(this.raw, "FfiFloat64Box.get"); return readFloat64(this.raw, 0) }
+    method set(float value) { checkFfiPtr(this.raw, "FfiFloat64Box.set"); writeFloat64(this.raw, 0, value) }
     method free() {
         if (this.raw != 0) { free(this.raw); this.raw = 0 }
     }
@@ -128,9 +134,9 @@ define class FfiFloat64Box {
 define class FfiPtrBox {
     integer raw
     method ptr(): integer { return this.raw }
-    method get(): integer { return readPtr(this.raw, 0) }
-    method set(integer addr) { writePtr(this.raw, 0, addr) }
-    method isNull(): bool { return readPtr(this.raw, 0) == 0 }
+    method get(): integer { checkFfiPtr(this.raw, "FfiPtrBox.get"); return readPtr(this.raw, 0) }
+    method set(integer addr) { checkFfiPtr(this.raw, "FfiPtrBox.set"); writePtr(this.raw, 0, addr) }
+    method isNull(): bool { if (this.raw == 0) { return true }; return readPtr(this.raw, 0) == 0 }
     method free() {
         if (this.raw != 0) { free(this.raw); this.raw = 0 }
     }
@@ -140,32 +146,32 @@ define class FfiPtrBox {
 define class FfiUint8Box {
     integer raw
     method ptr(): integer { return this.raw }
-    method get(): integer { return readUint8(this.raw, 0) }
-    method set(integer value) { writeUint8(this.raw, 0, value) }
+    method get(): integer { checkFfiPtr(this.raw, "FfiUint8Box.get"); return readUint8(this.raw, 0) }
+    method set(integer value) { checkFfiPtr(this.raw, "FfiUint8Box.set"); writeUint8(this.raw, 0, value) }
     method free() { if (this.raw != 0) { free(this.raw); this.raw = 0 } }
 }
 
 define class FfiUint16Box {
     integer raw
     method ptr(): integer { return this.raw }
-    method get(): integer { return readUint16(this.raw, 0) }
-    method set(integer value) { writeUint16(this.raw, 0, value) }
+    method get(): integer { checkFfiPtr(this.raw, "FfiUint16Box.get"); return readUint16(this.raw, 0) }
+    method set(integer value) { checkFfiPtr(this.raw, "FfiUint16Box.set"); writeUint16(this.raw, 0, value) }
     method free() { if (this.raw != 0) { free(this.raw); this.raw = 0 } }
 }
 
 define class FfiUint32Box {
     integer raw
     method ptr(): integer { return this.raw }
-    method get(): integer { return readUint32(this.raw, 0) }
-    method set(integer value) { writeUint32(this.raw, 0, value) }
+    method get(): integer { checkFfiPtr(this.raw, "FfiUint32Box.get"); return readUint32(this.raw, 0) }
+    method set(integer value) { checkFfiPtr(this.raw, "FfiUint32Box.set"); writeUint32(this.raw, 0, value) }
     method free() { if (this.raw != 0) { free(this.raw); this.raw = 0 } }
 }
 
 define class FfiUint64Box {
     integer raw
     method ptr(): integer { return this.raw }
-    method get(): integer { return readUint64(this.raw, 0) }
-    method set(integer value) { writeUint64(this.raw, 0, value) }
+    method get(): integer { checkFfiPtr(this.raw, "FfiUint64Box.get"); return readUint64(this.raw, 0) }
+    method set(integer value) { checkFfiPtr(this.raw, "FfiUint64Box.set"); writeUint64(this.raw, 0, value) }
     method free() { if (this.raw != 0) { free(this.raw); this.raw = 0 } }
 }
 
@@ -383,6 +389,75 @@ method float32Array(integer count): FfiFloat32Array {
 method float64Array(integer count): FfiFloat64Array {
     var n = checkFfiCount(count, "ffi.float64Array")
     return FfiFloat64Array(calloc(n, 8), n)
+}
+
+// Contiguous C `int64_t[]`, `uint32_t[]`, `uint64_t[]`, and `void*[]` arrays.
+define class FfiInt64Array {
+    integer raw
+    integer count
+    method ptr(): integer { return this.raw }
+    method length(): integer { return this.count }
+    method byteLength(): integer { return this.count * 8 }
+    method get(integer index): integer { checkFfiBounds(index, this.count, "FfiInt64Array.get"); return readInt64(this.raw, index) }
+    method set(integer index, integer value) { checkFfiBounds(index, this.count, "FfiInt64Array.set"); writeInt64(this.raw, index, value) }
+    method zero() { memset(this.raw, 0, this.count * 8) }
+    method free() { if (this.raw != 0) { free(this.raw); this.raw = 0; this.count = 0 } }
+}
+
+define class FfiUint32Array {
+    integer raw
+    integer count
+    method ptr(): integer { return this.raw }
+    method length(): integer { return this.count }
+    method byteLength(): integer { return this.count * 4 }
+    method get(integer index): integer { checkFfiBounds(index, this.count, "FfiUint32Array.get"); return readUint32(this.raw, index) }
+    method set(integer index, integer value) { checkFfiBounds(index, this.count, "FfiUint32Array.set"); writeUint32(this.raw, index, value) }
+    method zero() { memset(this.raw, 0, this.count * 4) }
+    method free() { if (this.raw != 0) { free(this.raw); this.raw = 0; this.count = 0 } }
+}
+
+define class FfiUint64Array {
+    integer raw
+    integer count
+    method ptr(): integer { return this.raw }
+    method length(): integer { return this.count }
+    method byteLength(): integer { return this.count * 8 }
+    method get(integer index): integer { checkFfiBounds(index, this.count, "FfiUint64Array.get"); return readUint64(this.raw, index) }
+    method set(integer index, integer value) { checkFfiBounds(index, this.count, "FfiUint64Array.set"); writeUint64(this.raw, index, value) }
+    method zero() { memset(this.raw, 0, this.count * 8) }
+    method free() { if (this.raw != 0) { free(this.raw); this.raw = 0; this.count = 0 } }
+}
+
+define class FfiPtrArray {
+    integer raw
+    integer count
+    method ptr(): integer { return this.raw }
+    method length(): integer { return this.count }
+    method byteLength(): integer { return this.count * ptrSize() }
+    method get(integer index): integer { checkFfiBounds(index, this.count, "FfiPtrArray.get"); return readPtr(this.raw, index) }
+    method set(integer index, integer value) { checkFfiBounds(index, this.count, "FfiPtrArray.set"); writePtr(this.raw, index, value) }
+    method zero() { memset(this.raw, 0, this.count * ptrSize()) }
+    method free() { if (this.raw != 0) { free(this.raw); this.raw = 0; this.count = 0 } }
+}
+
+method int64Array(integer count): FfiInt64Array {
+    var n = checkFfiCount(count, "ffi.int64Array")
+    return FfiInt64Array(calloc(n, 8), n)
+}
+
+method uint32Array(integer count): FfiUint32Array {
+    var n = checkFfiCount(count, "ffi.uint32Array")
+    return FfiUint32Array(calloc(n, 4), n)
+}
+
+method uint64Array(integer count): FfiUint64Array {
+    var n = checkFfiCount(count, "ffi.uint64Array")
+    return FfiUint64Array(calloc(n, 8), n)
+}
+
+method ptrArray(integer count): FfiPtrArray {
+    var n = checkFfiCount(count, "ffi.ptrArray")
+    return FfiPtrArray(calloc(n, ptrSize()), n)
 }
 
 method buffer(integer byteCount): FfiBuffer {

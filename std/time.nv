@@ -29,6 +29,19 @@ method elapsedMonotonicMs(float startMono): integer {
     return math.round((monotonic() - startMono) * 1000.0)
 }
 
+method daysInMonth(integer year, integer month): integer {
+    if (month == 2) {
+        if ((year % 4 == 0 && year % 100 != 0) || year % 400 == 0) {
+            return 29
+        }
+        return 28
+    }
+    if (month == 4 || month == 6 || month == 9 || month == 11) {
+        return 30
+    }
+    return 31
+}
+
 // Parses UTC ISO-8601 dates: "YYYY-MM-DD" or "YYYY-MM-DDTHH:MM:SSZ" -> unix seconds, or -1 on invalid.
 method parseIso(string text): integer {
     var trimmed = text.trim()
@@ -38,7 +51,7 @@ method parseIso(string text): integer {
     var year = parseIsoPart(trimmed, 0, 4)
     var month = parseIsoPart(trimmed, 5, 7)
     var day = parseIsoPart(trimmed, 8, 10)
-    if (year < 0 || month < 1 || month > 12 || day < 1 || day > 31) {
+    if (year < 0 || month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) {
         return -1
     }
     if (trimmed.length() == 10) {
@@ -53,6 +66,12 @@ method parseIso(string text): integer {
     var second = parseIsoPart(trimmed, 17, 19)
     if (hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 60) {
         return -1
+    }
+    if (trimmed.length() > 19) {
+        var tail = trimmed.substring(19, trimmed.length())
+        if (tail != "Z" && tail != "z") {
+            return -1
+        }
     }
     return fromParts(year, month, day, hour, minute, second)
 }

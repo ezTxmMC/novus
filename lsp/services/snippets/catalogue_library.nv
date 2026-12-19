@@ -88,6 +88,10 @@ method snippetsSystemSnippets(): array<Snippet> {
         Snippet("exec", ["exec", "shell"], "Run a shell command and get its exit code", statement,
             "var #{1:code} = os.exec(\"#{2:command}\")").withImports(["os"]),
         Snippet("stdin", ["stdin", "readline"], "Read a line from standard input", statement,
-            "var #{1:line} = io.readLine()").withImports(["io"])
+            "var #{1:line} = io.readLine()").withImports(["io"]),
+        Snippet("ffibuf", ["ffibuf", "f32arr"], "Allocate a zero-copy float32 FFI buffer", statement,
+            "var #{1:buf} = ffi.float32Array(#{2:16})").withImports(["ffi"]),
+        Snippet("urlparse", ["urlparse", "url"], "Parse a URL into scheme, host, path, and query parts", statement,
+            "var #{1:parsed} = url.parse(\"#{2:https://example.com/path?a=1}\")").withImports(["url"])
     ]
 }

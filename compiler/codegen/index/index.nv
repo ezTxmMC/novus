@@ -43,6 +43,9 @@ method indexDeclaration(string d, string head, string name, map<string, string> 
         return
     }
     if (head == "iface" || head == "annodef" || head == "global") {
+        if (head == "global" && prog.has("global:" + name)) {
+            fail("duplicate global '" + name + "'", "global " + name)
+        }
         prog[head + ":" + name] = d
         indexGlobalPackage(head, name, prog)
     }

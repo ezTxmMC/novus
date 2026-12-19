@@ -39,12 +39,13 @@ the trust boundary is important to get right:
 - **In scope:** memory safety or correctness bugs in `novusc`, the runtime
   (`runtime/*.h`), the standard library (`std/*.nv`), `novus-lsp`, or the
   `.nvh` web server (`std/web.nv`) that are reachable from Novus source code
-  or network input *without* the program itself using `c { ... }` blocks or
-  calling untrusted native code.
-- **Out of scope:** the behavior of `c { ... }` blocks themselves. As the
-  README states, a C block is not checked by Novus — a program with C blocks
-  is exactly as safe as the C written in it. This is a documented, intentional
-  escape hatch, not a vulnerability in the language.
+  or network input *without* the program itself using `c { ... }` / `cpp { ... }`
+  blocks or calling untrusted native C/C++ libraries via `import c`/`import cpp`/`extern`.
+- **Out of scope:** the behavior of `c { ... }` / `cpp { ... }` blocks and
+  foreign C/C++ libraries imported via `import c` / `import cpp` / `extern`.
+  Raw native blocks and foreign functions are not memory-checked by Novus — a
+  program using them is as safe as the native code it calls. This is a
+  documented, intentional escape hatch, not a vulnerability in the language.
 - **Out of scope:** issues that require an attacker to already control the
   `project.nv` manifest, the `NOVUS_CACHE` directory, or a dependency the
   project owner chose to `require` — those are supply-chain/configuration
@@ -54,10 +55,11 @@ the trust boundary is important to get right:
 
 ## Supported versions
 
-Novus is pre-1.0 (`0.1.0-pre.alpha.*`); there is currently one actively
-maintained line — the `master` branch and the latest tagged release. Security
-fixes are released as a new patch/pre-release as soon as they're ready, not
-backported to older pre-release tags.
+Novus is pre-1.0 (`0.1.0-pre.alpha.*` for `novusc`, `lsp-v0.1.0-beta.*` for
+independent `novus-lsp` releases); there is currently one actively maintained
+line — the `master` branch and the latest tagged release. Security fixes are
+released as a new patch/pre-release as soon as they're ready, not backported
+to older pre-release tags.
 
 ## Disclosure
 

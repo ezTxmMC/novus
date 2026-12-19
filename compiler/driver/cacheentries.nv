@@ -20,7 +20,7 @@ method cacheEntries(string directory): map<string, CacheEntry> {
             removeStaleStaging(file)
             continue
         }
-        if (isEntryName(name) && os.isFile(file)) {
+        if ((isEntryName(name) || isRuntimeCacheName(name) || name.startsWith("eval-")) && os.isFile(file)) {
             var used = lastUse(file)
             var size = os.fileSize(file)
             if (used < 0 || size < 0) {

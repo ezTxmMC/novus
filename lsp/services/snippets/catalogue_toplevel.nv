@@ -32,7 +32,11 @@ method snippetsImports(): array<Snippet> {
         Snippet("importn", ["importn", "importnested"], "Import a nested package folder", top,
             "import #{1:geo}/#{2:shapes}").withVerify(SNIPPETS_VERIFY_TOPLEVEL).withFixtures({SNIPPETS_FIXTURE_KEY: SNIPPETS_FIXTURE_GEO_SHAPES}),
         Snippet("importm", ["importm", "importmod"], "Import a dependency module (path from require in project.nv)", top,
-            "import \"#{1:github.com/user/module}\"").withVerify(SNIPPETS_VERIFY_TOPLEVEL).withFixtures({SNIPPETS_FIXTURE_KEY: SNIPPETS_FIXTURE_MODULE})
+            "import \"#{1:github.com/user/module}\"").withVerify(SNIPPETS_VERIFY_TOPLEVEL).withFixtures({SNIPPETS_FIXTURE_KEY: SNIPPETS_FIXTURE_MODULE}),
+        Snippet("importc", ["importc"], "Import a native C header with typed auto-bindings", top,
+            "import c \"<#{1:math.h}>\" as #{2:cmath}").withVerify(SNIPPETS_VERIFY_TOPLEVEL),
+        Snippet("importcpp", ["importcpp"], "Import a native C++ or HIP header with typed auto-bindings", top,
+            "import cpp \"<#{1:cmath}>\" as #{2:cppmath}").withVerify(SNIPPETS_VERIFY_TOPLEVEL)
     ]
 }
 
@@ -51,6 +55,10 @@ method snippetsDeclarations(): array<Snippet> {
             "method #{1:name} {\n\t#0\n}").withVerify(either),
         Snippet("methoda", ["methoda", "async"], "Async method: calls start on a virtual thread and return a task", top,
             "async method #{1:name}(#{2:integer value}): #{3:integer} {\n\t#0\n\treturn #{4:value}\n}").withVerify(SNIPPETS_VERIFY_TOPLEVEL),
+        Snippet("kernel", ["kernel", "gpukernel"], "Native GPU @Kernel method launchable via gpu.launch", top,
+            "@Kernel\nmethod #{1:scale}(ptr<float32> data, integer count) {\n\tvar idx = gpu.globalIdX()\n\tif (idx < count) {\n\t\t#0\n\t}\n}").withVerify(SNIPPETS_VERIFY_TOPLEVEL).withImports(["gpu"]),
+        Snippet("device", ["device", "gpudevice"], "Native GPU @Device helper callable from @Kernel methods", top,
+            "@Device\nmethod #{1:helper}(float32 value): float32 {\n\treturn #{2:value}\n}").withVerify(SNIPPETS_VERIFY_TOPLEVEL),
         snippetsTryRunSnippet(),
         Snippet("doc", ["doc"], "Documentation comment (a // block above the declaration)", topOrClass,
             "// #{1:What it does and why}").withVerify(either)

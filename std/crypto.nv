@@ -14,6 +14,18 @@ method sha1(string data): string native "nv_crypto_sha1"
 // SHA-256, as 32 raw bytes.
 method sha256(string data): string native "nv_crypto_sha256"
 
+// SHA-512, as 64 raw bytes.
+method sha512(string data): string native "nv_crypto_sha512"
+
+// RFC 2104 HMAC-SHA256, as 32 raw bytes.
+method hmacSha256(string key, string data): string native "nv_crypto_hmac_sha256"
+
+// RFC 5869 HKDF-SHA256 key derivation (`length` up to 8160 raw bytes).
+method hkdfSha256(string ikm, string salt, string info, integer length): string native "nv_crypto_hkdf_sha256"
+
+// Constant-time byte comparison (safe for MACs, signatures, and secret tokens).
+method timingSafeEqual(string a, string b): bool native "nv_crypto_timing_safe_equal"
+
 // 16 raw bytes.
 method md5(string data): string native "nv_crypto_md5"
 

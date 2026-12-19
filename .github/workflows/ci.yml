@@ -46,6 +46,7 @@ jobs:
           scripts/bootstrap.sh
           build/novusc test -j 4 test/unit
           test/run_tests.sh
+          test/run_examples.sh
           test/selfhost.sh
 
       - name: Bootstrap and test (windows)
@@ -87,6 +88,26 @@ jobs:
           name: docs-site
           path: novus/website/dist
 
+  vscode:
+    name: vscode-novus
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: vscode-novus
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: vscode-novus/package-lock.json
+      - name: Install, test, and verify grammars
+        run: |
+          npm ci
+          npm run copy-std
+          npm test
+          npm run test:grammars
+
   cross:
     name: cross (zig)
     runs-on: ubuntu-latest
@@ -120,7 +141,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [native, cross]
+    needs: [native, vscode, cross]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -130,16 +151,20 @@ jobs:
         with:
           name: novusc-cross
           path: release
-      - name: Verify release assets
+      - name: Verify release assets & generate SHA256SUMS
         run: |
           ls -la release
           test -f release/novusc-x86_64-linux-gnu
           test -f release/novusc-aarch64-macos
           test -f release/novusc-x86_64-windows-gnu.exe
           ! ls release/novus-lsp-* >/dev/null 2>&1
+          (cd release && sha256sum novusc-* > SHA256SUMS)
+          cat release/SHA256SUMS
       - uses: softprops/action-gh-release@v3
         with:
-          files: release/novusc-*
+          files: |
+            release/novusc-*
+            release/SHA256SUMS
           # tags like v0.1.0-pre.alpha.8 become GitHub pre-releases
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true

@@ -36,8 +36,8 @@ for needed in packages.txt contract_names.txt; do
         exit 2
     fi
 done
-STD_MODULES="project arrays base64 bits bridge bytes cli config crypto csv ffi fmt gpu hardware hash http io json log maps math net os path properties random regex strings tensor term test thread time toml unicode web yaml zlib"
-COMPILER_PACKAGES="ast codegen driver lexer loader nvh parser runtime std tester updater"
+STD_MODULES="project arrays base64 bits bridge bytes cli config crypto csv ffi fmt gpu hardware hash http io json log maps math net os path properties random regex strings tensor term test thread time toml unicode url web yaml zlib"
+COMPILER_PACKAGES="ast bundle cconvert codegen driver lexer libexport loader nativebuild nvh parallel parser progress runtime std tester updater"
 failures=0
 
 fail() {

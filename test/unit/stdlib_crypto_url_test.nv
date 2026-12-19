@@ -1,0 +1,174 @@
+package main
+
+import arrays
+import bytes
+import crypto
+import ffi
+import json
+import os
+import path
+import random
+import strings
+import test
+import time
+import url
+import zlib
+
+// Unit tests covering std/crypto (SHA-512, HMAC-SHA256, HKDF-SHA256, timingSafeEqual,
+// AES CFB-8, UUIDs), std/url (RFC 3986 parse/format/resolve/query/UTF-8 percent encoding),
+// and Phase C1 stdlib hardening fixes.
+
+method testCryptoSha512HmacHkdf() {
+    test.assertEqual(
+        crypto.hex(crypto.sha512("")),
+        "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+        "SHA-512 empty string vector"
+    )
+    test.assertEqual(
+        crypto.hex(crypto.sha512("abc")),
+        "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f",
+        "SHA-512 abc vector"
+    )
+    // RFC 4231 HMAC-SHA256 Test Cases 1 and 2
+    var key1 = bytes.fromHex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b")
+    test.assertEqual(
+        crypto.hex(crypto.hmacSha256(key1, "Hi There")),
+        "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7",
+        "HMAC-SHA256 RFC 4231 case 1"
+    )
+    test.assertEqual(
+        crypto.hex(crypto.hmacSha256("Jefe", "what do ya want for nothing?")),
+        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
+        "HMAC-SHA256 RFC 4231 case 2"
+    )
+    // RFC 5869 HKDF-SHA256 Test Case 1
+    var ikm = bytes.fromHex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b")
+    var salt = bytes.fromHex("000102030405060708090a0b0c")
+    var info = bytes.fromHex("f0f1f2f3f4f5f6f7f8f9")
+    test.assertEqual(
+        crypto.hex(crypto.hkdfSha256(ikm, salt, info, 42)),
+        "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
+        "HKDF-SHA256 RFC 5869 case 1"
+    )
+    // Constant-time comparison with NUL bytes and length mismatch
+    test.assertTrue(crypto.timingSafeEqual("ab" + chr(0) + "cd", "ab" + chr(0) + "cd"), "timingSafeEqual matches with NUL")
+    test.assertFalse(crypto.timingSafeEqual("ab" + chr(0) + "cd", "ab" + chr(0) + "ce"), "timingSafeEqual rejects trailing diff")
+    test.assertFalse(crypto.timingSafeEqual("abc", "abcd"), "timingSafeEqual rejects different lengths")
+}
+
+method testCryptoLegacyAndAes() {
+    test.assertEqual(crypto.hex(crypto.sha1("abc")), "a9993e364706816aba3e25717850c26c9cd0d89d", "SHA-1 abc")
+    test.assertEqual(crypto.hex(crypto.md5("abc")), "900150983cd24fb0d6963f7d28e17f72", "MD5 abc")
+    var u3 = crypto.uuidText(crypto.uuid3("ns:", "demo"))
+    test.assertEqual(u3.length(), 36, "uuid3 length")
+    test.assertEqual(u3.charAt(14), "3", "uuid3 version nibble")
+    var u4 = crypto.uuidText(crypto.uuid4())
+    test.assertEqual(u4.length(), 36, "uuid4 length")
+    test.assertEqual(u4.charAt(14), "4", "uuid4 version nibble")
+    var key = "0123456789abcdef"
+    var iv = "fedcba9876543210"
+    var enc = crypto.cipher(key, iv, true)
+    var dec = crypto.cipher(key, iv, false)
+    var ct = crypto.update(enc, "hello novus aes!")
+    var pt = crypto.update(dec, ct)
+    crypto.release(enc)
+    crypto.release(dec)
+    test.assertEqual(pt, "hello novus aes!", "AES-128 CFB-8 roundtrip")
+}
+
+method testUrlParseFormatAndResolve() {
+    test.assertEqual(url.encode("a b/ä?"), "a%20b%2F%C3%A4%3F", "UTF-8 percent encode")
+    test.assertEqual(url.decode("a%20b%2F%C3%A4%3F%ZZ"), "a b/ä?%ZZ", "UTF-8 decode preserves malformed %")
+    test.assertEqual(url.decodeQuery("hello+world%21"), "hello world!", "decodeQuery plus as space")
+    var qs = url.parseQuery("?b=hello+world&a=1&empty")
+    test.assertEqual(qs["a"], "1", "parseQuery a")
+    test.assertEqual(qs["b"], "hello world", "parseQuery b")
+    test.assertEqual(qs["empty"], "", "parseQuery empty value")
+    test.assertEqual(url.buildQuery({"z": 2, "a": "x y"}), "a=x%20y&z=2", "buildQuery deterministic sorted")
+
+    var parsed = url.parse("HTTPS://user:pw@example.com:8443/api/v1?x=1#top")
+    test.assertEqual(parsed["scheme"], "https", "scheme normalized lower")
+    test.assertEqual(parsed["userinfo"], "user:pw", "userinfo")
+    test.assertEqual(parsed["host"], "example.com", "host")
+    test.assertEqual(parsed["port"], "8443", "port")
+    test.assertEqual(parsed["path"], "/api/v1", "path")
+    test.assertEqual(parsed["query"], "x=1", "query")
+    test.assertEqual(parsed["fragment"], "top", "fragment")
+    test.assertEqual(parsed["origin"], "https://example.com:8443", "origin")
+    test.assertEqual(url.format(parsed), "https://user:pw@example.com:8443/api/v1?x=1#top", "format roundtrip")
+
+    var ipv6 = url.parse("http://[::1]:8080/health")
+    test.assertEqual(ipv6["host"], "[::1]", "IPv6 bracket host")
+    test.assertEqual(ipv6["port"], "8080", "IPv6 port")
+    test.assertEqual(url.resolve("https://a.io/dir/sub/page.html?old=1", "../other.html#s"), "https://a.io/dir/other.html#s", "relative resolve")
+    test.assertEqual(url.resolve("https://a.io/dir/page", "/root/x"), "https://a.io/root/x", "root-relative resolve")
+    test.assertEqual(url.resolve("https://a.io/dir/page", "http://b.io/z"), "http://b.io/z", "absolute resolve")
+}
+
+method testStdlibAuditFixes() {
+    test.assertEqual(strings.padLeftWith("a", 4, "xy"), "xyxa", "padLeftWith exact width")
+    test.assertEqual(strings.padRightWith("a", 4, "xy"), "axyx", "padRightWith exact width")
+    test.assertNull(arrays.min([]), "arrays.min empty returns null")
+    test.assertNull(arrays.max([]), "arrays.max empty returns null")
+    test.assertNull(arrays.first([]), "arrays.first empty returns null")
+    test.assertNull(arrays.last([]), "arrays.last empty returns null")
+    test.assertNull(random.pick([]), "random.pick empty returns null")
+
+    os.setEnv("NV_TEST_EMPTY_ENV", "")
+    test.assertEqual(os.envOr("NV_TEST_EMPTY_ENV", "fallback"), "", "envOr preserves defined empty var")
+    test.assertEqual(os.envOr("NV_TEST_NEVER_SET_987654", "fallback"), "fallback", "envOr uses fallback when unset")
+
+    test.assertTrue(time.parseIso("2024-02-29T12:00:00Z") > 0, "leap year Feb 29 accepted")
+    test.assertEqual(time.parseIso("2023-02-29T12:00:00Z"), -1, "non-leap year Feb 29 rejected")
+    test.assertEqual(time.parseIso("2024-04-31T00:00:00Z"), -1, "Apr 31 rejected")
+    test.assertEqual(time.parseIso("2024-01-01T00:00:00Zextra"), -1, "trailing garbage rejected")
+
+    var dir = test.tempDir("nv-json-save2")
+    var outPath = path.join(dir, "sub", "data.json")
+    json.save({"ok": true, "n": 7}, outPath)
+    var loaded = json.load(outPath)
+    test.assertEqual(loaded["n"], 7, "2-arg json.save creates parent dirs and roundtrips")
+    os.removeAll(dir)
+
+    zlib.decompress("not-valid-zlib", 0)
+    test.assertTrue(zlib.failed(), "zlib.failed set on bad input")
+    zlib.clearError()
+    test.assertFalse(zlib.failed(), "zlib.clearError resets error flag")
+}
+
+method testFfiNullGuardsAndNewArrays() {
+    var box = ffi.int32Box(99)
+    test.assertEqual(box.get(), 99, "int32Box get")
+    box.free()
+    test.assertEqual(box.ptr(), 0, "freed box zeroes raw ptr")
+    var trapped = false
+    try { box.get() } catch (err) { trapped = true }
+    test.assertTrue(trapped, "dereferencing freed FfiInt32Box traps safely")
+
+    var pbox = ffi.ptrBox()
+    test.assertTrue(pbox.isNull(), "fresh ptrBox isNull")
+    pbox.free()
+    test.assertTrue(pbox.isNull(), "freed ptrBox reports isNull safely")
+
+    var i64a = ffi.int64Array(3)
+    i64a.set(1, 1234567890123)
+    test.assertEqual(i64a.get(1), 1234567890123, "FfiInt64Array roundtrip")
+    i64a.free()
+
+    var u32a = ffi.uint32Array(2)
+    u32a.set(0, 3000000000)
+    test.assertEqual(u32a.get(0), 3000000000, "FfiUint32Array unsigned > 2^31 roundtrip")
+    u32a.free()
+
+    var u64a = ffi.uint64Array(2)
+    u64a.set(1, 42424242)
+    test.assertEqual(u64a.get(1), 42424242, "FfiUint64Array roundtrip")
+    u64a.free()
+
+    var pa = ffi.ptrArray(2)
+    var buf = ffi.alloc(16)
+    pa.set(0, buf)
+    test.assertEqual(pa.get(0), buf, "FfiPtrArray roundtrip")
+    ffi.free(buf)
+    pa.free()
+}

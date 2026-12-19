@@ -1,0 +1,200 @@
+package main
+
+import math
+import net
+import os
+import path
+import tensor
+import test
+import thread
+
+// Audit hardening tests: std/net loopback TCP, flag-injection rejection,
+// multi-threaded GEMM (M-split & N-split) + tensor NaN/dtype guards,
+// defer+sync LIFO ordering, compiler semantic checks, GPU error spans, and novus-lsp --fmt.
+
+method auditNovuscBin(): string {
+    var envBin = os.env("NOVUSC")
+    if (envBin != "" && os.isFile(envBin)) { return envBin }
+    var ext = ""
+    if (os.platform() == "windows") { ext = ".exe" }
+    var local = path.join(os.cwd(), "build", "novusc" + ext)
+    if (os.isFile(local)) { return local }
+    return "novusc" + ext
+}
+method auditLspBin(): string {
+    var ext = ""
+    if (os.platform() == "windows") { ext = ".exe" }
+    var local = path.join(os.cwd(), "build", "novus-lsp" + ext)
+    if (os.isFile(local)) { return local }
+    return ""
+}
+
+method testNetLoopbackTcpEcho() {
+    var server = -1
+    var port = 39410
+    while (port < 39440 && server < 0) {
+        server = net.listen("127.0.0.1", port)
+        if (server < 0) { port = port + 1 }
+    }
+    test.assertTrue(server >= 0, "net.listen bound loopback port")
+    var client = net.connect("127.0.0.1", port)
+    test.assertTrue(client >= 0, "net.connect succeeded")
+
+    var accepted = -1
+    var tries = 0
+    while (accepted < 0 && tries < 20) {
+        net.poll([server], 50)
+        accepted = net.accept(server)
+        tries = tries + 1
+    }
+    test.assertTrue(accepted >= 0, "net.accept accepted client")
+    test.assertEqual(net.peerHost(accepted), "127.0.0.1", "peerHost reports 127.0.0.1")
+    test.assertEqual(net.send(client, "ping-novus"), 10, "client sent 10 bytes")
+    net.poll([accepted], 200)
+    test.assertEqual(net.recv(accepted, 64), "ping-novus", "server received payload")
+    net.send(accepted, "pong-novus")
+    net.poll([client], 200)
+    test.assertEqual(net.recv(client, 64), "pong-novus", "client received echo")
+    net.close(client)
+    net.close(accepted)
+    net.close(server)
+}
+
+method testFlagInjectionBlocked() {
+    var bin = auditNovuscBin()
+    var dir = test.tempDir("nv-flag-inj")
+    var src = path.join(dir, "ok.nv")
+    os.writeFile(src, "method main { println 1 }\n")
+    var outBin = path.join(dir, "ok")
+
+    var badCli = os.spawn(bin, ["build", src, "-o", outBin, "--cflags", "-O2;echo PWNED"])
+    test.assertEqual(badCli["code"], 1, "CLI --cflags shell metachar rejected")
+    test.assertFalse(("" + badCli["stdout"]).contains("PWNED"), "no command execution via --cflags")
+
+    os.writeFile(path.join(dir, "project.nv"), "project \"ex.com/inj\"\nmain \"ok.nv\"\ncflag \"-O2$(id)\"\n")
+    var badMan = os.spawnWith(bin, ["build"], {"cwd": dir})
+    test.assertEqual(badMan["code"], 1, "manifest cflag shell metachar rejected")
+    os.removeAll(dir)
+}
+
+method testTensorMtGemmAndGuards() {
+    var prevThreads = tensor.threads()
+    tensor.setThreads(4)
+    // Large-M (M-split) and small-M wide-N (N-split) MT GEMM parity vs 1-thread reference
+    var a1 = tensor.randn(64, 64, 11)
+    var b1 = tensor.randn(64, 64, 22)
+    var mt1 = a1.matmul(b1)
+    var a2 = tensor.randn(4, 64, 33)
+    var b2 = tensor.randn(64, 256, 44)
+    var mt2 = a2.matmul(b2)
+    // Float64 MT GEMM
+    var a64 = tensor.zeros64(64, 32)
+    var b64 = tensor.zeros64(32, 64)
+    var i = 0
+    while (i < 64) { a64.put(i, i % 32, 2.0); b64.put(i % 32, i, 3.0); i = i + 1 }
+    var mt64 = a64.matmul(b64)
+
+    tensor.setThreads(1)
+    var ref1 = a1.matmul(b1)
+    var ref2 = a2.matmul(b2)
+    var ref64 = a64.matmul(b64)
+    tensor.setThreads(prevThreads)
+
+    test.assertNear(mt1.sub(ref1).l2Norm(), 0.0, 0.001, "MT GEMM f32 M-split matches 1T")
+    test.assertNear(mt2.sub(ref2).l2Norm(), 0.0, 0.001, "MT GEMM f32 N-split matches 1T")
+    test.assertNear(mt64.sub(ref64).l2Norm(), 0.0, 0.000001, "MT GEMM f64 matches 1T")
+
+    // NaN propagation through fast SIMD exp/tanh
+    var nanVal = math.sqrt(-1.0)
+    var nanT = tensor.fromArray([nanVal, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0])
+    var expOut = nanT.exp().get(0)
+    var tanhOut = nanT.tanh().get(0)
+    test.assertTrue(expOut != expOut, "tensor.exp preserves NaN")
+    test.assertTrue(tanhOut != tanhOut, "tensor.tanh preserves NaN")
+
+    // Dtype guard on layerNorm and adamwStep for float64
+    var x64 = tensor.zeros64(2, 4)
+    var lnErr = false
+    try { x64.layerNorm(null, null, 0.00001) } catch (err) { lnErr = true }
+    test.assertTrue(lnErr, "layerNorm rejects float64 cleanly")
+    var adamErr = false
+    try { x64.adamwStep(x64, x64, x64, 0.001, 0.9, 0.999, 0.00000001, 0.01, 1) } catch (err) { adamErr = true }
+    test.assertTrue(adamErr, "adamwStep rejects float64 cleanly")
+
+    // Stable crossEntropy loss + gradient check
+    var logits = tensor.matrix(2, 3, [1.0, 2.0, 3.0, 3.0, 1.0, 0.0])
+    var grad = tensor.zeros(2, 3)
+    var loss = logits.crossEntropy([2, 0], grad)
+    test.assertTrue(loss > 0.0 && loss < 1.0, "crossEntropy stable loss in expected range")
+    test.assertNear(grad.sum(), 0.0, 0.0001, "crossEntropy row gradients sum to zero")
+}
+
+method lifoDeferSyncHelper(object lock, array<string> trace): integer {
+    defer {
+        sync (lock) { trace.append("defer-acquired") }
+    }
+    sync (lock) {
+        trace.append("in-sync")
+        return 7
+    }
+    return 0
+}
+
+method testDeferSyncLifoOrder() {
+    var lock = thread.mutex()
+    var trace = []
+    var res = lifoDeferSyncHelper(lock, trace)
+    test.assertEqual(res, 7, "return value preserved")
+    test.assertEqual(trace.join(","), "in-sync,defer-acquired", "sync unlocked before outer defer ran")
+}
+
+method testCompilerAndLspAuditFixes() {
+    var bin = auditNovuscBin()
+    var dir = test.tempDir("nv-audit-cmp")
+
+    // Abstract-class -> concrete-subclass interface enforcement
+    var absSrc = path.join(dir, "abs_iface.nv")
+    os.writeFile(absSrc,
+        "define interface Named { name(): string }\n" +
+        "define abstract Base based Named {}\n" +
+        "define class Sub based Base {}\n" +
+        "method main { var s = Sub() }\n")
+    var absRes = os.spawn(bin, ["check", absSrc])
+    test.assertEqual(absRes["code"], 1, "subclass missing inherited interface method rejected")
+
+    // Duplicate global rejection
+    var dupSrc = path.join(dir, "dup_global.nv")
+    os.writeFile(dupSrc, "final X = 1\nfinal X = 2\nmethod main { println X }\n")
+    var dupRes = os.spawn(bin, ["check", dupSrc])
+    test.assertEqual(dupRes["code"], 1, "duplicate global rejected")
+
+    // afterEach runs even when a test fails/throws
+    var teFile = path.join(dir, "teardown_test.nv")
+    var marker = path.join(dir, "ran.txt")
+    os.writeFile(teFile,
+        "import os\nimport test\n" +
+        "method afterEach() { os.writeFile(\"" + marker.replace("\\", "/") + "\", \"cleaned\") }\n" +
+        "method testBoom() { throw \"fail-fast\" }\n")
+    var teRes = os.spawn(bin, ["test", teFile])
+    test.assertEqual(teRes["code"], 1, "throwing test exits 1")
+    test.assertEqual(readFile(marker), "cleaned", "afterEach ran despite thrown error")
+
+    // GPU kernel error preserves source file:line position
+    var gpuSrc = path.join(dir, "bad_gpu.nv")
+    os.writeFile(gpuSrc, "import gpu\n@Kernel\nmethod k(ptr<float32> a) {\n    try { a[0] = 1.0 } catch (e) {}\n}\nmethod main {}\n")
+    var gpuRes = os.spawn(bin, ["check", gpuSrc])
+    test.assertEqual(gpuRes["code"], 1, "invalid @Kernel construct rejected")
+    test.assertContains("" + gpuRes["stderr"], "bad_gpu.nv:4", "GPU error reports exact file:line")
+
+    // novus-lsp --fmt skips project.nv and returns non-zero on missing path
+    var lsp = auditLspBin()
+    if (lsp != "") {
+        var projFile = path.join(dir, "project.nv")
+        var projText = "project \"ex.com/fmt\"\nmain \"main.nv\"\n"
+        os.writeFile(projFile, projText)
+        test.assertEqual(os.spawn(lsp, ["--fmt", dir])["code"], 0, "novus-lsp --fmt dir exits 0")
+        test.assertEqual(readFile(projFile), projText, "novus-lsp --fmt preserves project.nv untouched")
+        test.assertTrue(os.spawn(lsp, ["--fmt", path.join(dir, "does_not_exist_999.nv")])["code"] != 0, "novus-lsp --fmt exits non-zero on missing path")
+    }
+    os.removeAll(dir)
+}

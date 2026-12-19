@@ -75,7 +75,7 @@ Both are generated; edit the sources (`runtime/`, `std/`) and run
 | `compiler/nativebuild/` | C/C++/HIP native header bindings, validated compiler/linker flag handling, and pkg-config integration |
 | `compiler/bundle/` | Native desktop & mobile installer/archive packager (`.deb`, `.rpm`, `.AppImage`, `.exe`, `.msi`, `.msix`, `.pkg`, `.dmg`, `.apk`, `.ipa`, `.zip`) |
 | `compiler/libexport/` | Shared/static library compiler (`novusc lib`) generating C/C++ headers, safe Rust crates, and Java JNI bindings |
-| `compiler/convert/` | C/C++/H/HPP to Novus (`.nv`) header binding generator and source transpiler (`novusc convert`) |
+| `compiler/cconvert/` | C/C++/H/HPP to Novus (`.nv`) header binding generator and source transpiler (`novusc convert`) |
 | `compiler/tester/` | Built-in test runner (`novusc test`) with parallel execution, filters, JSON output, and auto-generated test harnesses |
 | `compiler/progress/` | Animated CLI step progress renderer for build/check/bundle commands |
 | `compiler/runtime/` | The C runtime, embedded as a string |

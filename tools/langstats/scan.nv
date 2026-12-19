@@ -5,7 +5,7 @@ import path
 
 // Walking the tree and counting what is in it.
 
-private final SKIP_DIRS = { ".git": true, "build": true, "dist": true, "node_modules": true, "out": true, "mccloud-data": true, "generated": true }
+private final SKIP_DIRS = { ".git": true, "build": true, "dist": true, "node_modules": true, "out": true, "mccloud-data": true, "generated": true, "snapshot": true }
 private final GENERATED = { "bootstrap/novusc.c": true, "compiler/runtime/runtime.nv": true, "compiler/std/stdlib.nv": true, "vscode-novus/package-lock.json": true }
 
 define class Stat {
@@ -64,7 +64,7 @@ method languageOf(string name): string {
     if (byName.has(name)) {
         return byName[name]
     }
-    var byExt = { ".nv": "Novus", ".c": "C", ".h": "C", ".cpp": "C++", ".hpp": "C++", ".ts": "TypeScript",
+    var byExt = { ".nv": "Novus", ".nvh": "Novus HTML", ".nvmd": "Novus Markdown", ".c": "C", ".h": "C", ".cpp": "C++", ".hpp": "C++", ".ts": "TypeScript",
         ".js": "JavaScript", ".py": "Python", ".sh": "Shell", ".ps1": "PowerShell", ".cmd": "Batchfile",
         ".bat": "Batchfile", ".java": "Java", ".rs": "Rust", ".go": "Go", ".zig": "Zig",
         ".json": "JSON", ".yml": "YAML", ".yaml": "YAML", ".toml": "TOML", ".md": "Markdown", ".txt": "Text",
@@ -83,7 +83,7 @@ method languageOf(string name): string {
 // programming | markup | data | prose  (GitHub counts programming, markup)
 method kindOf(string language): string {
     var kinds = { "JSON": "data", "YAML": "data", "TOML": "data", "Test data": "data", "Config": "data",
-        "Markdown": "prose", "Text": "prose", "HTML": "markup", "CSS": "markup", "SVG": "markup" }
+        "Markdown": "prose", "Novus Markdown": "prose", "Text": "prose", "HTML": "markup", "Novus HTML": "markup", "CSS": "markup", "SVG": "markup" }
     if (kinds.has(language)) {
         return kinds[language]
     }

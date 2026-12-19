@@ -49521,10 +49521,10 @@ static nv f_driver__cFlags_1(nv a0) {
         l_flags = nv_add_fast(l_flags, (&nv_lits[2502]));
     }
     if (nv_ne_bool(nv_env((&nv_lits[2503])), (&nv_lits[7]))) {
-        l_flags = nv_add_chain(3, l_flags, (&nv_lits[21]), nv_env((&nv_lits[2503])));
+        l_flags = nv_add_chain(3, l_flags, (&nv_lits[21]), f_nativebuild__validateNativeFlag_2((&nv_lits[2503]), nv_env((&nv_lits[2503]))));
     }
     if (nv_truthy(nv_has_key(l_options, "has", (&nv_lits[2192])))) {
-        l_flags = nv_add_chain(3, l_flags, (&nv_lits[21]), nv_index(l_options, (&nv_lits[2192])));
+        l_flags = nv_add_chain(3, l_flags, (&nv_lits[21]), f_nativebuild__validateNativeFlag_2((&nv_lits[2192]), nv_index(l_options, (&nv_lits[2192]))));
     }
     nv_trace_leave(); return nv_coerce_string(l_flags);
     nv_trace_leave();
@@ -49884,10 +49884,10 @@ static nv f_driver__cFlagsForPlan_2(nv a0, nv a1) {
         l_flags = nv_add_chain(3, l_flags, (&nv_lits[21]), nv_index(l_plan, (&nv_lits[2195])));
     }
     if (nv_ne_bool(nv_env((&nv_lits[2503])), (&nv_lits[7]))) {
-        l_flags = nv_add_chain(3, l_flags, (&nv_lits[21]), nv_env((&nv_lits[2503])));
+        l_flags = nv_add_chain(3, l_flags, (&nv_lits[21]), f_nativebuild__validateNativeFlag_2((&nv_lits[2503]), nv_env((&nv_lits[2503]))));
     }
     if (nv_truthy(nv_has_key(l_options, "has", (&nv_lits[2192])))) {
-        l_flags = nv_add_chain(3, l_flags, (&nv_lits[21]), nv_index(l_options, (&nv_lits[2192])));
+        l_flags = nv_add_chain(3, l_flags, (&nv_lits[21]), f_nativebuild__validateNativeFlag_2((&nv_lits[2192]), nv_index(l_options, (&nv_lits[2192]))));
     }
     nv_trace_leave(); return nv_coerce_string(l_flags);
     nv_trace_leave();

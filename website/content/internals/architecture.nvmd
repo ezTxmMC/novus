@@ -42,7 +42,7 @@ one .c file  ──►  cc  ──►  native binary
 | `nativebuild/` | C/C++/HIP native header bindings, validated compiler/linker flags, pkg-config |
 | `bundle/` | native desktop & mobile installer/archive packaging (`deb`, `rpm`, `AppImage`, `exe`, `msi`, `msix`, `pkg`, `dmg`, `apk`, `ipa`, `zip`) |
 | `libexport/` | shared/static library export (`novusc lib`) with C/C++, Rust, and Java JNI bindings |
-| `convert/` | C/C++/H/HPP to Novus converter (`novusc convert`) |
+| `cconvert/` | C/C++/H/HPP to Novus converter (`novusc convert`) |
 | `tester/` | built-in test discovery, auto-harness generation, and parallel runner (`novusc test`) |
 | `manifest/` | `project.nv` manifests and git dependencies |
 | `std/` | the 38 standard library modules, embedded as strings |

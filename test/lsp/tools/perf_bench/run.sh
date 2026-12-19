@@ -27,7 +27,7 @@ for name in "$@"; do
         index) "$RUNNER" run index "$BINARY" "$WORK" "$HERE" "$WORK/syn500" pkg040/f05.nv ;;
         rebuild) "$RUNNER" run rebuild "$BINARY" "$WORK" "$HERE" "$WORK/syn500" pkg040/f05.nv ;;
         refs) "$RUNNER" run refs "$BINARY" "$WORK" "$HERE" "$WORK/syn500" pkg040/f05.nv step1 limit ;;
-        real) "$RUNNER" run real "$BINARY" "$WORK" "$HERE" "$ROOT" compiler/nvh/nvh.nv ;;
+        real) "$RUNNER" run real "$BINARY" "$WORK" "$HERE" "$ROOT" compiler/nvh/transpile.nv ;;
         session) "$RUNNER" run session "$BINARY" "$WORK" "$HERE" "$WORK/size2000" main.nv 10000 ;;
         huge) "$RUNNER" run huge "$BINARY" "$WORK" "$HERE" huge10k 70 ;;
         huge2) "$RUNNER" run huge2 "$BINARY" "$WORK" "$HERE" huge10k ;;

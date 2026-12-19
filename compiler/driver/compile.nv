@@ -141,10 +141,10 @@ method cFlags(map<string, string> options): string {
         flags = flags + " -ffunction-sections -fdata-sections"
     }
     if (env("NOVUS_CFLAGS") != "") {
-        flags = flags + " " + env("NOVUS_CFLAGS")
+        flags = flags + " " + validateNativeFlag("NOVUS_CFLAGS", env("NOVUS_CFLAGS"))
     }
     if (options.has("--cflags")) {
-        flags = flags + " " + options["--cflags"]
+        flags = flags + " " + validateNativeFlag("--cflags", options["--cflags"])
     }
     return flags
 }
@@ -447,10 +447,10 @@ method cFlagsForPlan(map<string, string> options, map<string, string> plan): str
         flags = flags + " " + plan["cflags"]
     }
     if (env("NOVUS_CFLAGS") != "") {
-        flags = flags + " " + env("NOVUS_CFLAGS")
+        flags = flags + " " + validateNativeFlag("NOVUS_CFLAGS", env("NOVUS_CFLAGS"))
     }
     if (options.has("--cflags")) {
-        flags = flags + " " + options["--cflags"]
+        flags = flags + " " + validateNativeFlag("--cflags", options["--cflags"])
     }
     return flags
 }

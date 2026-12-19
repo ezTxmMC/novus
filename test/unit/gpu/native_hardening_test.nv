@@ -73,7 +73,7 @@ method testStructCharSetFieldEvalOrderAndMixedExtern() {
     var src = path.join(dir, "main.nv")
     os.writeFile(src, prog)
     var res = os.spawn(bin, ["run", src])
-    test.assertEqual(res["code"], 0, "mixed extern c + C++17 + struct intrinsics exits 0")
+    test.assertEqual(res["code"], 0, "mixed extern c + C++17 + struct intrinsics exits 0: " + res["stderr"])
     test.assertStartsWith(("" + res["stdout"]).trim(), "novus-gpu-o|PV|50|true|7|5.0", "char[N] setField, PV eval order, extern c/cpp overloads, null trap")
 }
 

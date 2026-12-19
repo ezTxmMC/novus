@@ -311,12 +311,12 @@ method genTryStatement(string node, string indent, map<string, string> prog, map
     }
     var out = indent + "{" + nl()
     out = out + inner + "jmp_buf nv_jb" + id + ";" + nl()
-    out = out + inner + "jmp_buf *" + outerVar + " = nv_trap;" + nl()
-    out = out + inner + "int nv_vd" + id + " = nv_visit_depth;" + nl()
-    out = out + inner + "int nv_ss" + id + " = nv_sync_depth_get();" + nl()
-    out = out + inner + "int nv_td" + id + " = nv_trace_depth_get();" + nl()
+    out = out + inner + "jmp_buf *volatile " + outerVar + " = nv_trap;" + nl()
+    out = out + inner + "int volatile nv_vd" + id + " = nv_visit_depth;" + nl()
+    out = out + inner + "int volatile nv_ss" + id + " = nv_sync_depth_get();" + nl()
+    out = out + inner + "int volatile nv_td" + id + " = nv_trace_depth_get();" + nl()
     out = out + inner + "nv_trap = &nv_jb" + id + ";" + nl()
-    out = out + inner + "if (setjmp(nv_jb" + id + ") == 0) {" + nl()
+    out = out + inner + "if (nv_setjmp(nv_jb" + id + ") == 0) {" + nl()
     out = out + genBlock(tryBlock, inner + INDENT_STEP, prog, ctx, locals)
     out = out + inner + INDENT_STEP + "nv_trap = " + outerVar + ";" + nl()
     ctx["traps"] = outerTraps

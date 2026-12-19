@@ -119,13 +119,13 @@ method genDeferBlock(string block, string indent, map<string, string> prog, map<
         ctx["traps"] = outerTraps + " " + outerTrapVar
     }
     out = out + inner + "jmp_buf nv_djb" + id + ";" + nl()
-    out = out + inner + "jmp_buf *" + outerTrapVar + " = nv_trap;" + nl()
-    out = out + inner + "int nv_dvd" + id + " = nv_visit_depth;" + nl()
-    out = out + inner + "int nv_dss" + id + " = nv_sync_depth_get();" + nl()
-    out = out + inner + "int nv_dtd" + id + " = nv_trace_depth_get();" + nl()
+    out = out + inner + "jmp_buf *volatile " + outerTrapVar + " = nv_trap;" + nl()
+    out = out + inner + "int volatile nv_dvd" + id + " = nv_visit_depth;" + nl()
+    out = out + inner + "int volatile nv_dss" + id + " = nv_sync_depth_get();" + nl()
+    out = out + inner + "int volatile nv_dtd" + id + " = nv_trace_depth_get();" + nl()
     out = out + inner + "int volatile nv_derr" + id + " = 0;" + nl()
     out = out + inner + "nv_trap = &nv_djb" + id + ";" + nl()
-    out = out + inner + "if (setjmp(nv_djb" + id + ") == 0) {" + nl()
+    out = out + inner + "if (nv_setjmp(nv_djb" + id + ") == 0) {" + nl()
     out = out + genBlockSlice(block, 1, inner + INDENT_STEP, prog, ctx, locals, blockVars)
     out = out + inner + INDENT_STEP + "nv_trap = " + outerTrapVar + ";" + nl()
     out = out + inner + "} else {" + nl()

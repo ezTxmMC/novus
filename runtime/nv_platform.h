@@ -31,6 +31,16 @@
 #include <limits.h>
 #include <math.h>
 #include <setjmp.h>
+#if defined(_WIN32) && defined(__MINGW32__) && (defined(__x86_64__) || defined(_M_X64))
+/* On x86_64 MinGW-w64 (UCRT/MSVCRT), passing NULL as the frame pointer skips
+ * Windows SEH RtlUnwindEx during longjmp(), avoiding 0xC0000005 crashes in
+ * C++17 SEH frames and virtual-thread fibers while preserving full register restore. */
+#define nv_setjmp(buf) _setjmp((buf), 0)
+#elif defined(_WIN32) && defined(__MINGW32__) && (defined(__aarch64__) || defined(_M_ARM64))
+#define nv_setjmp(buf) _setjmpex((buf), 0)
+#else
+#define nv_setjmp(buf) setjmp(buf)
+#endif
 #include <signal.h>
 #include <stdarg.h>
 #include <stddef.h>

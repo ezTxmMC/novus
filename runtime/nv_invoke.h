@@ -626,7 +626,7 @@ static nv nv_try_run(nv task) {
     int traceDepth = nv_trace_depth_get();
     nv_trap_failed = 0;
     nv_trap = &here;
-    if (setjmp(here) == 0) {
+    if (nv_setjmp(here) == 0) {
         result = nv_invoke0(task, "run");
         nv_trap_failed = 0;
     } else {

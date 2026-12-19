@@ -269,7 +269,7 @@ static nv nv_json_try_parse(nv text) {
     nv result;
     nv_trap_save(&saved);
     nv_trap = &here;
-    if (setjmp(here) != 0) {
+    if (nv_setjmp(here) != 0) {
         nv_visit_depth = visiting;
         return nv_json_leave_trap(outer, &saved, nv_nil);
     }

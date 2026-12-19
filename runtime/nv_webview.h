@@ -44,7 +44,7 @@ static void nv_wv_deliver_message(const char *msg) {
     traceDepth = nv_trace_depth_get();
     nv_trap_failed = 0;
     nv_trap = &here;
-    if (setjmp(here) == 0) {
+    if (nv_setjmp(here) == 0) {
         nv_invoke1(nv_wv_handler, "onMessage", nv_str(msg));
         nv_trap_failed = 0;
     } else {
@@ -73,7 +73,7 @@ static void nv_wv_deliver_tick(void) {
     traceDepth = nv_trace_depth_get();
     nv_trap_failed = 0;
     nv_trap = &here;
-    if (setjmp(here) == 0) {
+    if (nv_setjmp(here) == 0) {
         nv_invoke0(nv_wv_handler, "onTick");
         nv_trap_failed = 0;
     } else {

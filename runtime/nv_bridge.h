@@ -37,7 +37,7 @@ static nv nv_bridge_invoke(nv target, nv nameVal, nv argsArr) {
 
     nv_trap_failed = 0;
     nv_trap = &here;
-    if (setjmp(here) == 0) {
+    if (nv_setjmp(here) == 0) {
         NvClass *cls = target->cls;
         NvMethod *m = nv_class_find_method(cls, mname, nargs);
         if (m) {

@@ -14,19 +14,46 @@
 
 static nv nv_os_set_env(nv name, nv value) {
 #ifdef _WIN32
-    return nv_bool(_putenv_s(nv_display(name), nv_display(value)) == 0);
+    const char *k = nv_display(name);
+    const char *v = nv_display(value);
+    if (!k || !k[0]) {
+        return nv_bool(0);
+    }
+    _putenv_s(k, v);
+    return nv_bool(SetEnvironmentVariableA(k, v) != 0);
 #else
     return nv_bool(setenv(nv_display(name), nv_display(value), 1) == 0);
 #endif
 }
 
 static nv nv_os_has_env(nv name) {
+#ifdef _WIN32
+    const char *k = nv_display(name);
+    char probe[2];
+    if (!k || !k[0]) {
+        return nv_bool(0);
+    }
+    if (getenv(k) != 0) {
+        return nv_bool(1);
+    }
+    SetLastError(0);
+    if (GetEnvironmentVariableA(k, probe, (DWORD)sizeof(probe)) > 0) {
+        return nv_bool(1);
+    }
+    return nv_bool(GetLastError() != ERROR_ENVVAR_NOT_FOUND);
+#else
     return nv_bool(getenv(nv_display(name)) != 0);
+#endif
 }
 
 static nv nv_os_unset_env(nv name) {
 #ifdef _WIN32
-    return nv_bool(_putenv_s(nv_display(name), "") == 0);
+    const char *k = nv_display(name);
+    if (!k || !k[0]) {
+        return nv_bool(0);
+    }
+    _putenv_s(k, "");
+    return nv_bool(SetEnvironmentVariableA(k, NULL) != 0);
 #else
     return nv_bool(unsetenv(nv_display(name)) == 0);
 #endif

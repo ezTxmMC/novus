@@ -116,6 +116,8 @@ method testStdlibAuditFixes() {
 
     os.setEnv("NV_TEST_EMPTY_ENV", "")
     test.assertEqual(os.envOr("NV_TEST_EMPTY_ENV", "fallback"), "", "envOr preserves defined empty var")
+    os.unsetEnv("NV_TEST_EMPTY_ENV")
+    test.assertEqual(os.envOr("NV_TEST_EMPTY_ENV", "fallback"), "fallback", "envOr falls back after unsetEnv")
     test.assertEqual(os.envOr("NV_TEST_NEVER_SET_987654", "fallback"), "fallback", "envOr uses fallback when unset")
 
     test.assertTrue(time.parseIso("2024-02-29T12:00:00Z") > 0, "leap year Feb 29 accepted")

@@ -328,8 +328,29 @@ static nv nv_exec_program(nv exe, nv args, nv replace) {
 }
 
 static nv nv_env(nv name) {
-    const char *v = getenv(nv_display(name));
-    return nv_str(v ? v : "");
+    const char *k = nv_display(name);
+    const char *v = getenv(k);
+    if (v) {
+        return nv_str(v);
+    }
+#ifdef _WIN32
+    if (k && k[0]) {
+        char sbuf[512];
+        DWORD n = GetEnvironmentVariableA(k, sbuf, (DWORD)sizeof(sbuf));
+        if (n > 0 && n < (DWORD)sizeof(sbuf)) {
+            return nv_strn(sbuf, (int)n);
+        }
+        if (n >= (DWORD)sizeof(sbuf)) {
+            char *heap = (char *)nv_alloc_atomic((size_t)n + 1);
+            DWORD got = GetEnvironmentVariableA(k, heap, n);
+            if (got > 0 && got < n) {
+                heap[got] = 0;
+                return nv_str_own(heap, (int)got);
+            }
+        }
+    }
+#endif
+    return nv_str("");
 }
 
 static nv nv_exit(nv code) {

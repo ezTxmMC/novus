@@ -238,7 +238,17 @@ static nv nv_net_connect(nv host, nv port) {
         snprintf(nv_net_message, sizeof(nv_net_message), "connect: cannot resolve host");
         return nv_int(-1);
     }
+#if defined(__linux__) && defined(SOCK_CLOEXEC)
+    s = socket(info->ai_family, info->ai_socktype | SOCK_CLOEXEC, info->ai_protocol);
+#else
     s = socket(info->ai_family, info->ai_socktype, info->ai_protocol);
+#if !defined(_WIN32) && defined(FD_CLOEXEC)
+    if (s != NV_BADSOCK) {
+        int fl = fcntl(s, F_GETFD, 0);
+        if (fl >= 0) { fcntl(s, F_SETFD, fl | FD_CLOEXEC); }
+    }
+#endif
+#endif
     if (s == NV_BADSOCK) {
         nv_net_fail("socket");
         freeaddrinfo(info);

@@ -79,6 +79,8 @@ static nv nv_os_run(nv cmd) {
 }
 
 #ifndef _WIN32
+extern char **environ;
+
 typedef struct {
     char *key;
     char *val;
@@ -115,19 +117,6 @@ static NvEnvEdit *nv_proc_extract_env(nv optsVal, int *outCount) {
     return edits;
 }
 
-static void nv_proc_apply_env(const NvEnvEdit *edits, int count) {
-    for (int i = 0; i < count; i++) {
-        if (!edits[i].key) {
-            continue;
-        }
-        if (edits[i].unset) {
-            unsetenv(edits[i].key);
-        } else if (edits[i].val) {
-            setenv(edits[i].key, edits[i].val, 1);
-        }
-    }
-}
-
 static void nv_proc_free_env(NvEnvEdit *edits, int count) {
     if (!edits) {
         return;
@@ -137,6 +126,77 @@ static void nv_proc_free_env(NvEnvEdit *edits, int count) {
         free(edits[i].val);
     }
     free(edits);
+}
+
+/* Builds a standalone envp array BEFORE fork() so the child process never
+ * calls malloc/setenv/unsetenv (which are not async-signal-safe). */
+static char **nv_proc_build_envp(const NvEnvEdit *edits, int count) {
+    int baseCount = 0;
+    char **envp;
+    int out = 0, i, j;
+    if (count <= 0) {
+        return 0;
+    }
+    if (environ) {
+        while (environ[baseCount]) {
+            baseCount++;
+        }
+    }
+    envp = (char **)calloc((size_t)(baseCount + count + 1), sizeof(char *));
+    if (!envp) {
+        nv_error("out of memory");
+    }
+    for (i = 0; i < baseCount; i++) {
+        const char *entry = environ[i];
+        const char *eq = strchr(entry, '=');
+        size_t klen = eq ? (size_t)(eq - entry) : strlen(entry);
+        int overridden = 0;
+        for (j = 0; j < count; j++) {
+            if (edits[j].key && strlen(edits[j].key) == klen && memcmp(edits[j].key, entry, klen) == 0) {
+                overridden = 1;
+                break;
+            }
+        }
+        if (!overridden) {
+            envp[out++] = strdup(entry);
+        }
+    }
+    for (j = 0; j < count; j++) {
+        if (!edits[j].key || edits[j].unset || !edits[j].val) {
+            continue;
+        }
+        size_t kl = strlen(edits[j].key);
+        size_t vl = strlen(edits[j].val);
+        char *kv = (char *)malloc(kl + 1 + vl + 1);
+        if (kv) {
+            memcpy(kv, edits[j].key, kl);
+            kv[kl] = '=';
+            memcpy(kv + kl + 1, edits[j].val, vl + 1);
+            envp[out++] = kv;
+        }
+    }
+    envp[out] = 0;
+    return envp;
+}
+
+static void nv_proc_free_envp(char **envp) {
+    int i;
+    if (!envp) {
+        return;
+    }
+    for (i = 0; envp[i]; i++) {
+        free(envp[i]);
+    }
+    free(envp);
+}
+
+static void nv_proc_set_cloexec(int fd) {
+    if (fd >= 0) {
+        int fl = fcntl(fd, F_GETFD, 0);
+        if (fl >= 0) {
+            fcntl(fd, F_SETFD, fl | FD_CLOEXEC);
+        }
+    }
 }
 
 static long long nv_rusage_max_rss_kb(const struct rusage *ru) {
@@ -156,6 +216,30 @@ static const char *nv_win_slashes(const char *path) {
         nv_sb_addc(&sb, *path == '/' ? '\\' : *path);
     }
     return nv_sb_finish(&sb);
+}
+
+static int nv_win_env_key_valid(const char *k) {
+    const char *p;
+    if (!k || !k[0]) {
+        return 0;
+    }
+    for (p = k; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (!(isalnum(c) || c == '_' || c == '.' || c == '-')) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int nv_win_env_val_safe(const char *v) {
+    const char *p;
+    for (p = v; *p; p++) {
+        if (*p == '"' || *p == '%' || *p == '!' || *p == '\r' || *p == '\n') {
+            return 0;
+        }
+    }
+    return 1;
 }
 #endif
 
@@ -177,11 +261,20 @@ static nv nv_os_spawn(nv program, nv argsVal, nv optsVal) {
             for (i = 0; i < vEnv->m->len; i++) {
                 const char *k = vEnv->m->items[i].key;
                 nv v = vEnv->m->items[i].val;
+                if (!nv_win_env_key_valid(k)) {
+                    nv_sb_free(&cmd);
+                    nv_error("os.spawn: unsafe env key '%s'", k);
+                }
                 nv_sb_add(&cmd, "set \"");
                 nv_sb_add(&cmd, k);
                 nv_sb_addc(&cmd, '=');
                 if (v && nv_type_of(v) != NV_NULL) {
-                    nv_sb_add(&cmd, nv_display(v));
+                    const char *vs = nv_display(v);
+                    if (!nv_win_env_val_safe(vs)) {
+                        nv_sb_free(&cmd);
+                        nv_error("os.spawn: unsafe character in env value for '%s'", k);
+                    }
+                    nv_sb_add(&cmd, vs);
                 }
                 nv_sb_add(&cmd, "\" & ");
                 hasPrefix = 1;
@@ -244,12 +337,15 @@ static nv nv_os_spawn(nv program, nv argsVal, nv optsVal) {
     long long timeoutMs = 0;
     int envCount = 0;
     NvEnvEdit *envEdits = nv_proc_extract_env(optsVal, &envCount);
+    char **childEnvp = nv_proc_build_envp(envEdits, envCount);
     int inPipe[2] = {-1, -1};
     int outPipe[2] = {-1, -1};
     int errPipe[2] = {-1, -1};
     char **argv;
+    char *cwdCopy = 0;
     pid_t pid;
     int i;
+    nv_proc_free_env(envEdits, envCount);
     if (optsVal && nv_type_of(optsVal) == NV_MAP) {
         nv vIn = nv_map_get(optsVal->m, "stdin");
         nv vCwd = nv_map_get(optsVal->m, "cwd");
@@ -264,23 +360,34 @@ static nv nv_os_spawn(nv program, nv argsVal, nv optsVal) {
             timeoutMs = nv_as_int(vTo);
         }
     }
-    argv = (char **)malloc(sizeof(char *) * (size_t)(argc + 2));
+    argv = (char **)calloc((size_t)(argc + 2), sizeof(char *));
     if (!argv) {
-        nv_proc_free_env(envEdits, envCount);
+        nv_proc_free_envp(childEnvp);
         nv_error("out of memory");
     }
-    argv[0] = (char *)prog;
+    argv[0] = strdup(prog);
     for (i = 0; i < argc; i++) {
-        argv[i + 1] = (char *)nv_display(argsVal->a->items[i]);
+        argv[i + 1] = strdup(nv_display(argsVal->a->items[i]));
     }
     argv[argc + 1] = 0;
+    if (cwdPath) {
+        cwdCopy = strdup(cwdPath);
+    }
     if (pipe(outPipe) != 0 || pipe(errPipe) != 0 || (stdinData && pipe(inPipe) != 0)) {
         if (inPipe[0] >= 0) { close(inPipe[0]); close(inPipe[1]); }
         if (outPipe[0] >= 0) { close(outPipe[0]); close(outPipe[1]); }
         if (errPipe[0] >= 0) { close(errPipe[0]); close(errPipe[1]); }
+        for (i = 0; i <= argc; i++) { free(argv[i]); }
         free(argv);
-        nv_proc_free_env(envEdits, envCount);
+        free(cwdCopy);
+        nv_proc_free_envp(childEnvp);
         nv_error("os.spawn: pipe failed");
+    }
+    nv_proc_set_cloexec(inPipe[0]); nv_proc_set_cloexec(inPipe[1]);
+    nv_proc_set_cloexec(outPipe[0]); nv_proc_set_cloexec(outPipe[1]);
+    nv_proc_set_cloexec(errPipe[0]); nv_proc_set_cloexec(errPipe[1]);
+    if (stdinData) {
+        signal(SIGPIPE, SIG_IGN);
     }
     fflush(stdout);
     fflush(stderr);
@@ -301,15 +408,19 @@ static nv nv_os_spawn(nv program, nv argsVal, nv optsVal) {
         dup2(errPipe[1], STDERR_FILENO);
         close(outPipe[0]); close(outPipe[1]);
         close(errPipe[0]); close(errPipe[1]);
-        nv_proc_apply_env(envEdits, envCount);
-        if (cwdPath && chdir(cwdPath) != 0) {
+        if (childEnvp) {
+            environ = childEnvp;
+        }
+        if (cwdCopy && chdir(cwdCopy) != 0) {
             _exit(126);
         }
-        execvp(prog, argv);
+        execvp(argv[0], argv);
         _exit(127);
     }
+    for (i = 0; i <= argc; i++) { free(argv[i]); }
     free(argv);
-    nv_proc_free_env(envEdits, envCount);
+    free(cwdCopy);
+    nv_proc_free_envp(childEnvp);
     if (inPipe[0] >= 0) { close(inPipe[0]); }
     close(outPipe[1]);
     close(errPipe[1]);

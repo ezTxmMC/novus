@@ -113,6 +113,8 @@ static nv nv_os_proc_start(nv program, nv argsVal, nv optsVal) {
     const char *stderrPath = 0;
     int envCount = 0;
     NvEnvEdit *envEdits = nv_proc_extract_env(optsVal, &envCount);
+    char **childEnvp = nv_proc_build_envp(envEdits, envCount);
+    nv_proc_free_env(envEdits, envCount);
     if (optsVal && nv_type_of(optsVal) == NV_MAP) {
         nv vCwd = nv_map_get(optsVal->m, "cwd");
         nv vErr = nv_map_get(optsVal->m, "stderrPath");
@@ -138,7 +140,7 @@ static nv nv_os_proc_start(nv program, nv argsVal, nv optsVal) {
     }
     NV_STATIC_UNLOCK(nv_proc_mu);
     if (slotIdx < 0) {
-        nv_proc_free_env(envEdits, envCount);
+        nv_proc_free_envp(childEnvp);
         return nv_int(-1);
     }
     int inPipe[2] = {-1, -1};
@@ -151,19 +153,30 @@ static nv nv_os_proc_start(nv program, nv argsVal, nv optsVal) {
         NV_STATIC_LOCK(nv_proc_mu);
         nv_proc_slots[slotIdx].inUse = 0;
         NV_STATIC_UNLOCK(nv_proc_mu);
-        nv_proc_free_env(envEdits, envCount);
+        nv_proc_free_envp(childEnvp);
         return nv_int(-1);
     }
-    char **argv = (char **)malloc(sizeof(char *) * (size_t)(argc + 2));
+    nv_proc_set_cloexec(inPipe[0]); nv_proc_set_cloexec(inPipe[1]);
+    nv_proc_set_cloexec(outPipe[0]); nv_proc_set_cloexec(outPipe[1]);
+    nv_proc_set_cloexec(errPipe[0]); nv_proc_set_cloexec(errPipe[1]);
+    char **argv = (char **)calloc((size_t)(argc + 2), sizeof(char *));
     if (!argv) {
-        nv_proc_free_env(envEdits, envCount);
+        if (inPipe[0] >= 0) { close(inPipe[0]); close(inPipe[1]); }
+        if (outPipe[0] >= 0) { close(outPipe[0]); close(outPipe[1]); }
+        if (errPipe[0] >= 0) { close(errPipe[0]); close(errPipe[1]); }
+        NV_STATIC_LOCK(nv_proc_mu);
+        nv_proc_slots[slotIdx].inUse = 0;
+        NV_STATIC_UNLOCK(nv_proc_mu);
+        nv_proc_free_envp(childEnvp);
         nv_error("out of memory");
     }
-    argv[0] = (char *)prog;
+    argv[0] = strdup(prog);
     for (int i = 0; i < argc; i++) {
-        argv[i + 1] = (char *)nv_display(argsVal->a->items[i]);
+        argv[i + 1] = strdup(nv_display(argsVal->a->items[i]));
     }
     argv[argc + 1] = 0;
+    char *cwdCopy = cwdPath ? strdup(cwdPath) : 0;
+    char *errCopy = stderrPath ? strdup(stderrPath) : 0;
     signal(SIGPIPE, SIG_IGN);
     fflush(stdout);
     fflush(stderr);
@@ -173,8 +186,8 @@ static nv nv_os_proc_start(nv program, nv argsVal, nv optsVal) {
         dup2(outPipe[1], STDOUT_FILENO);
         close(inPipe[0]); close(inPipe[1]);
         close(outPipe[0]); close(outPipe[1]);
-        if (stderrPath) {
-            int efd = open(stderrPath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (errCopy) {
+            int efd = open(errCopy, O_WRONLY | O_CREAT | O_TRUNC, 0644);
             if (efd >= 0) {
                 dup2(efd, STDERR_FILENO);
                 close(efd);
@@ -183,15 +196,20 @@ static nv nv_os_proc_start(nv program, nv argsVal, nv optsVal) {
             dup2(errPipe[1], STDERR_FILENO);
             close(errPipe[0]); close(errPipe[1]);
         }
-        nv_proc_apply_env(envEdits, envCount);
-        if (cwdPath && chdir(cwdPath) != 0) {
+        if (childEnvp) {
+            environ = childEnvp;
+        }
+        if (cwdCopy && chdir(cwdCopy) != 0) {
             _exit(126);
         }
-        execvp(prog, argv);
+        execvp(argv[0], argv);
         _exit(127);
     }
+    for (int i = 0; i <= argc; i++) { free(argv[i]); }
     free(argv);
-    nv_proc_free_env(envEdits, envCount);
+    free(cwdCopy);
+    free(errCopy);
+    nv_proc_free_envp(childEnvp);
     close(inPipe[0]);
     close(outPipe[1]);
     if (errPipe[1] >= 0) { close(errPipe[1]); }

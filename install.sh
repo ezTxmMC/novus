@@ -234,11 +234,15 @@ install_from_source() {
     fi
     say "Bootstrapping novusc from source ..."
     (cd "$src_dir" && sh scripts/bootstrap.sh)
-    install_binary "$src_dir/build/novusc" "novusc"
+    src_ext=""
+    case "$(uname -s 2>/dev/null || echo unknown)" in
+        MINGW*|MSYS*|CYGWIN*) src_ext=".exe" ;;
+    esac
+    install_binary "$src_dir/build/novusc$src_ext" "novusc$src_ext"
     if [ "$NO_LSP" != "1" ]; then
         say "Building novus-lsp from source ..."
-        (cd "$src_dir" && ./build/novusc build lsp/main.nv -o build/novus-lsp)
-        install_binary "$src_dir/build/novus-lsp" "novus-lsp"
+        (cd "$src_dir" && "./build/novusc$src_ext" build lsp/main.nv -o "build/novus-lsp$src_ext")
+        install_binary "$src_dir/build/novus-lsp$src_ext" "novus-lsp$src_ext"
     fi
 }
 

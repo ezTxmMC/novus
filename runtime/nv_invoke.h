@@ -18,15 +18,25 @@ typedef struct NvMember {
 } NvMember;
 static NV_TLS NvMember *nv_mcache = 0;
 
+static void nv_mcache_tls_cleanup(void) {
+    free(nv_mcache);
+    nv_mcache = 0;
+}
+
 static NvMember *nv_resolve_member(NvClass *c, const char *name, int arity) {
     size_t h;
     NvMember *e;
     NvMethod *m;
     int at;
     if (NV_UNLIKELY(!nv_mcache)) {
+        static int nv_mcache_cleanup_reg = 0;
         nv_mcache = (NvMember *)calloc(NV_MCACHE, sizeof(NvMember));
         if (!nv_mcache) {
             nv_error("out of memory");
+        }
+        if (!NV_ATOMIC_LOAD(&nv_mcache_cleanup_reg)) {
+            nv_gc_register_tls_cleanup(nv_mcache_tls_cleanup);
+            NV_ATOMIC_STORE(&nv_mcache_cleanup_reg, 1);
         }
     }
     h = (((size_t)(uintptr_t)c >> 4) ^ ((size_t)(uintptr_t)name >> 2)
@@ -583,7 +593,7 @@ static NV_NOINLINE NV_COLD NV_NORETURN void nv_throw(nv val) {
     if (nv_trap) {
         const char *msg = nv_type_of(val) == NV_STR ? val->s : nv_display(val);
         snprintf(nv_trap_message, sizeof(nv_trap_message), "%s", msg);
-        nv_trap_value = val;
+        nv_trap_value_set(val);
         nv_trap_has_value = 1;
         longjmp(*nv_trap, 1);
     }
@@ -592,8 +602,8 @@ static NV_NOINLINE NV_COLD NV_NORETURN void nv_throw(nv val) {
 
 static nv nv_catch_value(void) {
     if (nv_trap_has_value) {
-        nv v = nv_trap_value;
-        nv_trap_value = 0;
+        nv v = nv_trap_value_get();
+        nv_trap_value_set(0);
         nv_trap_has_value = 0;
         return v;
     }
@@ -612,6 +622,8 @@ static nv nv_try_run(nv task) {
     jmp_buf *outer = nv_trap;
     nv volatile result = nv_nil;
     int visiting = nv_visit_depth;
+    int syncDepth = nv_sync_depth_get();
+    int traceDepth = nv_trace_depth_get();
     nv_trap_failed = 0;
     nv_trap = &here;
     if (setjmp(here) == 0) {
@@ -620,6 +632,8 @@ static nv nv_try_run(nv task) {
     } else {
         nv_trap_failed = 1;
         nv_visit_depth = visiting;
+        nv_sync_unwind_to(syncDepth);
+        nv_trace_unwind_to(traceDepth);
         result = nv_nil;
     }
     nv_trap = outer;

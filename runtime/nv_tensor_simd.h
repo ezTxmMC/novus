@@ -89,7 +89,7 @@ NV_TARGET_AVX512 static inline __m512 nv_avx512_exp_ps(__m512 x) {
     const __m512 c1 = _mm512_set1_ps(1.6666665459e-1f);
     const __m512 c0 = _mm512_set1_ps(5.0000001201e-1f);
     const __m512 one = _mm512_set1_ps(1.0f);
-    x = _mm512_min_ps(_mm512_max_ps(x, lo), hi);
+    x = _mm512_min_ps(hi, _mm512_max_ps(lo, x));
     __m512 fx = _mm512_roundscale_ps(_mm512_mul_ps(x, log2e), _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
     __m512 r = _mm512_fnmadd_ps(fx, ln2hi, x);
     r = _mm512_fnmadd_ps(fx, ln2lo, r);
@@ -120,7 +120,7 @@ NV_TARGET_AVX512 static inline __m512 nv_avx512_tanh_ps(__m512 x) {
     const __m512 negTwo = _mm512_set1_ps(-2.0f);
     const __m512 clampHi = _mm512_set1_ps(9.0f);
     const __m512 clampLo = _mm512_set1_ps(-9.0f);
-    __m512 xc = _mm512_min_ps(_mm512_max_ps(x, clampLo), clampHi);
+    __m512 xc = _mm512_min_ps(clampHi, _mm512_max_ps(clampLo, x));
     __m512 e = nv_avx512_exp_ps(_mm512_mul_ps(negTwo, xc));
     return _mm512_sub_ps(_mm512_div_ps(two, _mm512_add_ps(one, e)), one);
 }
@@ -138,7 +138,7 @@ NV_TARGET_AVX2 static inline __m256 nv_avx2_exp_ps(__m256 x) {
     const __m256 c1 = _mm256_set1_ps(1.6666665459e-1f);
     const __m256 c0 = _mm256_set1_ps(5.0000001201e-1f);
     const __m256 one = _mm256_set1_ps(1.0f);
-    x = _mm256_min_ps(_mm256_max_ps(x, lo), hi);
+    x = _mm256_min_ps(hi, _mm256_max_ps(lo, x));
     __m256 fx = _mm256_round_ps(_mm256_mul_ps(x, log2e), _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
     __m256 r = _mm256_fnmadd_ps(fx, ln2hi, x);
     r = _mm256_fnmadd_ps(fx, ln2lo, r);
@@ -169,7 +169,7 @@ NV_TARGET_AVX2 static inline __m256 nv_avx2_tanh_ps(__m256 x) {
     const __m256 negTwo = _mm256_set1_ps(-2.0f);
     const __m256 clampHi = _mm256_set1_ps(9.0f);
     const __m256 clampLo = _mm256_set1_ps(-9.0f);
-    __m256 xc = _mm256_min_ps(_mm256_max_ps(x, clampLo), clampHi);
+    __m256 xc = _mm256_min_ps(clampHi, _mm256_max_ps(clampLo, x));
     __m256 e = nv_avx2_exp_ps(_mm256_mul_ps(negTwo, xc));
     return _mm256_sub_ps(_mm256_div_ps(two, _mm256_add_ps(one, e)), one);
 }

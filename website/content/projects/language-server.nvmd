@@ -89,7 +89,7 @@ an out of range value keeps the previous value.
 | `novus.snippets.indent` | four spaces | indentation unit inside snippet bodies |
 | `novus.completion.maxItems` | `200` | longest answer; more is marked incomplete |
 
-A key can be written nested (``), dotted
+A key can be written nested (`{"check": {"mode": "onSave"}}`), dotted
 (`check.mode`) or fully dotted (`novus.check.mode`), with or without the
 wrapping `novus` object.
 

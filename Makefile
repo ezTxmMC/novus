@@ -21,7 +21,7 @@ LSP_SOURCES := $(wildcard lsp/*.nv lsp/*/*.nv lsp/*/*/*.nv compiler/std/*.nv)
 
 all: build/novusc
 
-build/novusc: bootstrap/novusc.c $(wildcard compiler/*.nv compiler/*/*.nv std/*.nv)
+build/novusc: bootstrap/novusc.c $(wildcard compiler/*.nv compiler/*/*.nv compiler/*/*/*.nv std/*.nv runtime/*.h)
 	scripts/bootstrap.sh
 
 novus-test: build/novusc

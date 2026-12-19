@@ -486,7 +486,7 @@ static void nv_vt_save_tls(NvVThread *vt) {
     vt->savedTrap = nv_trap;
     vt->savedTrapFailed = nv_trap_failed;
     vt->savedTrapHasValue = nv_trap_has_value;
-    vt->savedTrapValue = nv_trap_value;
+    vt->savedTrapValue = nv_trap_value_get();
     if (nv_trap_failed) {
         vt->savedTrapMsg = nv_strndup(nv_trap_message, strlen(nv_trap_message));
     } else {
@@ -507,7 +507,7 @@ static void nv_vt_save_tls(NvVThread *vt) {
     nv_trap = 0;
     nv_trap_failed = 0;
     nv_trap_has_value = 0;
-    nv_trap_value = 0;
+    nv_trap_value_set(0);
     nv_visit_depth = 0;
     nv_sync_depth = 0;
     nv_chan_got = 0;
@@ -517,7 +517,7 @@ static void nv_vt_restore_tls(NvVThread *vt) {
     nv_trap = vt->savedTrap;
     nv_trap_failed = vt->savedTrapFailed;
     nv_trap_has_value = vt->savedTrapHasValue;
-    nv_trap_value = vt->savedTrapValue;
+    nv_trap_value_set(vt->savedTrapValue);
     if (vt->savedTrapMsg) {
         size_t len = strlen(vt->savedTrapMsg);
         if (len >= NV_TRAP_MESSAGE_BYTES) {
@@ -646,7 +646,7 @@ static NvCarrier *nv_carrier_add(void) {
 
 /* --- handles ------------------------------------------------------- */
 
-enum { NV_H_TASK = 1, NV_H_LOCK, NV_H_CHAN, NV_H_ATOMIC, NV_H_WG };
+enum { NV_H_FREE = 0, NV_H_TASK = 1, NV_H_LOCK, NV_H_CHAN, NV_H_ATOMIC, NV_H_WG, NV_H_TASK_DONE };
 
 typedef struct NvHandleSlot {
     unsigned char kind;
@@ -657,8 +657,53 @@ static NvHandleSlot *nv_handles = 0;
 static int nv_handle_len = 0;
 static int nv_handle_cap = 0;
 
+#define NV_TASK_DONE_RING 256
+static int nv_task_done_ring[NV_TASK_DONE_RING];
+static int nv_task_done_head = 0;
+static int nv_task_done_count = 0;
+static int *nv_handle_free = 0;
+static int nv_handle_free_len = 0;
+static int nv_handle_free_cap = 0;
+
+/* Called with nv_rt_lock held. Keeps the most recently awaited task handles
+ * in NV_H_TASK_DONE so `thread.done(t)` right after `await t` returns true,
+ * then recycles older slots so long-running programs never grow unboundedly. */
+static void nv_handle_retire_done(int handle) {
+    int slot;
+    if (nv_task_done_count == NV_TASK_DONE_RING) {
+        int recycle = nv_task_done_ring[nv_task_done_head];
+        if (recycle >= 1 && recycle <= nv_handle_len && nv_handles[recycle - 1].kind == NV_H_TASK_DONE) {
+            nv_handles[recycle - 1].kind = NV_H_FREE;
+            nv_handles[recycle - 1].ptr = 0;
+            if (nv_handle_free_len == nv_handle_free_cap) {
+                int cap = nv_handle_free_cap < 32 ? 32 : nv_handle_free_cap * 2;
+                int *grown = (int *)realloc(nv_handle_free, sizeof(int) * (size_t)cap);
+                if (grown) {
+                    nv_handle_free = grown;
+                    nv_handle_free_cap = cap;
+                }
+            }
+            if (nv_handle_free_len < nv_handle_free_cap) {
+                nv_handle_free[nv_handle_free_len++] = recycle;
+            }
+        }
+        nv_task_done_ring[nv_task_done_head] = handle;
+        nv_task_done_head = (nv_task_done_head + 1) % NV_TASK_DONE_RING;
+        return;
+    }
+    slot = (nv_task_done_head + nv_task_done_count) % NV_TASK_DONE_RING;
+    nv_task_done_ring[slot] = handle;
+    nv_task_done_count++;
+}
+
 /* Called with nv_rt_lock held. Handles are one based; 0 is "none". */
 static int nv_handle_new(unsigned char kind, void *ptr) {
+    if (nv_handle_free_len > 0) {
+        int reuse = nv_handle_free[--nv_handle_free_len];
+        nv_handles[reuse - 1].kind = kind;
+        nv_handles[reuse - 1].ptr = ptr;
+        return reuse;
+    }
     if (nv_handle_len == nv_handle_cap) {
         int cap = nv_handle_cap < 16 ? 16 : nv_handle_cap * 2;
         nv_handles = (NvHandleSlot *)nv_root_realloc(nv_handles, sizeof(NvHandleSlot) * (size_t)nv_handle_cap,
@@ -692,6 +737,7 @@ static void *nv_handle_of(nv v, unsigned char kind, const char *what) {
  * scans them like it scans a stack. */
 typedef struct NvTask {
     int done;
+    int waiters;
     nv result;
     NvPark park;
 } NvTask;
@@ -777,6 +823,14 @@ static void nv_conc_boot(void) {
     NV_STATIC_LOCK(nv_conc_init_lock);
     if (!NV_ATOMIC_LOAD(&booted)) {
         nv_class_warm_all();
+        /* Install GC stop-the-world signal handlers on the main thread before
+         * spawning any carrier or OS worker thread. */
+        NV_MUTEX_LOCK(&nv_gc_thread_lock);
+        if (!NV_ATOMIC_LOAD(&nv_gc_signals_ready)) {
+            nv_gc_signals_init();
+            NV_ATOMIC_STORE(&nv_gc_signals_ready, 1);
+        }
+        NV_MUTEX_UNLOCK(&nv_gc_thread_lock);
         NV_ATOMIC_STORE(&booted, 1);
     }
     NV_STATIC_UNLOCK(nv_conc_init_lock);
@@ -895,20 +949,40 @@ static nv nv_await(nv v) {
         return v;
     }
     t = (NvTask *)nv_handles[i - 1].ptr;
+    t->waiters++;
     while (!t->done) {
         nv_park_self(&t->park, &nv_rt_lock);
     }
     result = t->result;
+    t->waiters--;
+    if (t->waiters == 0 && nv_handles[i - 1].kind == NV_H_TASK) {
+        t->result = nv_nil;
+        nv_handles[i - 1].kind = NV_H_TASK_DONE;
+        nv_handles[i - 1].ptr = 0;
+        nv_root_free(t);
+        nv_handle_retire_done((int)i);
+    }
     NV_MUTEX_UNLOCK(&nv_rt_lock);
     return result;
 }
 
 static nv nv_task_is_done(nv v) {
-    NvTask *t = (NvTask *)nv_handle_of(v, NV_H_TASK, "task");
-    int done;
+    long long i = nv_type_of(v) == NV_INT ? nv_ival(v) : -1;
+    int done = -1;
+    nv_conc_init();
     NV_MUTEX_LOCK(&nv_rt_lock);
-    done = t->done;
+    if (i >= 1 && i <= nv_handle_len) {
+        if (nv_handles[i - 1].kind == NV_H_TASK) {
+            NvTask *t = (NvTask *)nv_handles[i - 1].ptr;
+            done = t->done;
+        } else if (nv_handles[i - 1].kind == NV_H_TASK_DONE) {
+            done = 1;
+        }
+    }
     NV_MUTEX_UNLOCK(&nv_rt_lock);
+    if (done < 0) {
+        nv_error("not a task handle: %s", nv_display(v));
+    }
     return nv_bool(done);
 }
 
@@ -1133,6 +1207,7 @@ typedef struct NvChan {
     int len;
     int head;
     int closed;
+    uint64_t recvSeq;
     NvPark senders;
     NvPark receivers;
 } NvChan;
@@ -1156,6 +1231,7 @@ static nv nv_chan_new(nv capValue) {
 /* false when the channel was closed and the value could not be delivered. */
 static nv nv_chan_send(nv h, nv value) {
     NvChan *c = (NvChan *)nv_handle_of(h, NV_H_CHAN, "channel");
+    uint64_t mySeq;
     NV_MUTEX_LOCK(&c->m);
     while (!c->closed && c->len == c->cap) {
         nv_park_self(&c->senders, &c->m);
@@ -1164,12 +1240,13 @@ static nv nv_chan_send(nv h, nv value) {
         NV_MUTEX_UNLOCK(&c->m);
         return nv_bool(0);
     }
+    mySeq = c->recvSeq + (uint64_t)c->len + 1u;
     c->items[(c->head + c->len) % c->cap] = value;
     c->len++;
     nv_unpark_one(&c->receivers);
     if (c->declared == 0) {
-        /* unbuffered: the send is over when the value has been taken */
-        while (!c->closed && c->len > 0) {
+        /* unbuffered: wait specifically until our item has been received */
+        while (!c->closed && c->recvSeq < mySeq) {
             nv_park_self(&c->senders, &c->m);
         }
     }
@@ -1195,8 +1272,10 @@ static nv nv_chan_recv(nv h) {
     }
     nv_chan_got = 1;
     v = c->items[c->head];
+    c->items[c->head] = 0;
     c->head = (c->head + 1) % c->cap;
     c->len--;
+    c->recvSeq++;
     nv_unpark_all(&c->senders);
     NV_MUTEX_UNLOCK(&c->m);
     return v;
@@ -1210,8 +1289,10 @@ static nv nv_chan_try_recv(nv h) {
     if (c->len > 0) {
         nv_chan_got = 1;
         v = c->items[c->head];
+        c->items[c->head] = 0;
         c->head = (c->head + 1) % c->cap;
         c->len--;
+        c->recvSeq++;
         nv_unpark_all(&c->senders);
     }
     NV_MUTEX_UNLOCK(&c->m);

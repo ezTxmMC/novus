@@ -72,7 +72,8 @@ method generateLibraryProgram(array<string> decls, string exportBridgeC): string
     var keptBodies = []
     filterReachableFunctions(parts, true, {}, keptProtos, keptBodies)
     var userCode = joinUserCode(prog, parts, initCode, keptProtos, keptBodies, exportBridgeC)
-    var wrapped = wrapWithRuntimeSplit(userCode, "embed", parts["rawcblocks"], parts["hasRawCBlock"] == "1", formatNativeMetaHeader(prog, parts))
+    var featureCode = joinFeatureCode(prog, parts, initCode, keptProtos, keptBodies, exportBridgeC)
+    var wrapped = wrapWithRuntimeSplit(userCode, featureCode, "embed", parts["rawcblocks"], parts["hasRawCBlock"] == "1", formatNativeMetaHeader(prog, parts))
     var fullCode = wrapped["full"]
     progressUpdateDetail(progressSize(fullCode.length()) + " C")
     return fullCode
@@ -219,7 +220,8 @@ method assembleProgramBuild(map<string, string> prog, string mode, map<string, o
     if (mode == "check") {
         return {"full": userCode, "preamble": "", "body": userCode, "canPch": "0", "sharded": "0"}
     }
-    var wrapped = wrapWithRuntimeSplit(userCode, mode, parts["rawcblocks"], hasRawC, formatNativeMetaHeader(prog, parts))
+    var featureCode = joinFeatureCode(prog, parts, initCode, keptProtos, keptBodies, mainEntry)
+    var wrapped = wrapWithRuntimeSplit(userCode, featureCode, mode, parts["rawcblocks"], hasRawC, formatNativeMetaHeader(prog, parts))
     var res = {"full": wrapped["full"], "preamble": wrapped["preamble"], "body": wrapped["body"], "canPch": wrapped["canPch"], "sharded": "0"}
     var totalBodies = parts["bodies"].length() + keptBodies.length()
     if (shardCount > 1 && wrapped["canPch"] == "1" && totalBodies >= 60 && userCode.length() >= 120000) {
@@ -285,24 +287,41 @@ method joinUserCode(map<string, string> prog, map<string, object> parts, string 
     return joinParts(bodyParts)
 }
 
-method wrapWithRuntimeSplit(string userCode, string mode, array<string> rawCBlocks, bool hasRawC, string nativeMetaHdr): map<string, string> {
+// Executable C code without string literal tables, so feature detection
+// never false-matches runtime symbol names inside user/compiler string literals.
+method joinFeatureCode(map<string, string> prog, map<string, object> parts, string initCode, array<string> keptProtos, array<string> keptBodies, string mainEntry): string {
+    var codeParts = [
+        joinParts(parts["rawcblocks"]), joinParts(parts["gpuDefs"]), joinParts(parts["cexterns"]),
+        joinParts(parts["protos"]), joinParts(keptProtos), spawnBodies(prog), initCode
+    ]
+    for (body in parts["bodies"]) { codeParts.append(body) }
+    for (body in keptBodies) { codeParts.append(body) }
+    codeParts.append(mainEntry)
+    return joinParts(codeParts)
+}
+
+method wrapWithRuntimeSplit(string userCode, string featureCode, string mode, array<string> rawCBlocks, bool hasRawC, string nativeMetaHdr): map<string, string> {
     var header = nativeMetaHdr + "/* do not edit - snapshot of novusc in c */\n" + nl()
     if (mode == "include") {
-        var pre = header + runtimeFeatureDefines(userCode, rawCBlocks, hasRawC) + "#include " + cstr("novus_rt.h") + nl()
+        var pre = header + runtimeFeatureDefines(featureCode, rawCBlocks, hasRawC) + "#include " + cstr("novus_rt.h") + nl()
         return {"full": pre + userCode, "preamble": pre, "body": userCode, "canPch": "0"}
     }
     if (hasRawC) {
         var pre = header + runtimeSource()
         return {"full": pre + userCode, "preamble": pre, "body": userCode, "canPch": "0"}
     }
-    var features = requiredFeatures(userCode)
+    var features = requiredFeatures(featureCode)
     if (nativeMetaHdr != "") {
         features["ffi"] = true
     }
-    var pre = joinParts([header, runtimeFeatureDefines(userCode, rawCBlocks, false), runtimeFor(features)])
+    var pre = joinParts([header, runtimeFeatureDefinesFor(features, rawCBlocks, false), runtimeFor(features)])
     var canPch = "1"
-    if (nativeMetaHdr != "") { canPch = "0" }
+    if (nativeMetaHdr != "" || partsHasNativeDecls(userCode)) { canPch = "0" }
     return {"full": pre + userCode, "preamble": pre, "body": userCode, "canPch": canPch}
+}
+
+method partsHasNativeDecls(string userCode): bool {
+    return userCode.contains("nv_ext_") || userCode.contains("#include ")
 }
 
 method requiredFeatures(string userCode): map<string, bool> {
@@ -370,11 +389,17 @@ method requiredFeatures(string userCode): map<string, bool> {
     return want
 }
 
-method runtimeFeatureDefines(string userCode, array<string> rawCBlocks, bool hasRawC): string {
+method runtimeFeatureDefines(string featureCode, array<string> rawCBlocks, bool hasRawC): string {
     if (hasRawC || rawCBlocks.length() > 0) {
         return ""
     }
-    var want = requiredFeatures(userCode)
+    return runtimeFeatureDefinesFor(requiredFeatures(featureCode), rawCBlocks, hasRawC)
+}
+
+method runtimeFeatureDefinesFor(map<string, bool> want, array<string> rawCBlocks, bool hasRawC): string {
+    if (hasRawC || rawCBlocks.length() > 0) {
+        return ""
+    }
     var defs = ["#define NV_MODULAR_RT 1" + nl()]
     var names = {"sexp": "NV_USE_SEXP", "stdin": "NV_USE_STDIN", "http": "NV_USE_HTTP",
         "utf8": "NV_USE_UTF8", "unicode": "NV_USE_UNICODE", "json": "NV_USE_JSON",

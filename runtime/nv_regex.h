@@ -564,8 +564,21 @@ typedef struct NvReCacheEntry {
 static NV_TLS NvReCacheEntry nv_re_cache[NV_RE_CACHE_SIZE];
 static NV_TLS int nv_re_cache_next = 0;
 
+static void nv_re_tls_cleanup(void) {
+    int i;
+    for (i = 0; i < NV_RE_CACHE_SIZE; i++) {
+        free(nv_re_cache[i].pat);
+        nv_re_prog_free(nv_re_cache[i].prog);
+        nv_re_cache[i].pat = 0;
+        nv_re_cache[i].prog = 0;
+        nv_re_cache[i].len = 0;
+    }
+    nv_re_cache_next = 0;
+}
+
 static NvReProg *nv_re_get(const char *pat, int patLen) {
     int i;
+    static int nv_re_cleanup_reg = 0;
     for (i = 0; i < NV_RE_CACHE_SIZE; i++) {
         if (nv_re_cache[i].prog && nv_re_cache[i].len == patLen && memcmp(nv_re_cache[i].pat, pat, (size_t)patLen) == 0) {
             return nv_re_cache[i].prog;
@@ -576,6 +589,10 @@ static NvReProg *nv_re_get(const char *pat, int patLen) {
         int slot;
         if (!p) {
             return 0;
+        }
+        if (!NV_ATOMIC_LOAD(&nv_re_cleanup_reg)) {
+            nv_gc_register_tls_cleanup(nv_re_tls_cleanup);
+            NV_ATOMIC_STORE(&nv_re_cleanup_reg, 1);
         }
         slot = nv_re_cache_next;
         nv_re_cache_next = (nv_re_cache_next + 1) % NV_RE_CACHE_SIZE;

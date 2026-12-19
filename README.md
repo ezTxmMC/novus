@@ -46,7 +46,6 @@ use it.
 
 <!--toc:start-->
 - [Novus](#novus)
-  - [Who this is for](#who-this-is-for)
   - [Quick start](#quick-start)
   - [Using novusc](#using-novusc)
     - [Build latency: the cache of `run`](#build-latency-the-cache-of-run)
@@ -753,7 +752,7 @@ The compiler turns `Counter.nvh` into a class `Counter based NvhComponent`
 and state shared through globals needs no lock. `web.view`, `web.render`,
 `web.trigger` and `web.input` run components without a server, for tests.
 [examples/web](examples/web) is a complete app (counters, a live clock, a
-shared todo list and a chat); the [documentation](website/content/components.md)
+shared todo list and a chat); the [documentation](website/content/frontend/nvh-components.nvmd)
 has the details.
 
 ### Markdown components (.nvmd)

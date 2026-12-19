@@ -33,11 +33,15 @@ static void nv_wv_deliver_message(const char *msg) {
     jmp_buf here;
     jmp_buf *outer;
     int visiting;
+    int syncDepth;
+    int traceDepth;
     if (!nv_wv_handler || !msg) {
         return;
     }
     outer = nv_trap;
     visiting = nv_visit_depth;
+    syncDepth = nv_sync_depth_get();
+    traceDepth = nv_trace_depth_get();
     nv_trap_failed = 0;
     nv_trap = &here;
     if (setjmp(here) == 0) {
@@ -46,6 +50,8 @@ static void nv_wv_deliver_message(const char *msg) {
     } else {
         nv_trap_failed = 1;
         nv_visit_depth = visiting;
+        nv_sync_unwind_to(syncDepth);
+        nv_trace_unwind_to(traceDepth);
         fprintf(stderr, "novus webview: handler error: %s\n", nv_trap_message);
     }
     nv_trap = outer;
@@ -56,11 +62,15 @@ static void nv_wv_deliver_tick(void) {
     jmp_buf here;
     jmp_buf *outer;
     int visiting;
+    int syncDepth;
+    int traceDepth;
     if (!nv_wv_handler) {
         return;
     }
     outer = nv_trap;
     visiting = nv_visit_depth;
+    syncDepth = nv_sync_depth_get();
+    traceDepth = nv_trace_depth_get();
     nv_trap_failed = 0;
     nv_trap = &here;
     if (setjmp(here) == 0) {
@@ -69,6 +79,8 @@ static void nv_wv_deliver_tick(void) {
     } else {
         nv_trap_failed = 1;
         nv_visit_depth = visiting;
+        nv_sync_unwind_to(syncDepth);
+        nv_trace_unwind_to(traceDepth);
         fprintf(stderr, "novus webview: tick error: %s\n", nv_trap_message);
     }
     nv_trap = outer;

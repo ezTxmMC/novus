@@ -532,12 +532,12 @@ static nv nv_tensor_layernorm(nv aV, nv wV, nv bV, nv epsV) {
     const float *wp = 0, *bp = 0;
     if (nv_type_of(wV) != NV_NULL) {
         NvTensorHdr *w = nv_tensor_hdr(wV);
-        if (w->len != a->cols) nv_error("layerNorm weight mismatch");
+        if (w->dtype != NV_TENSOR_F32 || w->len != a->cols) nv_error("layerNorm weight mismatch");
         wp = nv_tensor_f32(w);
     }
     if (nv_type_of(bV) != NV_NULL) {
         NvTensorHdr *b = nv_tensor_hdr(bV);
-        if (b->len != a->cols) nv_error("layerNorm bias mismatch");
+        if (b->dtype != NV_TENSOR_F32 || b->len != a->cols) nv_error("layerNorm bias mismatch");
         bp = nv_tensor_f32(b);
     }
     nv out = nv_tensor_alloc(a->rows, a->cols, a->ndim, NV_TENSOR_F32, 0);
@@ -702,6 +702,9 @@ static nv nv_tensor_sgd_step(nv pV, nv gV, nv lrV, nv wdV) {
 
 static nv nv_tensor_adamw_step(nv pV, nv gV, nv mV, nv vV, nv lrV, nv b1V, nv b2V, nv epsV, nv wdV, nv stepV) {
     NvTensorHdr *p = nv_tensor_hdr(pV), *g = nv_tensor_hdr(gV), *m = nv_tensor_hdr(mV), *v = nv_tensor_hdr(vV);
+    if (p->dtype != NV_TENSOR_F32 || g->dtype != NV_TENSOR_F32 || m->dtype != NV_TENSOR_F32 || v->dtype != NV_TENSOR_F32) {
+        nv_error("adamwStep requires f32 tensors");
+    }
     if (p->len != g->len || p->len != m->len || p->len != v->len) nv_error("adamwStep shape mismatch");
     nv_f32_adamw(nv_tensor_f32(p), nv_tensor_f32(g), nv_tensor_f32(m), nv_tensor_f32(v), p->len,
                  (float)nv_as_double(lrV), (float)nv_as_double(b1V), (float)nv_as_double(b2V),

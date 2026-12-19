@@ -8,7 +8,7 @@ import os
 private final UPGRADE_DEFAULT_REPO = "ezTxmMC/novus"
 private final UPGRADE_LSP_TAG_PREFIX = "lsp-v"
 private final UPGRADE_EXEC_MODE_0755 = 493
-private final UPGRADE_API_RELEASES_LIMIT = 30
+private final UPGRADE_API_RELEASES_LIMIT = 100
 private final UPGRADE_USER_AGENT = "novus-lsp"
 private final UPGRADE_ACCEPT_HEADER = "application/vnd.github+json"
 
@@ -99,16 +99,8 @@ method upgradeResolveLatestTag(string repo): string {
     if (relTag != "") {
         return relTag
     }
-    var fallbackRel = upgradeFindReleaseTag(relUrl, headers, "v")
-    if (fallbackRel != "") {
-        return fallbackRel
-    }
     var tagsUrl = "https://api.github.com/repos/" + repo + "/tags?per_page=" + UPGRADE_API_RELEASES_LIMIT
-    var lspTag = upgradeFindGitTag(tagsUrl, headers, UPGRADE_LSP_TAG_PREFIX)
-    if (lspTag != "") {
-        return lspTag
-    }
-    return upgradeFindGitTag(tagsUrl, headers, "v")
+    return upgradeFindGitTag(tagsUrl, headers, UPGRADE_LSP_TAG_PREFIX)
 }
 
 method upgradeFindReleaseTag(string url, map<string, string> headers, string prefix): string {

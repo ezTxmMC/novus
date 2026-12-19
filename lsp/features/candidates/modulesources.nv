@@ -144,7 +144,7 @@ define class CandidatesManifestItems {
 
     // A key with a line break is a string that is still open in the manifest, not a module.
     method addModule(array<CompletionItem> items, map<string, bool> keys, string key, string detail) {
-        if (keys.has(key) == false && key.indexOf(CANDIDATES_LINE_FEED) < 0) {
+        if (key != "" && keys.has(key) == false && key.indexOf(CANDIDATES_LINE_FEED) < 0) {
             keys[key] = true
             items.append(candidatesItem(key, CompletionKind.Module, detail, CANDIDATES_BUCKET_DEPENDENCY))
         }

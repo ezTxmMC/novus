@@ -36,13 +36,17 @@ method upgradeInstallBinaryAtomically(string stagedSrc, string destDir, string b
     if (operatingSystem() != "windows") {
         os.chmod(tempDest, UPGRADE_INSTALL_MODE_0755)
     }
+    var backup = destPath + ".old"
+    var movedBackup = false
     if (operatingSystem() == "windows" && os.isFile(destPath)) {
-        var backup = destPath + ".old"
         os.remove(backup)
-        os.rename(destPath, backup)
+        movedBackup = os.rename(destPath, backup)
     }
     if (os.rename(tempDest, destPath) == false) {
         os.remove(tempDest)
+        if (movedBackup) {
+            os.rename(backup, destPath)
+        }
         return false
     }
     if (operatingSystem() == "macos" && commandExists("xattr")) {

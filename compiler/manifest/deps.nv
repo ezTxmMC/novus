@@ -69,8 +69,17 @@ method quoted(string s): string {
 }
 
 method validateRef(string label, string value) {
-    if (value == "" || value.startsWith("-")) {
+    if (value == "" || value.startsWith("-") || value.contains("..") || value.contains("\\") || value.contains("\n") || value.contains("\r")) {
         eprintln "novusc: invalid dependency " + label + ": '" + value + "'"
+        exit(1)
+    }
+}
+
+method ensureInsideDepsCache(string dir) {
+    var root = path.normalize(path.absolute(depsCacheDir())).replace("\\", "/")
+    var target = path.normalize(path.absolute(dir)).replace("\\", "/")
+    if (target == root || target.startsWith(root + "/") == false) {
+        eprintln "novusc: dependency path escapes cache directory: '" + dir + "'"
         exit(1)
     }
 }
@@ -86,6 +95,7 @@ method fetchDependency(string module, string version, bool offline): string {
     validateRef("module", module)
     validateRef("version", version)
     var dir = dependencyDir(module, version)
+    ensureInsideDepsCache(dir)
     if (os.isDir(dir)) {
         return dir
     }
@@ -93,23 +103,26 @@ method fetchDependency(string module, string version, bool offline): string {
         eprintln "novusc: dependency ${module} is not fetched (version ${version}) - run 'novusc deps' to fetch it"
         exit(1)
     }
-    if (exec("git --version > " + nullDevice() + " 2>&1") != 0) {
+    if (os.spawn("git", ["--version"])["code"] != 0) {
         eprintln "novusc: git is required to fetch dependencies"
         exit(1)
     }
     os.mkdir(path.dirname(dir))
     eprintln "fetching " + module + " @ " + version
     os.setEnv("GIT_TERMINAL_PROMPT", "0")
-    var git = "git -c advice.detachedHead=false"
     var url = moduleUrl(module)
-    var command = git + " clone --quiet --depth 1 -- " + quoted(url) + " " + quoted(dir)
-    if (version != "latest" && looksLikeCommit(version) == false) {
-        command = git + " clone --quiet --depth 1 --branch " + quoted(version) + " -- " + quoted(url) + " " + quoted(dir)
-    }
+    var ok = false
     if (looksLikeCommit(version)) {
-        command = git + " clone --quiet -- " + quoted(url) + " " + quoted(dir) + " && " + git + " -C " + quoted(dir) + " checkout --quiet " + quoted(version)
+        var cloned = os.spawn("git", ["-c", "advice.detachedHead=false", "clone", "--quiet", "--", url, dir])
+        if (cloned["code"] == 0) {
+            ok = os.spawn("git", ["-c", "advice.detachedHead=false", "-C", dir, "checkout", "--quiet", version])["code"] == 0
+        }
+    } else if (version != "latest") {
+        ok = os.spawn("git", ["-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", version, "--", url, dir])["code"] == 0
+    } else {
+        ok = os.spawn("git", ["-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--", url, dir])["code"] == 0
     }
-    if (exec(command) != 0) {
+    if (ok == false) {
         os.removeAll(dir)
         eprintln "novusc: could not fetch " + module + " @ " + version + " (" + url + ")"
         exit(1)

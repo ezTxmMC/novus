@@ -68,10 +68,18 @@ static const void **nv_visit_slot(int depth) {
     return &nv_visit_extra[depth - NV_VISIT_INLINE];
 }
 
+static void nv_visit_tls_cleanup(void) {
+    free((void *)nv_visit_extra);
+    nv_visit_extra = 0;
+    nv_visit_extra_cap = 0;
+    nv_visit_depth = 0;
+}
+
 static void nv_visit_reserve(int depth) {
     int needed = depth - NV_VISIT_INLINE + 1;
     int cap = nv_visit_extra_cap ? nv_visit_extra_cap : NV_VISIT_INLINE;
     const void **grown;
+    static int nv_visit_cleanup_reg = 0;
     if (needed <= nv_visit_extra_cap) {
         return;
     }
@@ -84,6 +92,10 @@ static void nv_visit_reserve(int depth) {
     }
     nv_visit_extra = grown;
     nv_visit_extra_cap = cap;
+    if (!NV_ATOMIC_LOAD(&nv_visit_cleanup_reg)) {
+        nv_gc_register_tls_cleanup(nv_visit_tls_cleanup);
+        NV_ATOMIC_STORE(&nv_visit_cleanup_reg, 1);
+    }
 }
 
 static int nv_visit_enter(const void *container) {

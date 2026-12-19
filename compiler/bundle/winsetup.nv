@@ -26,7 +26,11 @@ method chunkBase64Literals(string b64, integer chunkSize): string {
 }
 
 method escapeNovusString(string raw): string {
-    return raw.replace("\\", "\\\\").replace("\"", "\\\"")
+    return raw.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("${", "\" + chr(36) + \"{")
+}
+
+method escapeNsisString(string raw): string {
+    return raw.replace("$", "$$").replace("\"", "$\\\"").replace("\n", "").replace("\r", "")
 }
 
 method winSetupHelpersCode(BundleConfig cfg, string exeB64, string icoB64): string {
@@ -115,18 +119,21 @@ method generateWinSetupSource(BundleConfig cfg, string exeB64, string icoB64): s
 
 method bundleNsisInstaller(BundleConfig cfg, string binPath, string stageDir, string outFile): bool {
     var nsiPath = path.join(stageDir, cfg.slug() + ".nsi")
-    var script = "Name \"" + cfg.appName() + "\"\n" +
-        "OutFile \"" + outFile + "\"\n" +
-        "InstallDir \"$LOCALAPPDATA\\Programs\\" + cfg.appName() + "\"\n" +
+    var qApp = escapeNsisString(cfg.appName())
+    var qOut = escapeNsisString(outFile)
+    var qBin = escapeNsisString(binPath)
+    var script = "Name \"" + qApp + "\"\n" +
+        "OutFile \"" + qOut + "\"\n" +
+        "InstallDir \"$LOCALAPPDATA\\Programs\\" + qApp + "\"\n" +
         "RequestExecutionLevel user\n" +
         "Section \"Install\"\n" +
         "  SetOutPath \"$INSTDIR\"\n" +
-        "  File /oname=" + cfg.slug() + ".exe \"" + binPath + "\"\n" +
+        "  File /oname=" + cfg.slug() + ".exe \"" + qBin + "\"\n" +
         "  WriteUninstaller \"$INSTDIR\\uninstall.exe\"\n" +
-        "  CreateShortCut \"$SMPROGRAMS\\" + cfg.appName() + ".lnk\" \"$INSTDIR\\" + cfg.slug() + ".exe\"\n" +
+        "  CreateShortCut \"$SMPROGRAMS\\" + qApp + ".lnk\" \"$INSTDIR\\" + cfg.slug() + ".exe\"\n" +
         "SectionEnd\n" +
         "Section \"Uninstall\"\n" +
-        "  Delete \"$SMPROGRAMS\\" + cfg.appName() + ".lnk\"\n" +
+        "  Delete \"$SMPROGRAMS\\" + qApp + ".lnk\"\n" +
         "  RMDir /r \"$INSTDIR\"\n" +
         "SectionEnd\n"
     os.writeFile(nsiPath, script)

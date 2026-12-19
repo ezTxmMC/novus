@@ -20,6 +20,8 @@ static nv nv_bridge_invoke(nv target, nv nameVal, nv argsArr) {
     jmp_buf *outer = nv_trap;
     nv volatile res = nv_nil;
     int visiting = nv_visit_depth;
+    int syncDepth = nv_sync_depth_get();
+    int traceDepth = nv_trace_depth_get();
     int ok = 0;
 
     if (nv_type_of(argsArr) == NV_ARR) {
@@ -70,6 +72,8 @@ static nv nv_bridge_invoke(nv target, nv nameVal, nv argsArr) {
     } else {
         nv_trap_failed = 1;
         nv_visit_depth = visiting;
+        nv_sync_unwind_to(syncDepth);
+        nv_trace_unwind_to(traceDepth);
         ok = 0;
     }
     nv_trap = outer;

@@ -142,8 +142,20 @@ static NV_TLS jmp_buf *nv_trap = 0;
 #define NV_TRAP_MESSAGE_BYTES 4096
 static NV_TLS char nv_trap_message[NV_TRAP_MESSAGE_BYTES];
 static NV_TLS int nv_trap_failed = 0;
-static NV_TLS nv nv_trap_value = 0;
+static NV_TLS nv nv_trap_value_fallback = 0;
 static NV_TLS int nv_trap_has_value = 0;
+
+static inline nv nv_trap_value_get(void) {
+    return nv_cur_thread ? nv_cur_thread->trapValue : nv_trap_value_fallback;
+}
+
+static inline void nv_trap_value_set(nv val) {
+    if (nv_cur_thread) {
+        nv_cur_thread->trapValue = val;
+    } else {
+        nv_trap_value_fallback = val;
+    }
+}
 
 /* TLS stack of currently held `sync` locks so `try`/`catch` and `defer`
  * unwind every acquired lock on `longjmp` without deadlocking. */
@@ -226,7 +238,7 @@ static NV_NOINLINE NV_COLD NV_NORETURN void nv_error(const char *fmt, ...) {
         va_start(ap, fmt);
         vsnprintf(nv_trap_message, sizeof(nv_trap_message), fmt, ap);
         va_end(ap);
-        nv_trap_value = 0;
+        nv_trap_value_set(0);
         nv_trap_has_value = 0;
         longjmp(*nv_trap, 1);
     }
@@ -763,6 +775,13 @@ static NV_TLS const char *nv_mlast_ek = 0;
 static NV_TLS int nv_mlast_at = -1;
 static NV_TLS long long nv_mlast_epoch = -1;
 
+/* Effective NUL-terminated length of a map key so hash and strcmp always agree
+ * even when a string value contains an embedded NUL byte. */
+static inline size_t nv_map_key_len(const char *s, size_t slen) {
+    const char *nul = slen > 0 ? (const char *)memchr(s, 0, slen) : 0;
+    return nul ? (size_t)(nul - s) : slen;
+}
+
 static inline void nv_map_set_key(NvMap *m, nv key, nv val) {
     if (NV_LIKELY(nv_is_ptr(key) && key->type == NV_STR)) {
         size_t klen;
@@ -776,7 +795,7 @@ static inline void nv_map_set_key(NvMap *m, nv key, nv val) {
                 return;
             }
         }
-        klen = (size_t)key->slen;
+        klen = nv_map_key_len(key->s, (size_t)key->slen);
         if (m->index || m->len >= NV_MAP_LINEAR) {
             h = nv_key_hash_n(key->s, klen);
             haveHash = 1;
@@ -820,7 +839,7 @@ static inline nv nv_map_get_str(NvMap *m, nv key) {
             return m->items[cat].val;
         }
     }
-    klen = (size_t)key->slen;
+    klen = nv_map_key_len(key->s, (size_t)key->slen);
     if (!m->index && m->len <= NV_MAP_LINEAR) {
         at = nv_map_find_len(m, key->s, klen, 0);
     } else {

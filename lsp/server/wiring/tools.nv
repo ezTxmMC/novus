@@ -27,17 +27,28 @@ method wiringIsToolCommand(array<string> arguments): bool {
 
 method wiringRunTool(array<string> arguments): integer {
     var command = arguments[0]
-    var files = wiringCollectTargetFiles(arguments)
+    var collected = wiringCollectTargetFiles(arguments)
+    var files = collected["files"]
+    if (collected["missing"] > 0 && files.length() == 0) {
+        return 1
+    }
+    var status = 0
     if (command == WIRING_TOOL_FMT) {
-        return wiringFormatFiles(files, false)
+        status = wiringFormatFiles(files, false)
     }
     if (command == WIRING_TOOL_FMT_CHECK) {
-        return wiringFormatFiles(files, true)
+        status = wiringFormatFiles(files, true)
     }
-    return wiringLintFiles(files)
+    if (command == WIRING_TOOL_LINT) {
+        status = wiringLintFiles(files)
+    }
+    if (status == 0 && collected["missing"] > 0) {
+        return 1
+    }
+    return status
 }
 
-method wiringCollectTargetFiles(array<string> arguments): array<string> {
+method wiringCollectTargetFiles(array<string> arguments): map<string, any> {
     var source = DiskTextSource()
     var targets = []
     var i = 1
@@ -49,24 +60,28 @@ method wiringCollectTargetFiles(array<string> arguments): array<string> {
         targets.append(WIRING_TOOL_DEFAULT_ROOT)
     }
     var files = []
+    var missing = 0
     for (target in targets) {
-        wiringAppendTarget(source, target, files)
+        if (wiringAppendTarget(source, target, files) == false) {
+            missing = missing + 1
+        }
     }
-    return files
+    return {"files": files, "missing": missing}
 }
 
-method wiringAppendTarget(TextSource source, string target, array<string> files) {
+method wiringAppendTarget(TextSource source, string target, array<string> files): bool {
     if (source.isDirectory(target)) {
         for (found in walkSourceFiles(source, target, WIRING_TOOL_EXTENSIONS, WIRING_TOOL_MAX_DEPTH)) {
             files.append(found)
         }
-        return
+        return true
     }
     if (source.exists(target)) {
         files.append(target)
-        return
+        return true
     }
     stderrWriteLine("novus-lsp: path not found: " + target)
+    return false
 }
 
 method wiringFormatFiles(array<string> files, bool checkOnly): integer {
@@ -74,7 +89,8 @@ method wiringFormatFiles(array<string> files, bool checkOnly): integer {
     var changed = 0
     for (filePath in files) {
         var text = readTextFile(filePath)
-        var formatted = formatter.formatText(text, lexText(text))
+        var document = Document(filePathToUri(filePath), WIRING_TOOL_LANGUAGE, 1, text)
+        var formatted = formatter.formatDocument(document, lexText(text))
         if (bytes.equal(text, formatted)) {
             continue
         }

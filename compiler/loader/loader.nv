@@ -163,18 +163,18 @@ method loadProgramApp(string mainFile, map<string, string> modules, map<string, 
 }
 
 method nvhEsc(string s): string {
-    var out = ""
+    return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("${", "\" + chr(36) + \"{")
+}
+
+method validPositiveDigits(string text, string fallback): string {
+    if (text == "") { return fallback }
     var i = 0
-    while (i < s.length()) {
-        var c = s.charAt(i)
-        if (c == "\\" || c == "\"") {
-            out = out + "\\" + c
-        } else {
-            out = out + c
-        }
+    while (i < text.length()) {
+        var c = text.charAt(i)
+        if ((c >= "0" && c <= "9") == false) { return fallback }
         i = i + 1
     }
-    return out
+    return text
 }
 
 // Entry point generated when compiling or running a .nvh file directly:
@@ -196,14 +196,8 @@ method nvhEntryMain(string mainFile, map<string, string> appOpts): string {
         if (appOpts.has("title") && appOpts["title"] != "") {
             title = appOpts["title"]
         }
-        var width = "1024"
-        if (appOpts.has("width") && appOpts["width"] != "") {
-            width = appOpts["width"]
-        }
-        var height = "720"
-        if (appOpts.has("height") && appOpts["height"] != "") {
-            height = appOpts["height"]
-        }
+        var width = validPositiveDigits(appOpts.get("width", ""), "1024")
+        var height = validPositiveDigits(appOpts.get("height", ""), "720")
         var devtools = "false"
         if (appOpts.has("devtools") && appOpts["devtools"] == "true") {
             devtools = "true"

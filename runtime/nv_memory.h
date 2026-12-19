@@ -165,6 +165,7 @@ typedef struct NvThread {
     volatile int stopped;
     volatile int go;
     int lost;               /* could not be signalled: not waited for */
+    nv trapValue;           /* GC-rooted active thrown value for this thread */
 #ifdef _WIN32
     HANDLE handle;
     CONTEXT regs;
@@ -175,6 +176,44 @@ typedef struct NvThread {
 } NvThread;
 
 static NV_TLS NvThread *nv_cur_thread = 0;
+
+typedef void (*NvTlsCleanupFn)(void);
+#define NV_TLS_CLEANUP_MAX 16
+static NvTlsCleanupFn nv_tls_cleanups[NV_TLS_CLEANUP_MAX];
+static int nv_tls_cleanup_count = 0;
+NV_STATIC_MUTEX(nv_tls_cleanup_lock);
+
+static void nv_gc_register_tls_cleanup(NvTlsCleanupFn fn) {
+    int i;
+    if (!fn) {
+        return;
+    }
+    NV_STATIC_LOCK(nv_tls_cleanup_lock);
+    for (i = 0; i < nv_tls_cleanup_count; i++) {
+        if (nv_tls_cleanups[i] == fn) {
+            NV_STATIC_UNLOCK(nv_tls_cleanup_lock);
+            return;
+        }
+    }
+    if (nv_tls_cleanup_count < NV_TLS_CLEANUP_MAX) {
+        nv_tls_cleanups[nv_tls_cleanup_count++] = fn;
+    }
+    NV_STATIC_UNLOCK(nv_tls_cleanup_lock);
+}
+
+static void nv_gc_run_tls_cleanups(void) {
+    NvTlsCleanupFn fns[NV_TLS_CLEANUP_MAX];
+    int i, count;
+    NV_STATIC_LOCK(nv_tls_cleanup_lock);
+    count = nv_tls_cleanup_count;
+    for (i = 0; i < count; i++) {
+        fns[i] = nv_tls_cleanups[i];
+    }
+    NV_STATIC_UNLOCK(nv_tls_cleanup_lock);
+    for (i = 0; i < count; i++) {
+        fns[i]();
+    }
+}
 
 /* --- atomics ------------------------------------------------------- */
 
@@ -780,6 +819,8 @@ static void nv_gc_thread_detach(void) {
     if (!t) {
         return;
     }
+    t->trapValue = 0;
+    nv_gc_run_tls_cleanups();
     NV_MUTEX_LOCK(&nv_gc_lock);
     for (kind = 0; kind < NV_GC_NKINDS; kind++) {
         for (cls = 0; cls < NV_GC_NCLASSES; cls++) {
@@ -1231,9 +1272,15 @@ static void nv_gc_mark_roots(NvThread *self) {
     NvRootBlock *b;
     int i;
     nv_gc_scan_self(self);
+    if (self && self->trapValue) {
+        nv_gc_scan_range((const char *)&self->trapValue, (const char *)(&self->trapValue + 1));
+    }
     for (t = nv_gc_threads; t; t = t->next) {
         if (t == self || t->lost) {
             continue;
+        }
+        if (t->trapValue) {
+            nv_gc_scan_range((const char *)&t->trapValue, (const char *)(&t->trapValue + 1));
         }
 #ifdef _WIN32
         nv_gc_scan_range((const char *)&t->regs, (const char *)&t->regs + sizeof(t->regs));
@@ -1633,11 +1680,18 @@ static NV_NOINLINE void *nv_gc_realloc_buf(void **slotPtr, size_t oldUsed, size_
             {
                 /* In-place mremap (flags == 0): preserves 64 KB alignment, zero copy, zero extra RSS. */
                 size_t oldMap = r->mapSize;
+                size_t oldCell = r->cellSize;
                 void *grown = mremap(r, oldMap, newMap, 0);
                 if (grown != MAP_FAILED && grown == (void *)r) {
                     size_t delta = newMap - oldMap;
                     r->mapSize = newMap;
                     r->cellSize = newAligned;
+                    if (oldCell > oldUsed) {
+                        memset((char *)oldPtr + oldUsed, 0, oldCell - oldUsed);
+                    }
+                    if (!r->fresh && oldMap > NV_GC_LARGE_HEADER + oldCell) {
+                        memset((char *)oldPtr + oldCell, 0, (oldMap - NV_GC_LARGE_HEADER) - oldCell);
+                    }
                     nv_gc_dir_set((char *)r + oldMap, delta, r);
                     nv_gc_mapped += delta;
                     if (nv_gc_mapped > nv_gc_mapped_peak) {

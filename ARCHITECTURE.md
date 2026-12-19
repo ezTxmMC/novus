@@ -81,9 +81,9 @@ Both are generated; edit the sources (`runtime/`, `std/`) and run
 | `scripts/` | `bootstrap.sh`/`.cmd`/`.ps1`, `snapshot.sh`, `cross.sh` |
 | `test/` | Golden tests (`run_tests.sh`) and the self-hosting ladder (`selfhost.sh`) |
 | `examples/` | 258 example programs ([overview](examples/README.md)) |
-| `lsp/` | `novus-lsp`, the language server, written in Novus ([lsp/DESIGN.md](lsp/DESIGN.md)) |
+| `lsp/` | `novus-lsp`, the language server, written in Novus ([language server docs](website/content/projects/language-server.nvmd)) |
 | `vscode-novus/` | VS Code extension: highlighting, run/build commands, client of `novus-lsp` |
-| `website/` | Documentation site (React + Vite + MDX + Tailwind, built with bun) |
+| `website/` | Documentation site (written in Novus: `.nvh` components, `.nvmd` docs, Tailwind CSS) |
 
 ## Key design decisions, and why
 
@@ -113,4 +113,4 @@ Both are generated; edit the sources (`runtime/`, `std/`) and run
 - Building and the bootstrap ladder: [BOOTSTRAP.md](BOOTSTRAP.md)
 - Language reference and standard library: [README.md](README.md)
 - Contributing a change: [CONTRIBUTING.md](CONTRIBUTING.md)
-- The language server: [lsp/DESIGN.md](lsp/DESIGN.md)
+- The language server: [website/content/projects/language-server.nvmd](website/content/projects/language-server.nvmd)

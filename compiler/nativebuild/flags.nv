@@ -95,6 +95,16 @@ method mergeCliNative(map<string, string> options, map<string, object> meta) {
     }
 }
 
+method validateNativeFlag(string label, string flag): string {
+    for (bad in [";", "|", "&", "$", "`", "\n", "\r", "(", ")", "<", ">"]) {
+        if (flag.contains(bad)) {
+            eprintln "novusc: unsafe character '${bad}' in native ${label}: '${flag}'"
+            exit(1)
+        }
+    }
+    return flag
+}
+
 method buildNativePlan(string code, map<string, string> options, string defaultCc, string searchDir, bool useRpath): map<string, string> {
     var meta = parseNativeMeta(code)
     mergeManifestNative(searchDir, meta)
@@ -114,7 +124,7 @@ method buildNativePlan(string code, map<string, string> options, string defaultC
         extraCflags.append("-I" + os.shellQuote(inc))
     }
     for (flag in meta["flags"]) {
-        extraCflags.append(flag)
+        extraCflags.append(validateNativeFlag("cflag", flag))
     }
     for (dir in meta["libpaths"]) {
         extraLdflags.append("-L" + os.shellQuote(dir))
@@ -124,7 +134,7 @@ method buildNativePlan(string code, map<string, string> options, string defaultC
     }
     for (lib in meta["links"]) {
         if (lib.startsWith("-")) {
-            extraLdflags.append(lib)
+            extraLdflags.append(validateNativeFlag("link flag", lib))
         } else if (lib.endsWith(".a") || lib.endsWith(".so") || lib.contains(".so.") || lib.endsWith(".dylib") || lib.endsWith(".lib") || lib.endsWith(".dll")) {
             extraLdflags.append(os.shellQuote(lib))
         } else {
@@ -132,7 +142,7 @@ method buildNativePlan(string code, map<string, string> options, string defaultC
         }
     }
     for (lf in meta["ldflags"]) {
-        extraLdflags.append(lf)
+        extraLdflags.append(validateNativeFlag("ldflag", lf))
     }
     var pkgCflags = queryPkgConfig(meta["pkgs"], "--cflags")
     if (pkgCflags != "") { extraCflags.append(pkgCflags) }

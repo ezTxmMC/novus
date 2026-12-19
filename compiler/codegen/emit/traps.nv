@@ -9,7 +9,7 @@ import parser
 // by the previous compiler snapshot (bootstrap/novusc.c).
 
 method hasTryOrDefer(string node): bool {
-    return node.contains("(try ") || node.contains("(defer ")
+    return astContainsHead(node, "try", "defer")
 }
 
 method nextCtrlId(map<string, string> ctx): integer {

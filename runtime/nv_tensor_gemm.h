@@ -10,13 +10,24 @@ static int nv_tensor_num_threads = 1;
 static NV_TLS void *nv_gemm_scratch_raw = 0;
 static NV_TLS size_t nv_gemm_scratch_cap = 0;
 
+static void nv_gemm_tls_cleanup(void) {
+    free(nv_gemm_scratch_raw);
+    nv_gemm_scratch_raw = 0;
+    nv_gemm_scratch_cap = 0;
+}
+
 static void *nv_gemm_scratch(size_t bytes) {
     size_t need = bytes + 64u;
+    static int nv_gemm_cleanup_reg = 0;
     if (NV_UNLIKELY(need > nv_gemm_scratch_cap)) {
         void *next = realloc(nv_gemm_scratch_raw, need);
         if (!next) { nv_error("out of memory in tensor gemm"); }
         nv_gemm_scratch_raw = next;
         nv_gemm_scratch_cap = need;
+        if (!NV_ATOMIC_LOAD(&nv_gemm_cleanup_reg)) {
+            nv_gc_register_tls_cleanup(nv_gemm_tls_cleanup);
+            NV_ATOMIC_STORE(&nv_gemm_cleanup_reg, 1);
+        }
     }
     return (void *)(((uintptr_t)nv_gemm_scratch_raw + 63u) & ~(uintptr_t)63u);
 }
@@ -217,9 +228,9 @@ static void nv_gemm_uk_scalar_4x4(
     }
 }
 
-/* Single-threaded blocked BLIS GEMM on row range [m0, m1) of A */
-static void nv_gemm_f32_rows(const float *A, const float *B, float *C,
-                             int m0, int m1, int N, int K, int transB) {
+/* Single-threaded blocked BLIS GEMM on row range [m0, m1) and col range [n0, n1) */
+static void nv_gemm_f32_tile(const float *A, const float *B, float *C,
+                             int m0, int m1, int n0, int n1, int N, int K, int transB) {
     int level = nv_tensor_simd_level();
     int MR = 4, NR = 4, MC = 64, KC = 256, NC = 256;
 #if NV_TENSOR_X86_SIMD
@@ -236,8 +247,8 @@ static void nv_gemm_f32_rows(const float *A, const float *B, float *C,
     float *packB = (float *)(((uintptr_t)(buf + packABytes) + 63u) & ~(uintptr_t)63u);
 
     int jc, pc, ic, jr, ir;
-    for (jc = 0; jc < N; jc += NC) {
-        int nc = (jc + NC <= N) ? NC : (N - jc);
+    for (jc = n0; jc < n1; jc += NC) {
+        int nc = (jc + NC <= n1) ? NC : (n1 - jc);
         for (pc = 0; pc < K; pc += KC) {
             int kc = (pc + KC <= K) ? KC : (K - pc);
             int firstK = (pc == 0);
@@ -272,26 +283,139 @@ static void nv_gemm_f32_rows(const float *A, const float *B, float *C,
     }
 }
 
+/* Persistent lazy worker pool for tensor GEMM/GEMV — zero per-call thread
+ * spawn cost and zero TLS scratch leak across repeated matrix multiplies. */
+#define NV_GEMM_MAX_THREADS 64
+
 typedef struct NvGemmJob {
-    const float *A;
-    const float *B;
-    float *C;
-    int m0, m1, N, K, transB;
+    const void *A;
+    const void *B;
+    void *C;
+    int m0, m1, n0, n1, N, K, transB;
 } NvGemmJob;
 
+typedef void (*NvGemmTaskFn)(const NvGemmJob *job);
+
+NV_STATIC_MUTEX(nv_gemm_dispatch_lock);
+static NvMutexRaw nv_gemm_pool_mu;
+static NvCondRaw nv_gemm_pool_cv_work;
+static NvCondRaw nv_gemm_pool_cv_done;
+static int nv_gemm_pool_inited = 0;
+static int nv_gemm_pool_workers = 0;
+static unsigned long long nv_gemm_pool_gen = 0;
+static int nv_gemm_pool_active = 0;
+static int nv_gemm_pool_remaining = 0;
+static NvGemmTaskFn nv_gemm_pool_fn = 0;
+static NvGemmJob nv_gemm_pool_jobs[NV_GEMM_MAX_THREADS];
+
+static void nv_gemm_pool_worker_loop(int wid) {
+    unsigned long long seenGen = 0;
+    NV_MUTEX_LOCK(&nv_gemm_pool_mu);
+    for (;;) {
+        while (seenGen == nv_gemm_pool_gen) {
+            NV_COND_WAIT(&nv_gemm_pool_cv_work, &nv_gemm_pool_mu);
+        }
+        seenGen = nv_gemm_pool_gen;
+        if (wid < nv_gemm_pool_active) {
+            NvGemmTaskFn fn = nv_gemm_pool_fn;
+            NvGemmJob job = nv_gemm_pool_jobs[wid + 1];
+            NV_MUTEX_UNLOCK(&nv_gemm_pool_mu);
+            fn(&job);
+            NV_MUTEX_LOCK(&nv_gemm_pool_mu);
+            if (--nv_gemm_pool_remaining == 0) {
+                NV_COND_SIGNAL(&nv_gemm_pool_cv_done);
+            }
+        }
+    }
+}
+
 #ifdef _WIN32
-static DWORD WINAPI nv_gemm_worker_win(LPVOID arg) {
-    NvGemmJob *j = (NvGemmJob *)arg;
-    nv_gemm_f32_rows(j->A, j->B, j->C, j->m0, j->m1, j->N, j->K, j->transB);
+static DWORD WINAPI nv_gemm_pool_entry_win(LPVOID arg) {
+    nv_gemm_pool_worker_loop((int)(intptr_t)arg);
     return 0;
 }
 #else
-static void *nv_gemm_worker_posix(void *arg) {
-    NvGemmJob *j = (NvGemmJob *)arg;
-    nv_gemm_f32_rows(j->A, j->B, j->C, j->m0, j->m1, j->N, j->K, j->transB);
+static void *nv_gemm_pool_entry_posix(void *arg) {
+    nv_gemm_pool_worker_loop((int)(intptr_t)arg);
     return 0;
 }
 #endif
+
+/* Must be called with nv_gemm_dispatch_lock held. */
+static void nv_gemm_pool_ensure(int wantWorkers) {
+    int i;
+    if (!nv_gemm_pool_inited) {
+        NV_MUTEX_INIT(&nv_gemm_pool_mu);
+        NV_COND_INIT(&nv_gemm_pool_cv_work);
+        NV_COND_INIT(&nv_gemm_pool_cv_done);
+        nv_gemm_pool_inited = 1;
+    }
+    if (wantWorkers > NV_GEMM_MAX_THREADS - 1) {
+        wantWorkers = NV_GEMM_MAX_THREADS - 1;
+    }
+    for (i = nv_gemm_pool_workers; i < wantWorkers; i++) {
+#ifdef _WIN32
+        HANDLE h = CreateThread(0, 0, nv_gemm_pool_entry_win, (LPVOID)(intptr_t)i, 0, 0);
+        if (!h) { break; }
+        CloseHandle(h);
+#else
+        pthread_t tid;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        if (pthread_create(&tid, &attr, nv_gemm_pool_entry_posix, (void *)(intptr_t)i) != 0) {
+            pthread_attr_destroy(&attr);
+            break;
+        }
+        pthread_attr_destroy(&attr);
+#endif
+        nv_gemm_pool_workers++;
+    }
+}
+
+static void nv_gemm_pool_run(NvGemmTaskFn fn, const NvGemmJob *jobs, int launched) {
+    int i, active;
+    if (launched <= 0) { return; }
+    if (launched == 1) {
+        fn(&jobs[0]);
+        return;
+    }
+    NV_STATIC_LOCK(nv_gemm_dispatch_lock);
+    nv_gemm_pool_ensure(launched - 1);
+    active = launched - 1;
+    if (active > nv_gemm_pool_workers) {
+        active = nv_gemm_pool_workers;
+    }
+    if (active > 0) {
+        NV_MUTEX_LOCK(&nv_gemm_pool_mu);
+        nv_gemm_pool_fn = fn;
+        for (i = 1; i <= active; i++) {
+            nv_gemm_pool_jobs[i] = jobs[i];
+        }
+        nv_gemm_pool_active = active;
+        nv_gemm_pool_remaining = active;
+        nv_gemm_pool_gen++;
+        NV_COND_BROADCAST(&nv_gemm_pool_cv_work);
+        NV_MUTEX_UNLOCK(&nv_gemm_pool_mu);
+    }
+    fn(&jobs[0]);
+    for (i = active + 1; i < launched; i++) {
+        fn(&jobs[i]);
+    }
+    if (active > 0) {
+        NV_MUTEX_LOCK(&nv_gemm_pool_mu);
+        while (nv_gemm_pool_remaining > 0) {
+            NV_COND_WAIT(&nv_gemm_pool_cv_done, &nv_gemm_pool_mu);
+        }
+        NV_MUTEX_UNLOCK(&nv_gemm_pool_mu);
+    }
+    NV_STATIC_UNLOCK(nv_gemm_dispatch_lock);
+}
+
+static void nv_gemm_f32_job_run(const NvGemmJob *j) {
+    nv_gemm_f32_tile((const float *)j->A, (const float *)j->B, (float *)j->C,
+                     j->m0, j->m1, j->n0, j->n1, j->N, j->K, j->transB);
+}
 
 static void nv_gemm_f32(const float *A, const float *B, float *C, int M, int N, int K, int transB) {
     if (M <= 0 || N <= 0 || K <= 0) {
@@ -300,53 +424,55 @@ static void nv_gemm_f32(const float *A, const float *B, float *C, int M, int N, 
     }
     int nt = nv_tensor_num_threads;
     long long ops = (long long)M * (long long)N * (long long)K;
-    if (nt <= 1 || M < 32 || ops < 4000000LL) {
-        nv_gemm_f32_rows(A, B, C, 0, M, N, K, transB);
+    if (nt <= 1 || ops < 1000000LL) {
+        nv_gemm_f32_tile(A, B, C, 0, M, 0, N, N, K, transB);
         return;
     }
-    if (nt > 64) nt = 64;
-    if (nt > M / 8) nt = M / 8;
-    if (nt <= 1) {
-        nv_gemm_f32_rows(A, B, C, 0, M, N, K, transB);
-        return;
-    }
-    NvGemmJob jobs[64];
-    int t, step = (M + nt - 1) / nt;
-    step = (step + 7) & ~7;
+    if (nt > NV_GEMM_MAX_THREADS) nt = NV_GEMM_MAX_THREADS;
+    NvGemmJob jobs[NV_GEMM_MAX_THREADS];
     int launched = 0;
-#ifdef _WIN32
-    HANDLE handles[64];
-#else
-    pthread_t tids[64];
-#endif
-    for (t = 0; t < nt; t++) {
-        int m0 = t * step;
-        int m1 = m0 + step;
-        if (m0 >= M) break;
-        if (m1 > M) m1 = M;
-        jobs[launched].A = A; jobs[launched].B = B; jobs[launched].C = C;
-        jobs[launched].m0 = m0; jobs[launched].m1 = m1;
-        jobs[launched].N = N; jobs[launched].K = K; jobs[launched].transB = transB;
-        if (launched > 0) {
-#ifdef _WIN32
-            handles[launched] = CreateThread(0, 0, nv_gemm_worker_win, &jobs[launched], 0, 0);
-#else
-            pthread_create(&tids[launched], 0, nv_gemm_worker_posix, &jobs[launched]);
-#endif
+    int t;
+    if (M >= nt * 8 || M >= N) {
+        int eff = nt > M / 8 ? M / 8 : nt;
+        if (eff <= 1) {
+            nv_gemm_f32_tile(A, B, C, 0, M, 0, N, N, K, transB);
+            return;
         }
-        launched++;
+        int step = (M + eff - 1) / eff;
+        step = (step + 7) & ~7;
+        for (t = 0; t < eff; t++) {
+            int m0 = t * step;
+            int m1 = m0 + step;
+            if (m0 >= M) break;
+            if (m1 > M) m1 = M;
+            jobs[launched].A = A; jobs[launched].B = B; jobs[launched].C = C;
+            jobs[launched].m0 = m0; jobs[launched].m1 = m1;
+            jobs[launched].n0 = 0; jobs[launched].n1 = N;
+            jobs[launched].N = N; jobs[launched].K = K; jobs[launched].transB = transB;
+            launched++;
+        }
+    } else {
+        /* Small-M (e.g. LLM decode batch=1..16): parallelize across N columns */
+        int eff = nt > N / 32 ? N / 32 : nt;
+        if (eff <= 1) {
+            nv_gemm_f32_tile(A, B, C, 0, M, 0, N, N, K, transB);
+            return;
+        }
+        int step = (N + eff - 1) / eff;
+        step = (step + 31) & ~31;
+        for (t = 0; t < eff; t++) {
+            int n0 = t * step;
+            int n1 = n0 + step;
+            if (n0 >= N) break;
+            if (n1 > N) n1 = N;
+            jobs[launched].A = A; jobs[launched].B = B; jobs[launched].C = C;
+            jobs[launched].m0 = 0; jobs[launched].m1 = M;
+            jobs[launched].n0 = n0; jobs[launched].n1 = n1;
+            jobs[launched].N = N; jobs[launched].K = K; jobs[launched].transB = transB;
+            launched++;
+        }
     }
-    if (launched > 0) {
-        nv_gemm_f32_rows(A, B, C, jobs[0].m0, jobs[0].m1, N, K, transB);
-    }
-    for (t = 1; t < launched; t++) {
-#ifdef _WIN32
-        WaitForSingleObject(handles[t], INFINITE);
-        CloseHandle(handles[t]);
-#else
-        pthread_join(tids[t], 0);
-#endif
-    }
+    nv_gemm_pool_run(nv_gemm_f32_job_run, jobs, launched);
 }
 
 /* ------------------------------------------------------------------ */

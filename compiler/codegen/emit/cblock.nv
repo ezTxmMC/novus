@@ -19,9 +19,32 @@ final CBLOCK_NODE = "cblock"
 final CPPBLOCK_NODE = "cppblock"
 private final DOLLAR = "$"
 
+// Structural AST check for any list whose head is `h1` or `h2`, skipping `(str ...)` literals.
+method astContainsHead(string node, string h1, string h2): bool {
+    if (node.contains("(" + h1 + " ") == false && (h2 == "" || node.contains("(" + h2 + " ") == false)) {
+        return false
+    }
+    return astWalkContainsHead(node, h1, h2)
+}
+
+method astWalkContainsHead(string node, string h1, string h2): bool {
+    if (isList(node) == false) { return false }
+    var head = nodeHead(node)
+    if (head == "str") { return false }
+    if (head == h1 || (h2 != "" && head == h2)) { return true }
+    var i = 1
+    var count = nodeCount(node)
+    while (i < count) {
+        var child = nodeChild(node, i)
+        if (isList(child) && astWalkContainsHead(child, h1, h2)) { return true }
+        i = i + 1
+    }
+    return false
+}
+
 // A method body or a worker candidate with raw C or C++ in it.
 method hasCBlock(string node): bool {
-    return node.contains("(" + CBLOCK_NODE + " ") || node.contains("(" + CPPBLOCK_NODE + " ")
+    return astContainsHead(node, CBLOCK_NODE, CPPBLOCK_NODE)
 }
 
 method noteCppBlockFeatures(string node, string text, map<string, string> prog) {

@@ -61,9 +61,18 @@ run_one() { # invoked per example through xargs
 }
 export -f run_one
 
-mapfile -t files < <(find "$ROOT/examples" -mindepth 2 -name '*.nv' -path '*/[0-9][0-9]-*' | sort)
+files=()
+while IFS= read -r line; do
+    [ -n "$line" ] && files+=("$line")
+done < <(find "$ROOT/examples" -mindepth 2 -name '*.nv' -path '*/[0-9][0-9]-*' | sort)
 if [ -n "$FILTER" ]; then
-    mapfile -t files < <(printf '%s\n' "${files[@]}" | grep -- "$FILTER")
+    filtered=()
+    for f in ${files[@]+"${files[@]}"}; do
+        case "$f" in
+            *"$FILTER"*) filtered+=("$f") ;;
+        esac
+    done
+    files=(${filtered[@]+"${filtered[@]}"})
 fi
 total=${#files[@]}
 [ "$total" = 0 ] && { echo "no examples matched"; exit 1; }

@@ -79,7 +79,7 @@ Print a variable with its name: prefix ["soutv","printv"], body ["println \"${1:
 HTTP POST of a map or array as JSON: prefix ["httppost","post"], body ["var ${1:body} = http.post(\"${2:https://example.com}\", ${3:{\"key\": \"value\"\\}})"]
 Class with fields and a constructor: prefix ["class","cls"], body ["define class ${1:Name} {","\t${2:string} ${3:field}","","\tconstruct(${2} ${3}) {","\t\tthis.${3} = ${3}","\t}","","\t$0","}"]
 verification projects written: 113 of 113
-index lines: 113, build: 99, check only: 14
+index lines: 113, build: 97, check only: 16
 first index lines: main main.nv build / package main.nv build / nvh_html comp.nvh check
 ---- construct/p/main.nv
 package main

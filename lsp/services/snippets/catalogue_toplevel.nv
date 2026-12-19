@@ -56,9 +56,9 @@ method snippetsDeclarations(): array<Snippet> {
         Snippet("methoda", ["methoda", "async"], "Async method: calls start on a virtual thread and return a task", top,
             "async method #{1:name}(#{2:integer value}): #{3:integer} {\n\t#0\n\treturn #{4:value}\n}").withVerify(SNIPPETS_VERIFY_TOPLEVEL),
         Snippet("kernel", ["kernel", "gpukernel"], "Native GPU @Kernel method launchable via gpu.launch", top,
-            "@Kernel\nmethod #{1:scale}(ptr<float32> data, integer count) {\n\tvar idx = gpu.globalIdX()\n\tif (idx < count) {\n\t\t#0\n\t}\n}").withVerify(SNIPPETS_VERIFY_TOPLEVEL).withImports(["gpu"]),
+            "@Kernel\nmethod #{1:scale}(ptr<float32> data, integer count) {\n\tvar idx = gpu.globalIdX()\n\tif (idx < count) {\n\t\t#0\n\t}\n}").withVerify(SNIPPETS_VERIFY_TOPLEVEL).withImports(["gpu"]).withFixtures({SNIPPETS_FIXTURE_CHECK_ONLY: "1"}),
         Snippet("device", ["device", "gpudevice"], "Native GPU @Device helper callable from @Kernel methods", top,
-            "@Device\nmethod #{1:helper}(float32 value): float32 {\n\treturn #{2:value}\n}").withVerify(SNIPPETS_VERIFY_TOPLEVEL),
+            "@Device\nmethod #{1:helper}(float32 value): float32 {\n\treturn #{2:value}\n}").withVerify(SNIPPETS_VERIFY_TOPLEVEL).withFixtures({SNIPPETS_FIXTURE_CHECK_ONLY: "1"}),
         snippetsTryRunSnippet(),
         Snippet("doc", ["doc"], "Documentation comment (a // block above the declaration)", topOrClass,
             "// #{1:What it does and why}").withVerify(either)

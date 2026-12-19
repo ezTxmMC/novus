@@ -150,7 +150,7 @@ method snippetsVerificationProject(Snippet snippet): SnippetsProject {
     if (snippet.verify.startsWith("nvh")) {
         return snippetsComponentProject(snippet, expansion)
     }
-    var project = SnippetsProject("main.nv", true)
+    var project = SnippetsProject("main.nv", snippet.fixtures.has(SNIPPETS_FIXTURE_CHECK_ONLY) == false)
     project.files[SNIPPETS_PROJECT_DIR + "/main.nv"] = snippetsSourceText(snippet, expansion)
     snippetsAddImportFixtures(project, snippet)
     return project

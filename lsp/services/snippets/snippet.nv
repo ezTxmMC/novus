@@ -41,6 +41,7 @@ private final SNIPPETS_FIXTURE_REPLACE = "replace"
 private final SNIPPETS_FIXTURE_GEO_CIRCLE = "geo_circle"
 private final SNIPPETS_FIXTURE_GEO_SHAPES = "geo_shapes"
 private final SNIPPETS_FIXTURE_MODULE = "module"
+private final SNIPPETS_FIXTURE_CHECK_ONLY = "check_only"
 
 // Entries of one catalogue are built from shared lists (one scope list for every statement
 // snippet); every Snippet owns copies, so a consumer that edits one entry never changes a sibling.

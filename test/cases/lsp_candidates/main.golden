@@ -276,13 +276,13 @@ a folder that is no identifier is never offered: 0
 defineKind: class abstract enum interface annotation
 fieldAccessor: get set
 classMember: construct method abstract private final @
-topLevel: method async define import package private final var @
+topLevel: method async define import package private final var extern c cpp @
 type: 
 member: 
 importTarget: 
 basedClause: based
-statement: 26 items: var if while for return break continue println print eprintln sync readFile writeFile fileExists removeFile readLine args parseInt parseFloat chr ord typeOf exec env exit platform
-expression: 20 items: true false await thread virtual readFile writeFile fileExists removeFile readLine args parseInt parseFloat chr ord typeOf exec env exit platform
+statement: 32 items: var if while for return break continue println print eprintln sync try catch throw defer c cpp readFile writeFile fileExists removeFile readLine args parseInt parseFloat chr ord typeOf exec env exit platform
+expression: 21 items: true false null await thread virtual readFile writeFile fileExists removeFile readLine args parseInt parseFloat chr ord typeOf exec env exit platform
 == a builtin function (1)
   5 readFile (Function) method readFile(string path): string => readFile($1)
 its documentation: Reads a whole file; the empty string when it cannot be opened.
@@ -375,10 +375,10 @@ a statement has no type names: 0
 == an annotation of the project (0)
 == another kind (0)
 #### no label appears twice (7.7)
-statement: 137 offered, 127 ranked, duplicates []
-expression: 23 offered, 23 ranked, duplicates []
+statement: 143 offered, 131 ranked, duplicates []
+expression: 24 offered, 24 ranked, duplicates []
 classMember: 26 offered, 24 ranked, duplicates []
-topLevel: 58 offered, 53 ranked, duplicates []
+topLevel: 61 offered, 56 ranked, duplicates []
 nvhHeader: 8 offered, 6 ranked, duplicates []
 nvhOutside: 2 offered, 2 ranked, duplicates []
 manifest: 31 offered, 27 ranked

@@ -79,32 +79,60 @@ static int nv_infl_bits(NvInfl *s, int need) {
     return (int)(value & ((1u << need) - 1u));
 }
 
-/* ---- canonical Huffman ---- */
+/* ---- canonical Huffman with 9-bit direct lookup table ---- */
+
+#define NV_HUFF_FAST_BITS 9
+#define NV_HUFF_FAST_SIZE (1 << NV_HUFF_FAST_BITS)
+#define NV_HUFF_FAST_MASK (NV_HUFF_FAST_SIZE - 1)
 
 typedef struct {
-    short *count;  /* number of codes of each length 0..15 */
-    short *symbol; /* symbols in canonical order */
+    short *count;                       /* number of codes of each length 0..15 */
+    short *symbol;                      /* symbols in canonical order */
+    uint16_t fast[NV_HUFF_FAST_SIZE];   /* (len << 10) | sym for codes <= 9 bits */
 } NvHuff;
 
-static int nv_huff_decode(NvInfl *s, const NvHuff *h) {
+static inline unsigned nv_huff_rev(unsigned code, int len) {
+    unsigned rev = 0;
+    while (len-- > 0) {
+        rev = (rev << 1) | (code & 1u);
+        code >>= 1;
+    }
+    return rev;
+}
+
+static inline int nv_huff_decode(NvInfl *s, const NvHuff *h) {
+    uint16_t entry;
     int len;
-    int code = 0;
-    int first = 0;
-    int index = 0;
-    for (len = 1; len <= 15; len++) {
-        int count;
-        code |= nv_infl_bits(s, 1);
-        if (s->error) {
-            return -1;
+    while (s->bitcnt < 15 && s->inpos < s->inlen) {
+        s->bitbuf |= (uint32_t)s->in[s->inpos++] << s->bitcnt;
+        s->bitcnt += 8;
+    }
+    entry = h->fast[s->bitbuf & NV_HUFF_FAST_MASK];
+    len = (int)(entry >> 10);
+    if (NV_LIKELY(len > 0 && len <= s->bitcnt)) {
+        s->bitbuf >>= len;
+        s->bitcnt -= len;
+        return (int)(entry & 1023u);
+    }
+    {
+        int code = 0;
+        int first = 0;
+        int index = 0;
+        for (len = 1; len <= 15; len++) {
+            int count;
+            code |= nv_infl_bits(s, 1);
+            if (s->error) {
+                return -1;
+            }
+            count = h->count[len];
+            if (code - count < first) {
+                return h->symbol[index + (code - first)];
+            }
+            index += count;
+            first += count;
+            first <<= 1;
+            code <<= 1;
         }
-        count = h->count[len];
-        if (code - count < first) {
-            return h->symbol[index + (code - first)];
-        }
-        index += count;
-        first += count;
-        first <<= 1;
-        code <<= 1;
     }
     return -1;
 }
@@ -114,6 +142,7 @@ static int nv_huff_build(NvHuff *h, const short *lengths, int n) {
     int len;
     int left;
     short offs[16];
+    memset(h->fast, 0, sizeof(h->fast));
     for (len = 0; len <= 15; len++) {
         h->count[len] = 0;
     }
@@ -138,6 +167,27 @@ static int nv_huff_build(NvHuff *h, const short *lengths, int n) {
     for (symbol = 0; symbol < n; symbol++) {
         if (lengths[symbol] != 0) {
             h->symbol[offs[lengths[symbol]]++] = (short)symbol;
+        }
+    }
+    /* Populate the 9-bit direct lookup table for codes of length 1..9. */
+    {
+        unsigned code = 0;
+        int idx = 0;
+        for (len = 1; len <= NV_HUFF_FAST_BITS; len++) {
+            int cnt = h->count[len];
+            int k;
+            for (k = 0; k < cnt; k++) {
+                int sym = h->symbol[idx++];
+                unsigned rev = nv_huff_rev(code, len);
+                unsigned step = 1u << len;
+                uint16_t packed = (uint16_t)(((unsigned)len << 10) | (unsigned)(sym & 1023));
+                unsigned fill;
+                for (fill = rev; fill < NV_HUFF_FAST_SIZE; fill += step) {
+                    h->fast[fill] = packed;
+                }
+                code++;
+            }
+            code <<= 1;
         }
     }
     return 0;
@@ -188,10 +238,34 @@ static int nv_infl_codes(NvInfl *s, const NvHuff *lencode, const NvHuff *distcod
             if (s->error || dist > s->outlen) {
                 return -1;
             }
-            for (i = 0; i < length; i++) {
-                nv_infl_put(s, s->out[s->outlen - dist]);
-                if (s->error) {
+            if (s->outlimit > 0 && ((size_t)length > s->outlimit || s->outlen > s->outlimit - (size_t)length)) {
+                s->error = 1;
+                return -1;
+            }
+            if (s->outlen + (size_t)length > s->outcap) {
+                size_t cap = s->outcap ? s->outcap : 1024;
+                unsigned char *grown;
+                while (cap < s->outlen + (size_t)length) {
+                    cap *= 2;
+                }
+                if (s->outlimit > 0 && cap > s->outlimit) {
+                    cap = s->outlimit;
+                }
+                grown = (unsigned char *)realloc(s->out, cap);
+                if (!grown) {
+                    s->error = 1;
                     return -1;
+                }
+                s->out = grown;
+                s->outcap = cap;
+            }
+            if (dist >= (size_t)length) {
+                memcpy(s->out + s->outlen, s->out + s->outlen - dist, (size_t)length);
+                s->outlen += (size_t)length;
+            } else {
+                for (i = 0; i < length; i++) {
+                    s->out[s->outlen] = s->out[s->outlen - dist];
+                    s->outlen++;
                 }
             }
         }
@@ -597,7 +671,10 @@ static nv nv_zlib_compress(nv data) {
     }
     adler = nv_adler32((const unsigned char *)bytes, (size_t)len);
     total = rawlen + 6;
-    nv_check_text_length(total);
+    if (total > NV_SB_MAX_BYTES - 1) {
+        free(raw);
+        nv_check_text_length(total);
+    }
     result = (char *)nv_alloc_atomic(total + 1);
     result[0] = (char)0x78;
     result[1] = (char)0x9c;
@@ -660,7 +737,10 @@ static nv nv_zlib_decompress(nv data, nv limit) {
         nv_zlib_err = 1;
         return nv_str("");
     }
-    nv_check_text_length(rawlen);
+    if (rawlen > NV_SB_MAX_BYTES - 1) {
+        free(raw);
+        nv_check_text_length(rawlen);
+    }
     result = (char *)nv_alloc_atomic(rawlen + 1);
     if (rawlen > 0) {
         memcpy(result, raw, rawlen);
@@ -671,6 +751,11 @@ static nv nv_zlib_decompress(nv data, nv limit) {
 }
 
 static nv nv_zlib_failed(void) { return nv_bool(nv_zlib_err != 0); }
+
+static nv nv_zlib_clear_error(void) {
+    nv_zlib_err = 0;
+    return nv_nil;
+}
 
 /* RFC 1952 gzip container: 10-byte header + raw deflate + LE CRC-32 + LE ISIZE. */
 static nv nv_zlib_gzip_compress(nv data) {
@@ -688,7 +773,10 @@ static nv nv_zlib_gzip_compress(nv data) {
     crc = nv_crc32_bytes((const unsigned char *)bytes, (size_t)len);
     isize = (uint32_t)(size_t)len;
     total = 10 + rawlen + 8;
-    nv_check_text_length(total);
+    if (total > NV_SB_MAX_BYTES - 1) {
+        free(raw);
+        nv_check_text_length(total);
+    }
     result = (char *)nv_alloc_atomic(total + 1);
     result[0] = (char)0x1f;
     result[1] = (char)0x8b;
@@ -771,7 +859,10 @@ static nv nv_zlib_gzip_decompress(nv data, nv limit) {
         nv_zlib_err = 1;
         return nv_str("");
     }
-    nv_check_text_length(rawlen);
+    if (rawlen > NV_SB_MAX_BYTES - 1) {
+        free(raw);
+        nv_check_text_length(rawlen);
+    }
     result = (char *)nv_alloc_atomic(rawlen + 1);
     if (rawlen > 0) {
         memcpy(result, raw, rawlen);

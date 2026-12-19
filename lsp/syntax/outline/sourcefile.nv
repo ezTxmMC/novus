@@ -113,23 +113,37 @@ define class SourceFile {
         return found
     }
 
-    // The innermost declaration (top level or member) whose full span contains the offset.
-    method declAt(integer offset): Decl {
-        for (decl in this.decls) {
-            if (this.inside(decl, offset)) {
-                return this.innermost(decl, offset)
+    // Binary search over source-ordered `.nv` decls (O(log N)); `.nvh` puts the outer component class last so scans linearly.
+    method findDecl(integer offset, bool onlyTypes): Decl {
+        if (this.fileKind == "nv") {
+            var low = 0
+            var high = this.decls.length() - 1
+            var best = -1
+            while (low <= high) {
+                var mid = (low + high) / 2
+                if (this.decls[mid].fullSpan.start <= offset) { best = mid; low = mid + 1; continue }
+                high = mid - 1
             }
+            if (best >= 0 && this.inside(this.decls[best], offset)) {
+                if (onlyTypes == false || this.decls[best].isType()) { return this.decls[best] }
+            }
+            return nothing()
+        }
+        for (decl in this.decls) {
+            if ((onlyTypes == false || decl.isType()) && this.inside(decl, offset)) { return decl }
         }
         return nothing()
     }
 
-    method enclosingType(integer offset): Decl {
-        for (decl in this.decls) {
-            if (decl.isType() && this.inside(decl, offset)) {
-                return decl
-            }
-        }
+    // The innermost declaration (top level or member) whose full span contains the offset.
+    method declAt(integer offset): Decl {
+        var hit = this.findDecl(offset, false)
+        if (isSome(hit)) { return this.innermost(hit, offset) }
         return nothing()
+    }
+
+    method enclosingType(integer offset): Decl {
+        return this.findDecl(offset, true)
     }
 
     method enclosingCallable(integer offset): Decl {

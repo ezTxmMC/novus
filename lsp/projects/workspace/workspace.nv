@@ -29,18 +29,25 @@ define class Workspace {
         this.revalidator = Revalidator()
     }
 
-    // Remembers the workspace folders (normalised) and creates the models of the manifests above them.
+    // Remembers normalised folders, evicts removed folder models, and creates models for new manifests.
     method setFolders(array<string> folders) {
-        this.folders = []
+        var nextFolders = []
+        var activeRoots = {}
         for (folder in folders) {
-            this.folders.append(manifestNormalizePath(folder))
-        }
-        for (folder in this.folders) {
-            var layout = findProjectLayout(this.files, folder)
-            if (layout.hasManifest() && this.projects.has(layout.manifestPath) == false) {
-                this.projects[layout.manifestPath] = ProjectModel(layout)
+            var norm = manifestNormalizePath(folder)
+            nextFolders.append(norm)
+            var layout = findProjectLayout(this.files, norm)
+            if (layout.hasManifest()) {
+                activeRoots[layout.manifestPath] = true
+                if (this.projects.has(layout.manifestPath) == false) { this.projects[layout.manifestPath] = ProjectModel(layout) }
             }
         }
+        for (prev in this.folders) {
+            if (nextFolders.contains(prev)) { continue }
+            var oldLayout = findProjectLayout(this.files, prev)
+            if (oldLayout.hasManifest() && activeRoots.has(oldLayout.manifestPath) == false) { this.projects.remove(oldLayout.manifestPath) }
+        }
+        this.folders = nextFolders
     }
 
     // Everything a feature needs for one open document. A file that no import reaches is added to the program as an

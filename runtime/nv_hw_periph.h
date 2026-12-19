@@ -267,7 +267,11 @@ static nv nv_hw_serial_open(nv port, nv baud) {
         }
     }
 #else
+#ifdef O_CLOEXEC
+    hh->fd = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+#else
     hh->fd = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK);
+#endif
     if (hh->fd < 0) {
         nv_hw_set_errno("serialOpen");
         nv_hw_free_handle(id);
@@ -607,7 +611,11 @@ static nv nv_hw_i2c_buses(void) {
 static nv nv_hw_i2c_open(nv bus, nv addr) {
     nv_hw_clear_err();
 #ifdef __linux__
+#ifdef O_CLOEXEC
+    int fd = open(nv_display(bus), O_RDWR | O_CLOEXEC);
+#else
     int fd = open(nv_display(bus), O_RDWR);
+#endif
     int a = (int)nv_as_int(addr);
     int id;
     if (fd < 0) {
@@ -789,7 +797,11 @@ static nv nv_hw_spi_devices(void) {
 static nv nv_hw_spi_open(nv devPath, nv mode, nv speedHz, nv bitsPerWord) {
     nv_hw_clear_err();
 #ifdef __linux__
+#ifdef O_CLOEXEC
+    int fd = open(nv_display(devPath), O_RDWR | O_CLOEXEC);
+#else
     int fd = open(nv_display(devPath), O_RDWR);
+#endif
     uint8_t m = (uint8_t)nv_as_int(mode);
     uint8_t b = (uint8_t)(nv_as_int(bitsPerWord) > 0 ? nv_as_int(bitsPerWord) : 8);
     uint32_t s = (uint32_t)(nv_as_int(speedHz) > 0 ? nv_as_int(speedHz) : 1000000);
@@ -812,6 +824,7 @@ static nv nv_hw_spi_open(nv devPath, nv mode, nv speedHz, nv bitsPerWord) {
     }
     nv_hw_handles[id].fd = fd;
     nv_hw_handles[id].extra = (int)s;
+    nv_hw_handles[id].extra2 = (int)b;
     return nv_int(id);
 #else
     (void)devPath;
@@ -841,7 +854,7 @@ static nv nv_hw_spi_transfer(nv id, nv txData) {
     tr.rx_buf = (uint64_t)(uintptr_t)rx;
     tr.len = (uint32_t)len;
     tr.speed_hz = (uint32_t)hh->extra;
-    tr.bits_per_word = 8;
+    tr.bits_per_word = (uint8_t)(hh->extra2 > 0 ? hh->extra2 : 8);
     if (ioctl(hh->fd, NV_SPI_IOC_MESSAGE1, &tr) < 0) {
         nv_hw_set_errno("spiTransfer");
         return nv_str("");

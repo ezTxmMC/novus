@@ -560,7 +560,7 @@ static nv nv_tensor_attention(nv qV, nv kV, nv vV, nv causalV) {
     if (causal) {
         int r, c;
         for (r = 0; r < seqQ; r++) {
-            for (c = r + 1; c < seqK; c++) scores[(size_t)r * (size_t)seqK + (size_t)c] = -1e9f;
+            for (c = r + 1; c < seqK; c++) scores[(size_t)r * (size_t)seqK + (size_t)c] = -INFINITY;
         }
     }
     nv_f32_softmax_rows(scores, scores, seqQ, seqK, 0);
@@ -657,12 +657,15 @@ static nv nv_tensor_mse_loss(nv predV, nv targV) {
     return nv_float(p->len > 0 ? sum / (double)p->len : 0.0);
 }
 
-/* Fused Cross-Entropy Loss + optional gradient wrt logits (if gradOut != null) */
+/* Fused Cross-Entropy Loss + optional gradient wrt logits (if gradOut != null).
+ * Uses numerically stable log-sum-exp directly without allocating an extra probs tensor. */
 static nv nv_tensor_cross_entropy(nv logitsV, nv targetsV, nv gradOutV) {
     NvTensorHdr *l = nv_tensor_hdr(logitsV);
     NvArr *targets = nv_iter_live(targetsV);
     if (l->dtype != NV_TENSOR_F32 || targets->len != l->rows) nv_error("crossEntropy shape mismatch");
     int rows = l->rows, cols = l->cols, r, c;
+    if (rows == 0) return nv_float(0.0);
+    if (cols <= 0) nv_error("crossEntropy requires non-empty classes");
     float *grad = 0;
     if (nv_type_of(gradOutV) != NV_NULL) {
         NvTensorHdr *g = nv_tensor_hdr(gradOutV);
@@ -672,20 +675,33 @@ static nv nv_tensor_cross_entropy(nv logitsV, nv targetsV, nv gradOutV) {
     const float *x = nv_tensor_f32(l);
     double totalLoss = 0.0;
     float invRows = 1.0f / (float)rows;
-    nv probsV = nv_tensor_alloc(rows, cols, 2, NV_TENSOR_F32, 0);
-    float *probs = nv_tensor_f32(nv_tensor_hdr(probsV));
-    nv_f32_softmax_rows(probs, x, rows, cols, 0);
+    if (grad) {
+        nv_f32_softmax_rows(grad, x, rows, cols, 0);
+        for (r = 0; r < rows; r++) {
+            long long t = nv_as_int(targets->items[r]);
+            if (t < 0 || t >= cols) nv_error("crossEntropy target %lld out of range [0, %d)", t, cols);
+            const float *xr = x + (size_t)r * (size_t)cols;
+            float *gr = grad + (size_t)r * (size_t)cols;
+            float maxv = xr[0];
+            for (c = 1; c < cols; c++) if (xr[c] > maxv) maxv = xr[c];
+            double sumExp = 0.0;
+            for (c = 0; c < cols; c++) sumExp += exp((double)(xr[c] - maxv));
+            double lse = (double)maxv + log(sumExp);
+            totalLoss += lse - (double)xr[t];
+            for (c = 0; c < cols; c++) gr[c] *= invRows;
+            gr[t] -= invRows;
+        }
+        return nv_float(totalLoss / (double)rows);
+    }
     for (r = 0; r < rows; r++) {
         long long t = nv_as_int(targets->items[r]);
         if (t < 0 || t >= cols) nv_error("crossEntropy target %lld out of range [0, %d)", t, cols);
-        const float *pr = probs + (size_t)r * (size_t)cols;
-        float pt = pr[t];
-        totalLoss -= log((double)(pt > 1e-12f ? pt : 1e-12f));
-        if (grad) {
-            float *gr = grad + (size_t)r * (size_t)cols;
-            for (c = 0; c < cols; c++) gr[c] = pr[c] * invRows;
-            gr[t] -= invRows;
-        }
+        const float *xr = x + (size_t)r * (size_t)cols;
+        float maxv = xr[0];
+        for (c = 1; c < cols; c++) if (xr[c] > maxv) maxv = xr[c];
+        double sumExp = 0.0;
+        for (c = 0; c < cols; c++) sumExp += exp((double)(xr[c] - maxv));
+        totalLoss += ((double)maxv + log(sumExp)) - (double)xr[t];
     }
     return nv_float(totalLoss / (double)rows);
 }

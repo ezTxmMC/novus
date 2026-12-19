@@ -46,6 +46,7 @@ define class NativeParsedHeader {
     }
 }
 
+private final NATIVE_CACHE_MAX = 512
 var nativeParsedCache = {}
 
 method nativeCacheGet(string filePath, integer modified): NativeParsedHeader {
@@ -60,5 +61,8 @@ method nativeCacheGet(string filePath, integer modified): NativeParsedHeader {
 }
 
 method nativeCachePut(string filePath, NativeParsedHeader entry) {
+    if (nativeParsedCache.length() >= NATIVE_CACHE_MAX && nativeParsedCache.has(filePath) == false) {
+        nativeParsedCache = {}
+    }
     nativeParsedCache[filePath] = entry
 }

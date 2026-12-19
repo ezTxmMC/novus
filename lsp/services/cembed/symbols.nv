@@ -95,6 +95,8 @@ define class CembedScope {
 }
 
 method cembedCollectScope(FileContext context, CembedBlock target): CembedScope {
+    var cacheKey = context.document.uri + "|" + context.document.textHash + "|" + target.blockStart
+    if (cembedScopeCache.has(cacheKey)) { return cembedScopeCache[cacheKey] }
     var sourcePath = cembedSourcePath(context)
     var searchDirs = cembedSearchDirs(context, target.isCpp)
     var scope = CembedScope(target.isCpp, sourcePath, searchDirs)
@@ -110,6 +112,8 @@ method cembedCollectScope(FileContext context, CembedBlock target): CembedScope 
     cembedScanBlockSymbols(target, scope, rawHeaders)
     scope.headerSymbols = nativeSymbolsForHeaders(rawHeaders, sourcePath, searchDirs)
     scope.buildIndexes()
+    if (cembedScopeCache.length() >= CEMBED_CACHE_MAX) { cembedScopeCache = {} }
+    cembedScopeCache[cacheKey] = scope
     return scope
 }
 

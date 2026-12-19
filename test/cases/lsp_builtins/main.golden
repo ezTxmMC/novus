@@ -65,14 +65,14 @@ Leaves the innermost loop. Outside a loop it passes `novusc check` and fails in 
 manifest: project version main lib output novus mode title width height icon identifier author description cc link include libpath cflag ldflag pkgconfig require replace
 type: 
 nvhHeader: 
-toplevel: method async define import package private final var
-topLevel: method async define import package private final var
+toplevel: method async define import package private final var extern c cpp
+topLevel: method async define import package private final var extern c cpp
 class: construct method abstract private final
 classMember: construct method abstract private final
-statement: var if while for return break continue println print eprintln sync
-expression: true false await thread virtual
+statement: var if while for return break continue println print eprintln sync try catch throw defer c cpp
+expression: true false null await thread virtual
 defineKind: class abstract enum interface annotation
 basedClause: based
 fieldAccessor: get set
 nowhere: 
-statement stays at 11 words after a caller changed its copy
+statement stays at 17 words after a caller changed its copy

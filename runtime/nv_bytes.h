@@ -293,12 +293,14 @@ static nv nv_bytes_join(nv parts) {
 static nv nv_bytes_zeros(nv count) {
     long long n = nv_as_int(count);
     char *buf;
+    nv v;
     if (n <= 0) {
         return &nv_empty_str_val;
     }
     nv_check_text_length((size_t)n);
-    buf = (char *)nv_alloc_atomic_zero((size_t)n + 1);
-    return nv_str_own(buf, (int)n);
+    v = nv_str_alloc_fused((int)n, &buf);
+    memset(buf, 0, (size_t)n);
+    return v;
 }
 
 static nv nv_bytes_hex(nv b) {
@@ -306,15 +308,18 @@ static nv nv_bytes_hex(nv b) {
     int len;
     const char *s = nv_bin(b, &len);
     char *buf;
+    nv v;
     int i;
+    if (len <= 0) {
+        return &nv_empty_str_val;
+    }
     nv_check_text_length((size_t)len * 2);
-    buf = (char *)nv_alloc_atomic((size_t)len * 2 + 1);
+    v = nv_str_alloc_fused(len * 2, &buf);
     for (i = 0; i < len; i++) {
         buf[i * 2] = digits[((unsigned char)s[i]) >> 4];
         buf[i * 2 + 1] = digits[((unsigned char)s[i]) & 0xf];
     }
-    buf[len * 2] = 0;
-    return nv_str_own(buf, len * 2);
+    return v;
 }
 
 static int nv_hex_digit(char c) {
@@ -333,9 +338,14 @@ static int nv_hex_digit(char c) {
 static nv nv_bytes_from_hex(nv text) {
     int len;
     const char *s = nv_bin(text, &len);
-    char *buf = (char *)nv_alloc_atomic((size_t)len / 2 + 1);
+    char *buf;
+    nv v;
     int n = 0;
     int i = 0;
+    if (len < 2) {
+        return &nv_empty_str_val;
+    }
+    v = nv_str_alloc_fused(len / 2, &buf);
     while (i + 1 < len) {
         int hi = nv_hex_digit(s[i]);
         int lo = nv_hex_digit(s[i + 1]);
@@ -346,7 +356,8 @@ static nv nv_bytes_from_hex(nv text) {
         i += 2;
     }
     buf[n] = 0;
-    return nv_str_own(buf, n);
+    v->slen = n;
+    return v;
 }
 
 /* array<integer> of the byte values, and back. */
@@ -365,17 +376,17 @@ static nv nv_bytes_to_array(nv b) {
 static nv nv_bytes_of_array(nv values) {
     NvArr *a;
     char *buf;
+    nv v;
     int i;
-    if (nv_type_of(values) != NV_ARR) {
-        return nv_str("");
+    if (nv_type_of(values) != NV_ARR || values->a->len == 0) {
+        return &nv_empty_str_val;
     }
     a = values->a;
-    buf = (char *)nv_alloc_atomic((size_t)a->len + 1);
+    v = nv_str_alloc_fused(a->len, &buf);
     for (i = 0; i < a->len; i++) {
         buf[i] = (char)(nv_as_int(a->items[i]) & 0xff);
     }
-    buf[a->len] = 0;
-    return nv_str_own(buf, a->len);
+    return v;
 }
 
 /* Index of `needle` in `haystack` at or after `from`, byte exact (-1 when

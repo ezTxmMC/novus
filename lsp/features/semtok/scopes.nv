@@ -15,6 +15,8 @@ define class SemtokScopes {
     Scope last
     integer from
     integer until
+    integer cachedCallableStart
+    map<string, bool> localStarts
 
     construct(FileContext context) {
         this.context = context
@@ -22,6 +24,8 @@ define class SemtokScopes {
         this.last = nothing()
         this.from = 0
         this.until = 0
+        this.cachedCallableStart = -1
+        this.localStarts = {}
     }
 
     method scopeAt(integer offset): Scope {
@@ -32,6 +36,21 @@ define class SemtokScopes {
         this.from = offset
         this.until = this.reusableUntil(this.last.enclosingCallable, offset)
         return this.last
+    }
+
+    // O(1) lookup for whether a local variable declaration starts at `offset` in `callable`.
+    method hasLocalStart(Decl callable, integer offset): bool {
+        if (isNone(callable)) {
+            return false
+        }
+        if (this.cachedCallableStart != callable.fullSpan.start) {
+            this.cachedCallableStart = callable.fullSpan.start
+            this.localStarts = {}
+            for (local in callable.locals) {
+                this.localStarts["" + local.nameSpan.start] = true
+            }
+        }
+        return this.localStarts.has("" + offset)
     }
 
     // The first offset after `offset` where the names of the callable differ; `offset` itself when nothing is reusable.

@@ -36,10 +36,15 @@ define class InitializeHandler based RequestHandler {
 
     method applyOptions(map<string, object> params) {
         var options = protocolField(params, LIFECYCLE_OPTIONS_KEY)
+        if (protocolIsMap(options) == false) {
+            return
+        }
         var novus = protocolField(options, LIFECYCLE_NOVUS_KEY)
         if (protocolIsMap(novus)) {
             mergeSettings(this.session.settings, novus)
+            return
         }
+        mergeSettings(this.session.settings, options)
     }
 
     method capabilities(): map<string, object> {

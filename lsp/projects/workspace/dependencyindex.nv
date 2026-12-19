@@ -8,6 +8,7 @@ import projects/manifest
 import projects/modules
 
 private final WORKSPACE_DEPENDENCY_DEPTH = 12
+private final WORKSPACE_DEPENDENCY_MAX_DIRS = 500
 private final WORKSPACE_DEPENDENCY_EXTENSIONS = [".nv", ".nvh"]
 private final WORKSPACE_DEPENDENCY_MAIN_PACKAGE = "main"
 private final WORKSPACE_DEPENDENCY_SEPARATOR = "@"
@@ -86,11 +87,17 @@ define class DependencyIndex {
     }
 
     method collectDirectories(FileCache files, string directory, integer depth, array<string> found) {
+        if (found.length() >= WORKSPACE_DEPENDENCY_MAX_DIRS) {
+            return
+        }
         found.append(directory)
         if (depth <= 0) {
             return
         }
         for (name in files.entriesOf(directory)) {
+            if (found.length() >= WORKSPACE_DEPENDENCY_MAX_DIRS) {
+                return
+            }
             var child = manifestJoinPath(directory, name)
             if (isSkippedDirectoryName(name) == false && files.isDirectory(child)) {
                 this.collectDirectories(files, child, depth - 1, found)

@@ -210,6 +210,69 @@ NV_NOINLINE NV_TARGET_AVX2 static void nv_gemm_uk_avx2_6x16(
 }
 #endif
 
+#if NV_TENSOR_NEON_SIMD
+static void nv_gemm_uk_neon_8x8(
+    int kc, const float *A, const float *B, float *C, int ldc, int mr, int nr, int firstK) {
+    float32x4_t c00, c01, c10, c11, c20, c21, c30, c31;
+    float32x4_t c40, c41, c50, c51, c60, c61, c70, c71;
+    float tmp[8 * 8];
+    int useTmp = (mr < 8 || nr < 8);
+    float *out = useTmp ? tmp : C;
+    int ld = useTmp ? 8 : ldc;
+    if (firstK) {
+        float32x4_t z = vdupq_n_f32(0.0f);
+        c00 = z; c01 = z; c10 = z; c11 = z; c20 = z; c21 = z; c30 = z; c31 = z;
+        c40 = z; c41 = z; c50 = z; c51 = z; c60 = z; c61 = z; c70 = z; c71 = z;
+    } else if (!useTmp) {
+        c00 = vld1q_f32(C + 0 * ldc); c01 = vld1q_f32(C + 0 * ldc + 4);
+        c10 = vld1q_f32(C + 1 * ldc); c11 = vld1q_f32(C + 1 * ldc + 4);
+        c20 = vld1q_f32(C + 2 * ldc); c21 = vld1q_f32(C + 2 * ldc + 4);
+        c30 = vld1q_f32(C + 3 * ldc); c31 = vld1q_f32(C + 3 * ldc + 4);
+        c40 = vld1q_f32(C + 4 * ldc); c41 = vld1q_f32(C + 4 * ldc + 4);
+        c50 = vld1q_f32(C + 5 * ldc); c51 = vld1q_f32(C + 5 * ldc + 4);
+        c60 = vld1q_f32(C + 6 * ldc); c61 = vld1q_f32(C + 6 * ldc + 4);
+        c70 = vld1q_f32(C + 7 * ldc); c71 = vld1q_f32(C + 7 * ldc + 4);
+    } else {
+        int r;
+        memset(tmp, 0, sizeof(tmp));
+        for (r = 0; r < mr; r++) memcpy(tmp + r * 8, C + (size_t)r * (size_t)ldc, (size_t)nr * sizeof(float));
+        c00 = vld1q_f32(tmp + 0 * 8); c01 = vld1q_f32(tmp + 0 * 8 + 4);
+        c10 = vld1q_f32(tmp + 1 * 8); c11 = vld1q_f32(tmp + 1 * 8 + 4);
+        c20 = vld1q_f32(tmp + 2 * 8); c21 = vld1q_f32(tmp + 2 * 8 + 4);
+        c30 = vld1q_f32(tmp + 3 * 8); c31 = vld1q_f32(tmp + 3 * 8 + 4);
+        c40 = vld1q_f32(tmp + 4 * 8); c41 = vld1q_f32(tmp + 4 * 8 + 4);
+        c50 = vld1q_f32(tmp + 5 * 8); c51 = vld1q_f32(tmp + 5 * 8 + 4);
+        c60 = vld1q_f32(tmp + 6 * 8); c61 = vld1q_f32(tmp + 6 * 8 + 4);
+        c70 = vld1q_f32(tmp + 7 * 8); c71 = vld1q_f32(tmp + 7 * 8 + 4);
+    }
+    int k;
+    for (k = 0; k < kc; k++, A += 8, B += 8) {
+        float32x4_t b0 = vld1q_f32(B), b1 = vld1q_f32(B + 4);
+        float32x4_t a0 = vld1q_f32(A), a1 = vld1q_f32(A + 4);
+        c00 = vfmaq_laneq_f32(c00, b0, a0, 0); c01 = vfmaq_laneq_f32(c01, b1, a0, 0);
+        c10 = vfmaq_laneq_f32(c10, b0, a0, 1); c11 = vfmaq_laneq_f32(c11, b1, a0, 1);
+        c20 = vfmaq_laneq_f32(c20, b0, a0, 2); c21 = vfmaq_laneq_f32(c21, b1, a0, 2);
+        c30 = vfmaq_laneq_f32(c30, b0, a0, 3); c31 = vfmaq_laneq_f32(c31, b1, a0, 3);
+        c40 = vfmaq_laneq_f32(c40, b0, a1, 0); c41 = vfmaq_laneq_f32(c41, b1, a1, 0);
+        c50 = vfmaq_laneq_f32(c50, b0, a1, 1); c51 = vfmaq_laneq_f32(c51, b1, a1, 1);
+        c60 = vfmaq_laneq_f32(c60, b0, a1, 2); c61 = vfmaq_laneq_f32(c61, b1, a1, 2);
+        c70 = vfmaq_laneq_f32(c70, b0, a1, 3); c71 = vfmaq_laneq_f32(c71, b1, a1, 3);
+    }
+    vst1q_f32(out + 0 * ld, c00); vst1q_f32(out + 0 * ld + 4, c01);
+    vst1q_f32(out + 1 * ld, c10); vst1q_f32(out + 1 * ld + 4, c11);
+    vst1q_f32(out + 2 * ld, c20); vst1q_f32(out + 2 * ld + 4, c21);
+    vst1q_f32(out + 3 * ld, c30); vst1q_f32(out + 3 * ld + 4, c31);
+    vst1q_f32(out + 4 * ld, c40); vst1q_f32(out + 4 * ld + 4, c41);
+    vst1q_f32(out + 5 * ld, c50); vst1q_f32(out + 5 * ld + 4, c51);
+    vst1q_f32(out + 6 * ld, c60); vst1q_f32(out + 6 * ld + 4, c61);
+    vst1q_f32(out + 7 * ld, c70); vst1q_f32(out + 7 * ld + 4, c71);
+    if (useTmp) {
+        int r;
+        for (r = 0; r < mr; r++) memcpy(C + (size_t)r * (size_t)ldc, tmp + r * 8, (size_t)nr * sizeof(float));
+    }
+}
+#endif
+
 static void nv_gemm_uk_scalar_4x4(
     int kc, const float *A, const float *B, float *C, int ldc, int mr, int nr, int firstK) {
     float acc[4][4];
@@ -236,6 +299,8 @@ static void nv_gemm_f32_tile(const float *A, const float *B, float *C,
 #if NV_TENSOR_X86_SIMD
     if (level == NV_SIMD_AVX512) { MR = 8; NR = 32; MC = 96; KC = 256; NC = 512; }
     else if (level == NV_SIMD_AVX2) { MR = 6; NR = 16; MC = 96; KC = 256; NC = 256; }
+#elif NV_TENSOR_NEON_SIMD
+    MR = 8; NR = 8; MC = 64; KC = 256; NC = 256;
 #endif
     int lda = K;
     int ldb = transB ? K : N;
@@ -273,6 +338,8 @@ static void nv_gemm_f32_tile(const float *A, const float *B, float *C,
                         } else {
                             nv_gemm_uk_scalar_4x4(kc, Ap, Bp, Cp, ldc, mr, nr, firstK);
                         }
+#elif NV_TENSOR_NEON_SIMD
+                        nv_gemm_uk_neon_8x8(kc, Ap, Bp, Cp, ldc, mr, nr, firstK);
 #else
                         nv_gemm_uk_scalar_4x4(kc, Ap, Bp, Cp, ldc, mr, nr, firstK);
 #endif
@@ -621,8 +688,53 @@ NV_NOINLINE NV_TARGET_AVX2 static void nv_gemm_uk_f64_avx2(
 }
 #endif
 
-static void nv_gemm_f64(const double *A, const double *B, double *C, int M, int N, int K, int transB) {
-    if (M <= 0 || N <= 0 || K <= 0) return;
+#if NV_TENSOR_NEON_SIMD
+static void nv_gemm_uk_f64_neon_4x4(
+    int kc, const double *A, const double *B, double *C, int ldc, int mr, int nr, int firstK) {
+    float64x2_t c00, c01, c10, c11, c20, c21, c30, c31;
+    double tmp[4 * 4];
+    int useTmp = (mr < 4 || nr < 4);
+    double *out = useTmp ? tmp : C;
+    int ld = useTmp ? 4 : ldc;
+    if (firstK) {
+        float64x2_t z = vdupq_n_f64(0.0);
+        c00 = z; c01 = z; c10 = z; c11 = z; c20 = z; c21 = z; c30 = z; c31 = z;
+    } else if (!useTmp) {
+        c00 = vld1q_f64(C + 0 * ldc); c01 = vld1q_f64(C + 0 * ldc + 2);
+        c10 = vld1q_f64(C + 1 * ldc); c11 = vld1q_f64(C + 1 * ldc + 2);
+        c20 = vld1q_f64(C + 2 * ldc); c21 = vld1q_f64(C + 2 * ldc + 2);
+        c30 = vld1q_f64(C + 3 * ldc); c31 = vld1q_f64(C + 3 * ldc + 2);
+    } else {
+        int r;
+        memset(tmp, 0, sizeof(tmp));
+        for (r = 0; r < mr; r++) memcpy(tmp + r * 4, C + (size_t)r * (size_t)ldc, (size_t)nr * sizeof(double));
+        c00 = vld1q_f64(tmp + 0 * 4); c01 = vld1q_f64(tmp + 0 * 4 + 2);
+        c10 = vld1q_f64(tmp + 1 * 4); c11 = vld1q_f64(tmp + 1 * 4 + 2);
+        c20 = vld1q_f64(tmp + 2 * 4); c21 = vld1q_f64(tmp + 2 * 4 + 2);
+        c30 = vld1q_f64(tmp + 3 * 4); c31 = vld1q_f64(tmp + 3 * 4 + 2);
+    }
+    int k;
+    for (k = 0; k < kc; k++, A += 4, B += 4) {
+        float64x2_t b0 = vld1q_f64(B), b1 = vld1q_f64(B + 2);
+        float64x2_t a0 = vld1q_f64(A), a1 = vld1q_f64(A + 2);
+        c00 = vfmaq_laneq_f64(c00, b0, a0, 0); c01 = vfmaq_laneq_f64(c01, b1, a0, 0);
+        c10 = vfmaq_laneq_f64(c10, b0, a0, 1); c11 = vfmaq_laneq_f64(c11, b1, a0, 1);
+        c20 = vfmaq_laneq_f64(c20, b0, a1, 0); c21 = vfmaq_laneq_f64(c21, b1, a1, 0);
+        c30 = vfmaq_laneq_f64(c30, b0, a1, 1); c31 = vfmaq_laneq_f64(c31, b1, a1, 1);
+    }
+    vst1q_f64(out + 0 * ld, c00); vst1q_f64(out + 0 * ld + 2, c01);
+    vst1q_f64(out + 1 * ld, c10); vst1q_f64(out + 1 * ld + 2, c11);
+    vst1q_f64(out + 2 * ld, c20); vst1q_f64(out + 2 * ld + 2, c21);
+    vst1q_f64(out + 3 * ld, c30); vst1q_f64(out + 3 * ld + 2, c31);
+    if (useTmp) {
+        int r;
+        for (r = 0; r < mr; r++) memcpy(C + (size_t)r * (size_t)ldc, tmp + r * 4, (size_t)nr * sizeof(double));
+    }
+}
+#endif
+
+static void nv_gemm_f64_tile(const double *A, const double *B, double *C,
+                             int m0, int m1, int n0, int n1, int N, int K, int transB) {
     int level = nv_tensor_simd_level();
     int MR = 4, NR = 4, MC = 64, KC = 192, NC = 256;
 #if NV_TENSOR_X86_SIMD
@@ -637,16 +749,16 @@ static void nv_gemm_f64(const double *A, const double *B, double *C, int M, int 
     double *packB = (double *)(((uintptr_t)(buf + packABytes) + 63u) & ~(uintptr_t)63u);
 
     int jc, pc, ic, jr, ir;
-    for (jc = 0; jc < N; jc += NC) {
-        int nc = (jc + NC <= N) ? NC : (N - jc);
+    for (jc = n0; jc < n1; jc += NC) {
+        int nc = (jc + NC <= n1) ? NC : (n1 - jc);
         for (pc = 0; pc < K; pc += KC) {
             int kc = (pc + KC <= K) ? KC : (K - pc);
             int firstK = (pc == 0);
             const double *Bptr = transB ? (B + (size_t)jc * (size_t)ldb + (size_t)pc)
                                         : (B + (size_t)pc * (size_t)ldb + (size_t)jc);
             nv_pack_b_f64(packB, Bptr, ldb, kc, nc, NR, transB);
-            for (ic = 0; ic < M; ic += MC) {
-                int mc = (ic + MC <= M) ? MC : (M - ic);
+            for (ic = m0; ic < m1; ic += MC) {
+                int mc = (ic + MC <= m1) ? MC : (m1 - ic);
                 nv_pack_a_f64(packA, A + (size_t)ic * (size_t)lda + (size_t)pc, lda, mc, kc, MR);
                 for (jr = 0; jr < nc; jr += NR) {
                     int nr = (jr + NR <= nc) ? NR : (nc - jr);
@@ -658,6 +770,9 @@ static void nv_gemm_f64(const double *A, const double *B, double *C, int M, int 
 #if NV_TENSOR_X86_SIMD
                         if (level == NV_SIMD_AVX512) { nv_gemm_uk_f64_avx512(kc, Ap, Bp, Cp, ldc, mr, nr, firstK); continue; }
                         if (level == NV_SIMD_AVX2)   { nv_gemm_uk_f64_avx2(kc, Ap, Bp, Cp, ldc, mr, nr, firstK); continue; }
+#elif NV_TENSOR_NEON_SIMD
+                        nv_gemm_uk_f64_neon_4x4(kc, Ap, Bp, Cp, ldc, mr, nr, firstK);
+                        continue;
 #endif
                         {
                             double acc[4][4];
@@ -673,12 +788,191 @@ static void nv_gemm_f64(const double *A, const double *B, double *C, int M, int 
     }
 }
 
-/* SIMD 4-row unrolled GEMV: y[M] = A[M, K] @ x[K] */
-static void nv_gemv_f32(const float *A, const float *x, float *y, int M, int K) {
-    int r;
-    for (r = 0; r < M; r++) {
+static void nv_gemm_f64_job_run(const NvGemmJob *j) {
+    nv_gemm_f64_tile((const double *)j->A, (const double *)j->B, (double *)j->C,
+                     j->m0, j->m1, j->n0, j->n1, j->N, j->K, j->transB);
+}
+
+static void nv_gemm_f64(const double *A, const double *B, double *C, int M, int N, int K, int transB) {
+    if (M <= 0 || N <= 0 || K <= 0) {
+        if (M > 0 && N > 0) memset(C, 0, (size_t)M * (size_t)N * sizeof(double));
+        return;
+    }
+    int nt = nv_tensor_num_threads;
+    long long ops = (long long)M * (long long)N * (long long)K;
+    if (nt <= 1 || ops < 500000LL) {
+        nv_gemm_f64_tile(A, B, C, 0, M, 0, N, N, K, transB);
+        return;
+    }
+    if (nt > NV_GEMM_MAX_THREADS) nt = NV_GEMM_MAX_THREADS;
+    NvGemmJob jobs[NV_GEMM_MAX_THREADS];
+    int launched = 0, t;
+    if (M >= nt * 8 || M >= N) {
+        int eff = nt > M / 8 ? M / 8 : nt;
+        if (eff <= 1) { nv_gemm_f64_tile(A, B, C, 0, M, 0, N, N, K, transB); return; }
+        int step = ((M + eff - 1) / eff + 7) & ~7;
+        for (t = 0; t < eff; t++) {
+            int m0 = t * step, m1 = m0 + step;
+            if (m0 >= M) break;
+            if (m1 > M) m1 = M;
+            jobs[launched].A = A; jobs[launched].B = B; jobs[launched].C = C;
+            jobs[launched].m0 = m0; jobs[launched].m1 = m1;
+            jobs[launched].n0 = 0; jobs[launched].n1 = N;
+            jobs[launched].N = N; jobs[launched].K = K; jobs[launched].transB = transB;
+            launched++;
+        }
+    } else {
+        int eff = nt > N / 16 ? N / 16 : nt;
+        if (eff <= 1) { nv_gemm_f64_tile(A, B, C, 0, M, 0, N, N, K, transB); return; }
+        int step = ((N + eff - 1) / eff + 15) & ~15;
+        for (t = 0; t < eff; t++) {
+            int n0 = t * step, n1 = n0 + step;
+            if (n0 >= N) break;
+            if (n1 > N) n1 = N;
+            jobs[launched].A = A; jobs[launched].B = B; jobs[launched].C = C;
+            jobs[launched].m0 = 0; jobs[launched].m1 = M;
+            jobs[launched].n0 = n0; jobs[launched].n1 = n1;
+            jobs[launched].N = N; jobs[launched].K = K; jobs[launched].transB = transB;
+            launched++;
+        }
+    }
+    nv_gemm_pool_run(nv_gemm_f64_job_run, jobs, launched);
+}
+
+/* SIMD 4-row unrolled & multi-threaded GEMV: y[M] = A[M, K] @ x[K] */
+#if NV_TENSOR_X86_SIMD
+NV_NOINLINE NV_TARGET_AVX512 static void nv_gemv_f32_rows_avx512(
+    const float *A, const float *x, float *y, int m0, int m1, int K) {
+    int r = m0;
+    for (; r + 4 <= m1; r += 4) {
+        const float *a0 = A + (size_t)(r + 0) * (size_t)K;
+        const float *a1 = A + (size_t)(r + 1) * (size_t)K;
+        const float *a2 = A + (size_t)(r + 2) * (size_t)K;
+        const float *a3 = A + (size_t)(r + 3) * (size_t)K;
+        __m512 s0 = _mm512_setzero_ps(), s1 = _mm512_setzero_ps();
+        __m512 s2 = _mm512_setzero_ps(), s3 = _mm512_setzero_ps();
+        int k = 0;
+        for (; k + 16 <= K; k += 16) {
+            __m512 xv = _mm512_loadu_ps(x + k);
+            s0 = _mm512_fmadd_ps(_mm512_loadu_ps(a0 + k), xv, s0);
+            s1 = _mm512_fmadd_ps(_mm512_loadu_ps(a1 + k), xv, s1);
+            s2 = _mm512_fmadd_ps(_mm512_loadu_ps(a2 + k), xv, s2);
+            s3 = _mm512_fmadd_ps(_mm512_loadu_ps(a3 + k), xv, s3);
+        }
+        float r0 = _mm512_reduce_add_ps(s0), r1 = _mm512_reduce_add_ps(s1);
+        float r2 = _mm512_reduce_add_ps(s2), r3 = _mm512_reduce_add_ps(s3);
+        for (; k < K; k++) {
+            float xv = x[k];
+            r0 += a0[k] * xv; r1 += a1[k] * xv; r2 += a2[k] * xv; r3 += a3[k] * xv;
+        }
+        y[r + 0] = r0; y[r + 1] = r1; y[r + 2] = r2; y[r + 3] = r3;
+    }
+    for (; r < m1; r++) y[r] = (float)nv_f32_dot_avx512(A + (size_t)r * (size_t)K, x, K);
+}
+
+NV_NOINLINE NV_TARGET_AVX2 static void nv_gemv_f32_rows_avx2(
+    const float *A, const float *x, float *y, int m0, int m1, int K) {
+    int r = m0;
+    for (; r + 4 <= m1; r += 4) {
+        const float *a0 = A + (size_t)(r + 0) * (size_t)K;
+        const float *a1 = A + (size_t)(r + 1) * (size_t)K;
+        const float *a2 = A + (size_t)(r + 2) * (size_t)K;
+        const float *a3 = A + (size_t)(r + 3) * (size_t)K;
+        __m256 s0 = _mm256_setzero_ps(), s1 = _mm256_setzero_ps();
+        __m256 s2 = _mm256_setzero_ps(), s3 = _mm256_setzero_ps();
+        int k = 0;
+        for (; k + 8 <= K; k += 8) {
+            __m256 xv = _mm256_loadu_ps(x + k);
+            s0 = _mm256_fmadd_ps(_mm256_loadu_ps(a0 + k), xv, s0);
+            s1 = _mm256_fmadd_ps(_mm256_loadu_ps(a1 + k), xv, s1);
+            s2 = _mm256_fmadd_ps(_mm256_loadu_ps(a2 + k), xv, s2);
+            s3 = _mm256_fmadd_ps(_mm256_loadu_ps(a3 + k), xv, s3);
+        }
+        float r0 = nv_avx2_hsum_ps(s0), r1 = nv_avx2_hsum_ps(s1);
+        float r2 = nv_avx2_hsum_ps(s2), r3 = nv_avx2_hsum_ps(s3);
+        for (; k < K; k++) {
+            float xv = x[k];
+            r0 += a0[k] * xv; r1 += a1[k] * xv; r2 += a2[k] * xv; r3 += a3[k] * xv;
+        }
+        y[r + 0] = r0; y[r + 1] = r1; y[r + 2] = r2; y[r + 3] = r3;
+    }
+    for (; r < m1; r++) y[r] = (float)nv_f32_dot_avx2(A + (size_t)r * (size_t)K, x, K);
+}
+#endif
+
+static void nv_gemv_f32_rows(const float *A, const float *x, float *y, int m0, int m1, int K) {
+    int level = nv_tensor_simd_level();
+#if NV_TENSOR_X86_SIMD
+    if (level == NV_SIMD_AVX512) { nv_gemv_f32_rows_avx512(A, x, y, m0, m1, K); return; }
+    if (level == NV_SIMD_AVX2)   { nv_gemv_f32_rows_avx2(A, x, y, m0, m1, K); return; }
+#else
+    (void)level;
+#endif
+    int r = m0;
+#if NV_TENSOR_NEON_SIMD
+    for (; r + 4 <= m1; r += 4) {
+        const float *a0 = A + (size_t)(r + 0) * (size_t)K;
+        const float *a1 = A + (size_t)(r + 1) * (size_t)K;
+        const float *a2 = A + (size_t)(r + 2) * (size_t)K;
+        const float *a3 = A + (size_t)(r + 3) * (size_t)K;
+        float32x4_t s0 = vdupq_n_f32(0.0f), s1 = vdupq_n_f32(0.0f);
+        float32x4_t s2 = vdupq_n_f32(0.0f), s3 = vdupq_n_f32(0.0f);
+        int k = 0;
+        for (; k + 4 <= K; k += 4) {
+            float32x4_t xv = vld1q_f32(x + k);
+            s0 = vfmaq_f32(s0, vld1q_f32(a0 + k), xv);
+            s1 = vfmaq_f32(s1, vld1q_f32(a1 + k), xv);
+            s2 = vfmaq_f32(s2, vld1q_f32(a2 + k), xv);
+            s3 = vfmaq_f32(s3, vld1q_f32(a3 + k), xv);
+        }
+        float r0 = vaddvq_f32(s0), r1 = vaddvq_f32(s1), r2 = vaddvq_f32(s2), r3 = vaddvq_f32(s3);
+        for (; k < K; k++) {
+            float xv = x[k];
+            r0 += a0[k] * xv; r1 += a1[k] * xv; r2 += a2[k] * xv; r3 += a3[k] * xv;
+        }
+        y[r + 0] = r0; y[r + 1] = r1; y[r + 2] = r2; y[r + 3] = r3;
+    }
+#endif
+    for (; r < m1; r++) {
         y[r] = (float)nv_f32_dot(A + (size_t)r * (size_t)K, x, K);
     }
+}
+
+static void nv_gemv_f32_job_run(const NvGemmJob *j) {
+    nv_gemv_f32_rows((const float *)j->A, (const float *)j->B, (float *)j->C, j->m0, j->m1, j->K);
+}
+
+static void nv_gemv_f32(const float *A, const float *x, float *y, int M, int K) {
+    if (M <= 0 || K <= 0) {
+        if (M > 0) memset(y, 0, (size_t)M * sizeof(float));
+        return;
+    }
+    int nt = nv_tensor_num_threads;
+    long long ops = (long long)M * (long long)K;
+    if (nt <= 1 || M < 32 || ops < 131072LL) {
+        nv_gemv_f32_rows(A, x, y, 0, M, K);
+        return;
+    }
+    if (nt > NV_GEMM_MAX_THREADS) nt = NV_GEMM_MAX_THREADS;
+    int eff = nt > M / 16 ? M / 16 : nt;
+    if (eff <= 1) {
+        nv_gemv_f32_rows(A, x, y, 0, M, K);
+        return;
+    }
+    NvGemmJob jobs[NV_GEMM_MAX_THREADS];
+    int step = ((M + eff - 1) / eff + 3) & ~3;
+    int launched = 0, t;
+    for (t = 0; t < eff; t++) {
+        int m0 = t * step, m1 = m0 + step;
+        if (m0 >= M) break;
+        if (m1 > M) m1 = M;
+        jobs[launched].A = A; jobs[launched].B = x; jobs[launched].C = y;
+        jobs[launched].m0 = m0; jobs[launched].m1 = m1;
+        jobs[launched].n0 = 0; jobs[launched].n1 = 0;
+        jobs[launched].N = 1; jobs[launched].K = K; jobs[launched].transB = 0;
+        launched++;
+    }
+    nv_gemm_pool_run(nv_gemv_f32_job_run, jobs, launched);
 }
 
 #endif /* NV_TENSOR_GEMM_H */

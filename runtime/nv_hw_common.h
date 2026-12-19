@@ -101,6 +101,7 @@ typedef struct NvHwHandle {
     int fd;
 #endif
     int extra;
+    int extra2;
 } NvHwHandle;
 
 static NvHwHandle nv_hw_handles[NV_HW_MAX_HANDLES];
@@ -129,19 +130,25 @@ static int nv_hw_alloc_handle(int kind) {
 }
 
 static NvHwHandle *nv_hw_get_handle(long long id, int expected_kind) {
+    NvHwHandle *hh = 0;
     if (id < 0 || id >= NV_HW_MAX_HANDLES) {
         nv_hw_set_err("invalid hardware handle", "");
         return 0;
     }
+    NV_STATIC_LOCK(nv_hw_handle_lock);
     if (!nv_hw_handles[id].used) {
+        NV_STATIC_UNLOCK(nv_hw_handle_lock);
         nv_hw_set_err("closed hardware handle", "");
         return 0;
     }
     if (expected_kind != 0 && nv_hw_handles[id].kind != expected_kind) {
+        NV_STATIC_UNLOCK(nv_hw_handle_lock);
         nv_hw_set_err("hardware handle kind mismatch", "");
         return 0;
     }
-    return &nv_hw_handles[id];
+    hh = &nv_hw_handles[id];
+    NV_STATIC_UNLOCK(nv_hw_handle_lock);
+    return hh;
 }
 
 static void nv_hw_free_handle(long long id) {

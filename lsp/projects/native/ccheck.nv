@@ -136,6 +136,17 @@ method nativeBuildCheckCommand(string compiler, bool useCpp, string source, stri
     parts.append("-Wno-unused-variable")
     parts.append("-Wno-unused-parameter")
     parts.append("-Wno-unused-function")
+    nativeAppendCheckIncludes(parts, source, entryFile, displayPath)
+    if (isHipcc) {
+        parts.append("-x")
+        parts.append("hip")
+    }
+    parts.append(shellQuote(unitPath))
+    parts.append("2>&1")
+    return parts.join(" ")
+}
+
+method nativeAppendCheckIncludes(array<string> parts, string source, string entryFile, string displayPath) {
     var realDir = path.dirname(displayPath)
     if (realDir == "" || os.isDir(realDir) == false) {
         realDir = path.dirname(entryFile)
@@ -146,15 +157,34 @@ method nativeBuildCheckCommand(string compiler, bool useCpp, string source, stri
     for (incDir in nativeManifestIncludes(realDir)) {
         parts.append("-I" + shellQuote(incDir))
     }
+    for (incDir in nativeSourceImportIncludes(source, realDir)) {
+        parts.append("-I" + shellQuote(incDir))
+    }
     var rocmInc = path.join(environmentValue("ROCM_PATH", "/opt/rocm"), "include")
     if (os.isDir(rocmInc) && (source.contains("hip/") || source.contains("rocm"))) {
         parts.append("-I" + shellQuote(rocmInc))
     }
-    if (isHipcc) {
-        parts.append("-x")
-        parts.append("hip")
+}
+
+method nativeSourceImportIncludes(string source, string baseDir): array<string> {
+    var out = []
+    for (rawLine in source.split("\n")) {
+        var line = rawLine.trim()
+        if (line.startsWith("import c ") == false && line.startsWith("import cpp ") == false) {
+            continue
+        }
+        var cursor = 0
+        while (cursor < line.length()) {
+            var hit = line.indexOf("include \"", cursor)
+            if (hit < 0) { break }
+            var start = hit + 9
+            var end = line.indexOf("\"", start)
+            if (end <= start) { break }
+            var inc = line.substring(start, end)
+            if (baseDir != "" && path.isAbsolute(inc) == false) { inc = path.join(baseDir, inc) }
+            nativeAppendDir(out, inc)
+            cursor = end + 1
+        }
     }
-    parts.append(shellQuote(unitPath))
-    parts.append("2>&1")
-    return parts.join(" ")
+    return out
 }

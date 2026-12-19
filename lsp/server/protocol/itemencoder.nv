@@ -62,7 +62,7 @@ define class ItemEncoder {
         if (item.additionalEdits.length() > 0) {
             encoded["additionalTextEdits"] = protocolEncodeTextEdits(this.codec, lines, item.additionalEdits)
         }
-        if (item.command != "") {
+        if (item.command != "" && protocolClientAcceptsCommand(this.client, item.command)) {
             encoded["command"] = {"title": item.command, "command": item.command}
         }
         if (item.resolveKey != "") {

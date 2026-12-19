@@ -38,6 +38,8 @@ typedef struct NvReProg {
     int nclasses;
     int capclasses;
     int ngroups;
+    int hasFirstLit;
+    unsigned char firstLit;
 } NvReProg;
 
 typedef struct NvReParser {
@@ -46,6 +48,7 @@ typedef struct NvReParser {
     int len;
     NvReProg *prog;
     int error;
+    int depth;
 } NvReParser;
 
 static void nv_re_prog_free(NvReProg *p) {
@@ -297,6 +300,11 @@ static int nv_re_parse_atom(NvReParser *ps) {
     if (c == '(') {
         int capturing = 1;
         int grp = -1;
+        if (ps->depth >= 128) {
+            ps->error = 1;
+            return 0;
+        }
+        ps->depth++;
         if (ps->pos + 1 < ps->len && ps->pat[ps->pos] == '?' && ps->pat[ps->pos + 1] == ':') {
             capturing = 0;
             ps->pos += 2;
@@ -306,6 +314,7 @@ static int nv_re_parse_atom(NvReParser *ps) {
             nv_re_emit(ps, NV_RE_SAVE, 0, grp * 2, 0);
         }
         nv_re_parse_alt(ps);
+        ps->depth--;
         if (ps->pos >= ps->len || ps->pat[ps->pos] != ')') {
             ps->error = 1;
             return 0;
@@ -541,6 +550,7 @@ static NvReProg *nv_re_compile(const char *pat, int patLen) {
     ps.len = patLen;
     ps.prog = p;
     ps.error = 0;
+    ps.depth = 0;
     nv_re_emit(&ps, NV_RE_SAVE, 0, 0, 0);
     nv_re_parse_alt(&ps);
     if (!ps.error && ps.pos != ps.len) {
@@ -552,6 +562,17 @@ static NvReProg *nv_re_compile(const char *pat, int patLen) {
         nv_re_prog_free(p);
         return 0;
     }
+    /* Detect a leading literal byte (skipping initial SAVE ops) for memchr skip. */
+    {
+        int pc = 0;
+        while (pc < p->len && p->inst[pc].op == NV_RE_SAVE) {
+            pc++;
+        }
+        if (pc < p->len && p->inst[pc].op == NV_RE_CHAR) {
+            p->hasFirstLit = 1;
+            p->firstLit = p->inst[pc].ch;
+        }
+    }
     return p;
 }
 
@@ -561,8 +582,26 @@ typedef struct NvReCacheEntry {
     NvReProg *prog;
 } NvReCacheEntry;
 
+typedef struct NvReThread {
+    int pc;
+    int saved[NV_RE_MAX_SLOTS];
+} NvReThread;
+
+typedef struct NvReList {
+    NvReThread *t;
+    int len;
+    int *seen;
+    int gen;
+} NvReList;
+
 static NV_TLS NvReCacheEntry nv_re_cache[NV_RE_CACHE_SIZE];
 static NV_TLS int nv_re_cache_next = 0;
+static NV_TLS NvReThread *nv_re_sc_ct = 0;
+static NV_TLS NvReThread *nv_re_sc_nt = 0;
+static NV_TLS int *nv_re_sc_cs = 0;
+static NV_TLS int *nv_re_sc_ns = 0;
+static NV_TLS int nv_re_sc_cap = 0;
+static NV_TLS int nv_re_sc_gen = 1;
 
 static void nv_re_tls_cleanup(void) {
     int i;
@@ -574,6 +613,38 @@ static void nv_re_tls_cleanup(void) {
         nv_re_cache[i].len = 0;
     }
     nv_re_cache_next = 0;
+    free(nv_re_sc_ct); nv_re_sc_ct = 0;
+    free(nv_re_sc_nt); nv_re_sc_nt = 0;
+    free(nv_re_sc_cs); nv_re_sc_cs = 0;
+    free(nv_re_sc_ns); nv_re_sc_ns = 0;
+    nv_re_sc_cap = 0;
+    nv_re_sc_gen = 1;
+}
+
+static int nv_re_ensure_scratch(int need) {
+    if (NV_LIKELY(need <= nv_re_sc_cap)) {
+        return 1;
+    }
+    {
+        int cap = nv_re_sc_cap ? nv_re_sc_cap : 64;
+        NvReThread *ct, *nt;
+        int *cs, *ns;
+        while (cap < need) { cap *= 2; }
+        ct = (NvReThread *)malloc((size_t)cap * sizeof(NvReThread));
+        nt = (NvReThread *)malloc((size_t)cap * sizeof(NvReThread));
+        cs = (int *)calloc((size_t)cap, sizeof(int));
+        ns = (int *)calloc((size_t)cap, sizeof(int));
+        if (!ct || !nt || !cs || !ns) {
+            free(ct); free(nt); free(cs); free(ns);
+            return 0;
+        }
+        free(nv_re_sc_ct); free(nv_re_sc_nt); free(nv_re_sc_cs); free(nv_re_sc_ns);
+        nv_re_sc_ct = ct; nv_re_sc_nt = nt;
+        nv_re_sc_cs = cs; nv_re_sc_ns = ns;
+        nv_re_sc_cap = cap;
+        nv_re_sc_gen = 1;
+        return 1;
+    }
 }
 
 static NvReProg *nv_re_get(const char *pat, int patLen) {
@@ -612,33 +683,21 @@ static NvReProg *nv_re_get(const char *pat, int patLen) {
     }
 }
 
-typedef struct NvReThread {
-    int pc;
-    int saved[NV_RE_MAX_SLOTS];
-} NvReThread;
-
-typedef struct NvReList {
-    NvReThread *t;
-    int len;
-    int *seen;
-    int gen;
-} NvReList;
-
 static void nv_re_add_thread(NvReProg *p, NvReList *list, int pc, const int *saved,
-                             const char *text, int pos, int len, int nslots) {
+                             const char *text, int pos, int len, int nslots, int depth) {
     NvReInst *ins;
-    if (pc < 0 || pc >= p->len || list->seen[pc] == list->gen) {
+    if (pc < 0 || pc >= p->len || list->seen[pc] == list->gen || depth > 256) {
         return;
     }
     list->seen[pc] = list->gen;
     ins = &p->inst[pc];
     if (ins->op == NV_RE_JMP) {
-        nv_re_add_thread(p, list, ins->x, saved, text, pos, len, nslots);
+        nv_re_add_thread(p, list, ins->x, saved, text, pos, len, nslots, depth + 1);
         return;
     }
     if (ins->op == NV_RE_SPLIT) {
-        nv_re_add_thread(p, list, ins->x, saved, text, pos, len, nslots);
-        nv_re_add_thread(p, list, ins->y, saved, text, pos, len, nslots);
+        nv_re_add_thread(p, list, ins->x, saved, text, pos, len, nslots, depth + 1);
+        nv_re_add_thread(p, list, ins->y, saved, text, pos, len, nslots, depth + 1);
         return;
     }
     if (ins->op == NV_RE_SAVE) {
@@ -647,18 +706,18 @@ static void nv_re_add_thread(NvReProg *p, NvReList *list, int pc, const int *sav
         if (ins->x < nslots) {
             nextSaved[ins->x] = pos;
         }
-        nv_re_add_thread(p, list, pc + 1, nextSaved, text, pos, len, nslots);
+        nv_re_add_thread(p, list, pc + 1, nextSaved, text, pos, len, nslots, depth + 1);
         return;
     }
     if (ins->op == NV_RE_BOL) {
         if (pos == 0 || text[pos - 1] == '\n') {
-            nv_re_add_thread(p, list, pc + 1, saved, text, pos, len, nslots);
+            nv_re_add_thread(p, list, pc + 1, saved, text, pos, len, nslots, depth + 1);
         }
         return;
     }
     if (ins->op == NV_RE_EOL) {
         if (pos == len || text[pos] == '\n') {
-            nv_re_add_thread(p, list, pc + 1, saved, text, pos, len, nslots);
+            nv_re_add_thread(p, list, pc + 1, saved, text, pos, len, nslots, depth + 1);
         }
         return;
     }
@@ -667,36 +726,50 @@ static void nv_re_add_thread(NvReProg *p, NvReList *list, int pc, const int *sav
     list->len++;
 }
 
-/* Unanchored leftmost-first PikeVM search starting at `startPos`. */
+/* Unanchored leftmost-first PikeVM search starting at `startPos`.
+ * Reuses per-thread scratch buffers (zero per-match malloc) and skips directly
+ * via memchr when the pattern starts with a literal byte. */
 static int nv_re_exec(NvReProg *p, const char *text, int len, int startPos, int outSaved[NV_RE_MAX_SLOTS]) {
     int nslots = p->ngroups * 2;
     NvReList clist, nlist;
     int initSaved[NV_RE_MAX_SLOTS];
     int matched = 0;
     int pos, i;
-    clist.t = (NvReThread *)malloc((size_t)p->len * sizeof(NvReThread));
-    nlist.t = (NvReThread *)malloc((size_t)p->len * sizeof(NvReThread));
-    clist.seen = (int *)calloc((size_t)p->len, sizeof(int));
-    nlist.seen = (int *)calloc((size_t)p->len, sizeof(int));
-    if (!clist.t || !nlist.t || !clist.seen || !nlist.seen) {
-        free(clist.t); free(nlist.t); free(clist.seen); free(nlist.seen);
+    if (!nv_re_ensure_scratch(p->len)) {
         return 0;
     }
-    clist.len = 0; clist.gen = 1;
-    nlist.len = 0; nlist.gen = 1;
+    if (nv_re_sc_gen > 1000000000) {
+        memset(nv_re_sc_cs, 0, (size_t)nv_re_sc_cap * sizeof(int));
+        memset(nv_re_sc_ns, 0, (size_t)nv_re_sc_cap * sizeof(int));
+        nv_re_sc_gen = 1;
+    }
+    clist.t = nv_re_sc_ct; clist.seen = nv_re_sc_cs;
+    nlist.t = nv_re_sc_nt; nlist.seen = nv_re_sc_ns;
+    clist.len = 0; clist.gen = ++nv_re_sc_gen;
+    nlist.len = 0; nlist.gen = ++nv_re_sc_gen;
     for (i = 0; i < nslots; i++) {
         initSaved[i] = -1;
         outSaved[i] = -1;
     }
     for (pos = startPos; pos <= len; pos++) {
         if (!matched) {
-            nv_re_add_thread(p, &clist, 0, initSaved, text, pos, len, nslots);
+            if (clist.len == 0 && p->hasFirstLit) {
+                if (pos >= len) {
+                    break;
+                }
+                const char *hit = (const char *)memchr(text + pos, p->firstLit, (size_t)(len - pos));
+                if (!hit) {
+                    break;
+                }
+                pos = (int)(hit - text);
+            }
+            nv_re_add_thread(p, &clist, 0, initSaved, text, pos, len, nslots, 0);
         }
         if (clist.len == 0 && matched) {
             break;
         }
         nlist.len = 0;
-        nlist.gen++;
+        nlist.gen = ++nv_re_sc_gen;
         for (i = 0; i < clist.len; i++) {
             NvReThread *th = &clist.t[i];
             NvReInst *ins = &p->inst[th->pc];
@@ -719,7 +792,7 @@ static int nv_re_exec(NvReProg *p, const char *text, int len, int startPos, int 
                     ok = nv_re_cls_test(p->classes[ins->x], ch);
                 }
                 if (ok) {
-                    nv_re_add_thread(p, &nlist, th->pc + 1, th->saved, text, pos + 1, len, nslots);
+                    nv_re_add_thread(p, &nlist, th->pc + 1, th->saved, text, pos + 1, len, nslots, 0);
                 }
             }
         }
@@ -729,10 +802,6 @@ static int nv_re_exec(NvReProg *p, const char *text, int len, int startPos, int 
             nlist = tmp;
         }
     }
-    free(clist.t);
-    free(nlist.t);
-    free(clist.seen);
-    free(nlist.seen);
     return matched;
 }
 

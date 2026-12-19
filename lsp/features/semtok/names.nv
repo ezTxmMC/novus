@@ -54,13 +54,8 @@ define class SemtokNames {
     // The name of a local variable or loop variable at its declaration: the local is not visible yet at its own name, so
     // the resolver cannot find it there.
     method localDeclaredAt(Scope scope, Token token): SemanticSpan {
-        if (isNone(scope.enclosingCallable)) {
-            return semtokNoSpan(token.start)
-        }
-        for (local in scope.enclosingCallable.locals) {
-            if (local.nameSpan.start == token.start) {
-                return SemanticSpan(token.span(), SEMTOK_TYPE_VARIABLE, SEMTOK_MOD_DECLARATION)
-            }
+        if (this.scopes.hasLocalStart(scope.enclosingCallable, token.start)) {
+            return SemanticSpan(token.span(), SEMTOK_TYPE_VARIABLE, SEMTOK_MOD_DECLARATION)
         }
         return semtokNoSpan(token.start)
     }

@@ -153,7 +153,7 @@ method cembedBuiltinMembers(string typeName): array<CembedBuiltinInfo> {
     if (typeName == "string" || typeName == "std::string") {
         return [CembedBuiltinInfo("c_str", "function", "const char* c_str() const", [], "C string pointer."), CembedBuiltinInfo("size", "function", "size_t size() const", [], "Byte length."), CembedBuiltinInfo("length", "function", "size_t length() const", [], "Byte length."), CembedBuiltinInfo("empty", "function", "bool empty() const", [], "True when empty."), CembedBuiltinInfo("substr", "function", "std::string substr(size_t pos, size_t len)", ["size_t pos", "size_t len"], "Substring.")]
     }
-    if (typeName == "NvVal" || typeName == "nv") {
+    if (typeName == "NvVal") {
         return [CembedBuiltinInfo("type", "field", "unsigned char type", [], "Runtime type tag."), CembedBuiltinInfo("slen", "field", "int slen", [], "String byte length."), CembedBuiltinInfo("i", "field", "long long i", [], "Integer slot."), CembedBuiltinInfo("f", "field", "double f", [], "Float slot."), CembedBuiltinInfo("s", "field", "const char *s", [], "String bytes."), CembedBuiltinInfo("a", "field", "NvArr *a", [], "Array pointer."), CembedBuiltinInfo("m", "field", "NvMap *m", [], "Map pointer.")]
     }
     if (typeName == "NvArr") {

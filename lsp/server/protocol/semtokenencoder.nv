@@ -3,6 +3,7 @@ package protocol
 import arrays
 import base/model
 import base/text
+import bytes
 
 // Semantic token encoding: orders spans, resolves overlaps, splits multi-line spans, converts to the wire units, delta-encodes.
 private final PROTOCOL_TOKEN_KEY_SHIFT = 16777216
@@ -120,30 +121,68 @@ define class SemanticTokenEncoder {
     }
 
     // Relative to the previous token: line delta, then the start column (relative only on the same line).
+    // Tracks the current line and byte/wire cursor incrementally so UTF-16 conversion is O(line length) total.
     method deltaEncode(LineIndex lines, array<SemanticSpan> pieces): array<integer> {
         var data = []
         var previousLine = 0
         var previousStart = 0
+        var cachedLine = -1
+        var cachedLineStart = 0
+        var cachedLineText = ""
+        var cachedByteCol = 0
+        var cachedWireCol = 0
         for (piece in pieces) {
             for (segment in protocolSplitByLine(lines, piece.span)) {
-                var first = this.codec.positionOf(lines, segment.start)
-                var length = this.codec.positionOf(lines, segment.end).character - first.character
+                var line = lines.lineOf(segment.start)
+                if (line != cachedLine) {
+                    cachedLine = line
+                    cachedLineStart = lines.lineStart(line)
+                    cachedLineText = lines.lineText(line)
+                    cachedByteCol = 0
+                    cachedWireCol = 0
+                }
+                var startByte = segment.start - cachedLineStart
+                var endByte = segment.end - cachedLineStart
+                var startCol = this.advanceColumn(cachedLineText, cachedByteCol, cachedWireCol, startByte)
+                var endCol = this.advanceColumn(cachedLineText, startByte, startCol, endByte)
+                cachedByteCol = endByte
+                cachedWireCol = endCol
+                var length = endCol - startCol
                 if (length <= 0) {
                     continue
                 }
-                var deltaStart = first.character
-                if (first.line == previousLine) {
-                    deltaStart = first.character - previousStart
+                var deltaStart = startCol
+                if (line == previousLine) {
+                    deltaStart = startCol - previousStart
                 }
-                data.append(first.line - previousLine)
+                data.append(line - previousLine)
                 data.append(deltaStart)
                 data.append(length)
                 data.append(piece.tokenType)
                 data.append(piece.modifiers)
-                previousLine = first.line
-                previousStart = first.character
+                previousLine = line
+                previousStart = startCol
             }
         }
         return data
+    }
+
+    method advanceColumn(string lineText, integer fromByte, integer fromCol, integer toByte): integer {
+        if (toByte <= fromByte || this.codec.countsBytes()) {
+            return this.codec.bytesToColumn(lineText, toByte)
+        }
+        if (this.isBoundary(lineText, fromByte) == false || this.isBoundary(lineText, toByte) == false) {
+            return this.codec.bytesToColumn(lineText, toByte)
+        }
+        var slice = lineText.substring(fromByte, toByte)
+        return fromCol + this.codec.bytesToColumn(slice, slice.length())
+    }
+
+    method isBoundary(string lineText, integer pos): bool {
+        if (pos <= 0 || pos >= lineText.length()) {
+            return true
+        }
+        var byteVal = bytes.u8(lineText, pos)
+        return byteVal < 128 || byteVal >= 192
     }
 }

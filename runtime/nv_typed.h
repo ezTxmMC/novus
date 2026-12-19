@@ -161,7 +161,7 @@ NV_MIXED_OPERATOR(mod, "%", nv_fmod_(a, b))
 static inline double nv_to_float32(double x) { return (double)(float)x; }
 static inline long long nv_floor_int(double x) { return nv_d2i(floor(x)); }
 static inline long long nv_ceil_int(double x) { return nv_d2i(ceil(x)); }
-static inline long long nv_round_int(double x) { return nv_d2i(floor(x + 0.5)); }
+static inline long long nv_round_int(double x) { return nv_d2i(round(x)); }
 static inline double nv_rsqrt(double x) { return 1.0 / sqrt(x); }
 static inline double nv_fclamp(double x, double lo, double hi) {
     return x < lo ? lo : (x > hi ? hi : x);

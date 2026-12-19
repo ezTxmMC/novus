@@ -61,9 +61,17 @@ define class CembedBlock {
     }
 }
 
+private var cembedBlocksCache = {}
+private var cembedScopeCache = {}
+private final CEMBED_CACHE_MAX = 32
+
 method cembedBlocksOf(FileContext context): array<CembedBlock> {
     if (isNone(context) || isNone(context.syntax)) {
         return []
+    }
+    var key = context.document.uri + "|" + context.document.textHash
+    if (cembedBlocksCache.has(key)) {
+        return cembedBlocksCache[key]
     }
     var blocks = []
     for (comment in context.syntax.comments) {
@@ -75,6 +83,10 @@ method cembedBlocksOf(FileContext context): array<CembedBlock> {
             blocks.append(built)
         }
     }
+    if (cembedBlocksCache.length() >= CEMBED_CACHE_MAX) {
+        cembedBlocksCache = {}
+    }
+    cembedBlocksCache[key] = blocks
     return blocks
 }
 

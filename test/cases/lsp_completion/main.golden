@@ -170,7 +170,7 @@ context: expression prefix=[] replace=[]
   21_color Color (Enum) define enum Color
   21_describe describe (Function) method describe(Shape shape): string => describe($1)
   21_geo geo (Module) package
-items: 76 incomplete=false
+items: 77 incomplete=false
 == the brace of a body is no object literal
 context: statement prefix=[] replace=[]
   21_a A (Class) define class A => A($1)
@@ -425,7 +425,10 @@ items: 1 incomplete=false
 == top level on an empty file
 context: topLevel prefix=[] replace=[]
   51_@ @ (Keyword) annotation
+  51_c c (Keyword) keyword
+  51_cpp cpp (Keyword) keyword
   51_define define (Keyword) keyword
+  51_extern extern (Keyword) keyword
   51_private private (Keyword) keyword
   51_var var (Keyword) keyword
   61_@deprecated @Deprecated (Snippet) Mark a method as deprecated => @Deprecated{\n    text="${1:Reason}",\n    since="${2:0.1.0}"\n}
@@ -433,10 +436,7 @@ context: topLevel prefix=[] replace=[]
   61_abstractclass abstractclass (Snippet) Abstract class => define abstract ${1:Name} {\n    abstract method ${2:name}(): ${3:string}\n\n    $0\n}
   61_anno anno (Snippet) Annotation definition (the braces are required) => define annotation ${1:Name} {\n    $0\n}
   61_annotation annotation (Snippet) Annotation definition (the braces are required) => define annotation ${1:Name} {\n    $0\n}
-  61_async async (Snippet) Async method: calls start on a virtual thread and return a task => async method ${1:name}(${2:integer value}): ${3:integer} {\n    $0\n    return ${4:value}\n}
-  61_class class (Snippet) Class with fields and a constructor => define class ${1:Name} {\n    ${2:string} ${3:field}\n\n    construct(${2} ${3}) {\n        this.${3} = ${3}\n    }\n\n    $0\n}
-  61_classb classb (Snippet) Class based on another class, abstract class or interface => define class ${1:Name} based ${2:Base} {\n    $0\n}
-items: 53 incomplete=false
+items: 56 incomplete=false
 == top level after a modifier
 context: topLevel prefix=[fin] replace=[fin]
   53_define define (Keyword) keyword
@@ -579,7 +579,7 @@ two dots are a cascade: member prefix=[] replace=[] receiver=1 steps
 #### the result cap
 default cap: true (more than 100 items), incomplete=false
 cap 10: 10 items, incomplete=true
-the first ones: count f args break chr continue env exit fileExists ord
+the first ones: count f args break c catch chr continue cpp env
 cap equals the count: true (same count), incomplete=false
 cap 0 is no cap: true (same count)
 #### trigger characters and replace spans

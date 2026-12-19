@@ -375,17 +375,8 @@ static void *nv_gc_os_map(size_t size, void **mapBase, size_t *mapSize) {
 #ifdef MAP_NORESERVE
     flags |= MAP_NORESERVE;
 #endif
-    /* Fast attempt: on Linux 64-bit, mmap is very often already 64 KB aligned when
-     * size is a multiple of 64 KB, saving 2 munmap syscalls on the common path. */
-    p = (char *)mmap(0, size, PROT_READ | PROT_WRITE, flags, -1, 0);
-    if (p != MAP_FAILED && (((uintptr_t)p & (NV_GC_REGION - 1)) == 0)) {
-        *mapBase = p;
-        *mapSize = size;
-        return p;
-    }
-    if (p != MAP_FAILED) {
-        munmap(p, size);
-    }
+    /* Over-map by one region and trim unaligned edges in one shot instead of
+     * probing mmap(size) which misses 64 KB alignment 15/16 of the time on 4 KB Linux. */
     p = (char *)mmap(0, total, PROT_READ | PROT_WRITE, flags, -1, 0);
     if (p == MAP_FAILED) {
         return 0;
@@ -1410,7 +1401,7 @@ static void nv_gc_collect_locked(void) {
     nv_gc_mark_roots(self);
     nv_gc_drain();
     nv_gc_sweep();
-    if (nv_gc_mstack_mapsize > NV_GC_REGION) {
+    if (nv_gc_mstack_mapsize > 4 * NV_GC_REGION) {
         nv_gc_os_unmap(nv_gc_mstack_base, nv_gc_mstack_mapsize);
         nv_gc_mstack = 0;
         nv_gc_mstack_base = 0;

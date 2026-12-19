@@ -11,7 +11,7 @@ static nv nv_math_pow(nv b, nv e) { return nv_float(pow(nv_as_double(b), nv_as_d
 static nv nv_math_floor(nv x) { return nv_int(nv_d2i(floor(nv_as_double(x)))); }
 static nv nv_math_to_float32(nv x) { return nv_float((double)(float)nv_as_double(x)); }
 static nv nv_math_ceil(nv x) { return nv_int(nv_d2i(ceil(nv_as_double(x)))); }
-static nv nv_math_round(nv x) { return nv_int(nv_d2i(floor(nv_as_double(x) + 0.5))); }
+static nv nv_math_round(nv x) { return nv_int(nv_d2i(round(nv_as_double(x)))); }
 static nv nv_math_sin(nv x) { return nv_float(sin(nv_as_double(x))); }
 static nv nv_math_cos(nv x) { return nv_float(cos(nv_as_double(x))); }
 static nv nv_math_tan(nv x) { return nv_float(tan(nv_as_double(x))); }
@@ -389,6 +389,10 @@ static int nv_sort_cmp(const void *a, const void *b) {
     nv r = *(const nv *)b;
     if (nv_is_num(l) && nv_is_num(r)) {
         double x = nv_as_double(l), y = nv_as_double(r);
+        int xnan = (x != x), ynan = (y != y);
+        if (xnan || ynan) {
+            return xnan == ynan ? 0 : (xnan ? 1 : -1);
+        }
         return x < y ? -1 : (x > y ? 1 : 0);
     }
     return nv_data_compare(l, r);

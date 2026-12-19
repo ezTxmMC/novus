@@ -39,6 +39,9 @@ static nv nv_hw_dev_open(nv pathVal, nv flagsVal) {
 #ifdef O_SYNC
         if (strstr(fstr, "sync") != 0) flags |= O_SYNC;
 #endif
+#ifdef O_CLOEXEC
+        flags |= O_CLOEXEC;
+#endif
         hh->fd = open(path, flags);
         if (hh->fd < 0) {
             nv_hw_set_errno("devOpen");
@@ -258,11 +261,26 @@ static NvHwMmap nv_hw_mmaps[NV_HW_MAX_MMAPS];
 NV_STATIC_MUTEX(nv_hw_mmap_lock);
 
 static NvHwMmap *nv_hw_get_mmap(long long id) {
-    if (id < 0 || id >= NV_HW_MAX_MMAPS || !nv_hw_mmaps[id].used) {
+    NvHwMmap *mm = 0;
+    if (id < 0 || id >= NV_HW_MAX_MMAPS) {
         nv_hw_set_err("invalid mmap handle", "");
         return 0;
     }
-    return &nv_hw_mmaps[id];
+    NV_STATIC_LOCK(nv_hw_mmap_lock);
+    if (nv_hw_mmaps[id].used) {
+        mm = &nv_hw_mmaps[id];
+    }
+    NV_STATIC_UNLOCK(nv_hw_mmap_lock);
+    if (!mm) {
+        nv_hw_set_err("invalid mmap handle", "");
+    }
+    return mm;
+}
+
+static void nv_hw_release_mmap_slot(int slot) {
+    NV_STATIC_LOCK(nv_hw_mmap_lock);
+    nv_hw_mmaps[slot].used = 0;
+    NV_STATIC_UNLOCK(nv_hw_mmap_lock);
 }
 
 static nv nv_hw_mmap_open(nv pathVal, nv offsetVal, nv lengthVal, nv writableVal) {
@@ -304,7 +322,7 @@ static nv nv_hw_mmap_open(nv pathVal, nv offsetVal, nv lengthVal, nv writableVal
                              FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
             if (hf == INVALID_HANDLE_VALUE) {
                 nv_hw_set_errno("mmapOpen CreateFile");
-                nv_hw_mmaps[slot].used = 0;
+                nv_hw_release_mmap_slot(slot);
                 return nv_int(-1);
             }
         }
@@ -314,7 +332,7 @@ static nv nv_hw_mmap_open(nv pathVal, nv offsetVal, nv lengthVal, nv writableVal
         if (!hm) {
             nv_hw_set_errno("mmapOpen CreateFileMapping");
             if (hf != INVALID_HANDLE_VALUE) CloseHandle(hf);
-            nv_hw_mmaps[slot].used = 0;
+            nv_hw_release_mmap_slot(slot);
             return nv_int(-1);
         }
         p = MapViewOfFile(hm, writable ? FILE_MAP_ALL_ACCESS : FILE_MAP_READ,
@@ -324,7 +342,7 @@ static nv nv_hw_mmap_open(nv pathVal, nv offsetVal, nv lengthVal, nv writableVal
             nv_hw_set_errno("mmapOpen MapViewOfFile");
             CloseHandle(hm);
             if (hf != INVALID_HANDLE_VALUE) CloseHandle(hf);
-            nv_hw_mmaps[slot].used = 0;
+            nv_hw_release_mmap_slot(slot);
             return nv_int(-1);
         }
         nv_hw_mmaps[slot].hfile = hf;
@@ -340,10 +358,14 @@ static nv nv_hw_mmap_open(nv pathVal, nv offsetVal, nv lengthVal, nv writableVal
         if (path[0] == 0) {
             flags = MAP_PRIVATE | MAP_ANON;
         } else {
-            fd = open(path, writable ? O_RDWR : O_RDONLY);
+            int oflags = writable ? O_RDWR : O_RDONLY;
+#ifdef O_CLOEXEC
+            oflags |= O_CLOEXEC;
+#endif
+            fd = open(path, oflags);
             if (fd < 0) {
                 nv_hw_set_errno("mmapOpen open");
-                nv_hw_mmaps[slot].used = 0;
+                nv_hw_release_mmap_slot(slot);
                 return nv_int(-1);
             }
         }
@@ -351,7 +373,7 @@ static nv nv_hw_mmap_open(nv pathVal, nv offsetVal, nv lengthVal, nv writableVal
         if (p == MAP_FAILED) {
             nv_hw_set_errno("mmapOpen mmap");
             if (fd >= 0) close(fd);
-            nv_hw_mmaps[slot].used = 0;
+            nv_hw_release_mmap_slot(slot);
             return nv_int(-1);
         }
         nv_hw_mmaps[slot].fd = fd;
@@ -408,7 +430,14 @@ static nv nv_hw_mmap_read_u16(nv id, nv offVal) {
     long long off = nv_as_int(offVal);
     uint16_t v;
     if (!nv_hw_mmap_in_bounds(mm, off, 2)) return nv_int(-1);
-    memcpy(&v, mm->ptr + off, 2);
+    if ((((uintptr_t)(mm->ptr + off)) & 1u) == 0) {
+        v = *(volatile uint16_t *)(mm->ptr + off);
+    } else {
+        unsigned char tmp[2];
+        tmp[0] = *(volatile unsigned char *)(mm->ptr + off);
+        tmp[1] = *(volatile unsigned char *)(mm->ptr + off + 1);
+        memcpy(&v, tmp, 2);
+    }
     return nv_int((long long)v);
 }
 
@@ -417,7 +446,14 @@ static nv nv_hw_mmap_read_u32(nv id, nv offVal) {
     long long off = nv_as_int(offVal);
     uint32_t v;
     if (!nv_hw_mmap_in_bounds(mm, off, 4)) return nv_int(-1);
-    memcpy(&v, mm->ptr + off, 4);
+    if ((((uintptr_t)(mm->ptr + off)) & 3u) == 0) {
+        v = *(volatile uint32_t *)(mm->ptr + off);
+    } else {
+        unsigned char tmp[4];
+        int i;
+        for (i = 0; i < 4; i++) tmp[i] = *(volatile unsigned char *)(mm->ptr + off + i);
+        memcpy(&v, tmp, 4);
+    }
     return nv_int((long long)v);
 }
 
@@ -426,7 +462,14 @@ static nv nv_hw_mmap_read_u64(nv id, nv offVal) {
     long long off = nv_as_int(offVal);
     uint64_t v;
     if (!nv_hw_mmap_in_bounds(mm, off, 8)) return nv_int(-1);
-    memcpy(&v, mm->ptr + off, 8);
+    if ((((uintptr_t)(mm->ptr + off)) & 7u) == 0) {
+        v = *(volatile uint64_t *)(mm->ptr + off);
+    } else {
+        unsigned char tmp[8];
+        int i;
+        for (i = 0; i < 8; i++) tmp[i] = *(volatile unsigned char *)(mm->ptr + off + i);
+        memcpy(&v, tmp, 8);
+    }
     return nv_int((long long)v);
 }
 
@@ -443,7 +486,14 @@ static nv nv_hw_mmap_write_u16(nv id, nv offVal, nv val) {
     long long off = nv_as_int(offVal);
     uint16_t v = (uint16_t)nv_as_int(val);
     if (!mm || !mm->writable || !nv_hw_mmap_in_bounds(mm, off, 2)) return nv_bool(0);
-    memcpy(mm->ptr + off, &v, 2);
+    if ((((uintptr_t)(mm->ptr + off)) & 1u) == 0) {
+        *(volatile uint16_t *)(mm->ptr + off) = v;
+    } else {
+        unsigned char tmp[2];
+        memcpy(tmp, &v, 2);
+        *(volatile unsigned char *)(mm->ptr + off) = tmp[0];
+        *(volatile unsigned char *)(mm->ptr + off + 1) = tmp[1];
+    }
     return nv_bool(1);
 }
 
@@ -452,7 +502,14 @@ static nv nv_hw_mmap_write_u32(nv id, nv offVal, nv val) {
     long long off = nv_as_int(offVal);
     uint32_t v = (uint32_t)nv_as_int(val);
     if (!mm || !mm->writable || !nv_hw_mmap_in_bounds(mm, off, 4)) return nv_bool(0);
-    memcpy(mm->ptr + off, &v, 4);
+    if ((((uintptr_t)(mm->ptr + off)) & 3u) == 0) {
+        *(volatile uint32_t *)(mm->ptr + off) = v;
+    } else {
+        unsigned char tmp[4];
+        int i;
+        memcpy(tmp, &v, 4);
+        for (i = 0; i < 4; i++) *(volatile unsigned char *)(mm->ptr + off + i) = tmp[i];
+    }
     return nv_bool(1);
 }
 
@@ -461,7 +518,14 @@ static nv nv_hw_mmap_write_u64(nv id, nv offVal, nv val) {
     long long off = nv_as_int(offVal);
     uint64_t v = (uint64_t)nv_as_int(val);
     if (!mm || !mm->writable || !nv_hw_mmap_in_bounds(mm, off, 8)) return nv_bool(0);
-    memcpy(mm->ptr + off, &v, 8);
+    if ((((uintptr_t)(mm->ptr + off)) & 7u) == 0) {
+        *(volatile uint64_t *)(mm->ptr + off) = v;
+    } else {
+        unsigned char tmp[8];
+        int i;
+        memcpy(tmp, &v, 8);
+        for (i = 0; i < 8; i++) *(volatile unsigned char *)(mm->ptr + off + i) = tmp[i];
+    }
     return nv_bool(1);
 }
 

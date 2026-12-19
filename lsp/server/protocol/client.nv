@@ -82,3 +82,17 @@ method parseClientInfo(map<string, object> initializeParams): ClientInfo {
     protocolReadFlags(info, capabilities)
     return info
 }
+
+private final PROTOCOL_VSCODE_PARAM_HINTS = "editor.action.triggerParameterHints"
+
+// Only emit VS Code's parameter-hints command for VS Code, Lumen, or unnamed clients (not Neovim/Helix/Zed/LSP4IJ).
+method protocolClientAcceptsCommand(ClientInfo client, string command): bool {
+    if (command != PROTOCOL_VSCODE_PARAM_HINTS) {
+        return true
+    }
+    var lower = client.name.toLower()
+    if (lower == "" || lower.contains("code") || lower.contains("lumen") || lower.contains("cursor") || lower.contains("windsurf")) {
+        return true
+    }
+    return false
+}

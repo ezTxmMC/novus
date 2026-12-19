@@ -364,10 +364,14 @@ NV_STATIC_MUTEX(nv_file_lock);
 
 static FILE *nv_file_get(nv handle) {
     long long h = nv_as_int(handle);
+    FILE *f;
     if (h < 1 || h > NV_FILE_MAX) {
         return 0;
     }
-    return nv_open_files[h - 1];
+    NV_STATIC_LOCK(nv_file_lock);
+    f = nv_open_files[h - 1];
+    NV_STATIC_UNLOCK(nv_file_lock);
+    return f;
 }
 
 static nv nv_file_open(nv pathVal, nv modeVal) {

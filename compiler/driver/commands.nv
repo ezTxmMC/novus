@@ -13,19 +13,46 @@ import updater
 
 // The commands init, deps, nvh and emit.
 
-// novusc init [module-path]: creates project.nv and a hello-world main.nv.
+// novusc init [module-path] [--lib]: creates project.nv, starter source, and .gitignore.
 method initProject(array<string> arguments): integer {
     if (fileExists("project.nv")) {
         eprintln "novusc: project.nv already exists"
         return 1
     }
-    var name = path.basename(path.absolute)
-    if (arguments.length() >= 2) {
-        name = arguments[1]
+    var name = path.basename(path.absolute())
+    var isLib = false
+    var i = 1
+    while (i < arguments.length()) {
+        if (arguments[i] == "--lib") {
+            isLib = true
+        } else if (arguments[i] == "-h" || arguments[i] == "--help") {
+            println "usage: novusc init [module-path] [--lib]"
+            return 0
+        } else if (arguments[i].startsWith("-") == false) {
+            name = arguments[i]
+        }
+        i = i + 1
     }
-    writeFile("project.nv", "project \"${name}\"\nversion \"0.1.0\"\nmain \"main.nv\"\n\n// require \"github.com/user/library\" \"v1.0.0\"\n")
-    if (fileExists("main.nv") == false) {
-        writeFile("main.nv", "package main\n\nmethod main {\n    println \"Hello from ${name}!\"\n}\n")
+    if (isLib) {
+        writeFile("project.nv", "project \"${name}\"\nversion \"0.1.0\"\nlib \"lib.nv\"\n\n// require \"github.com/user/library\" \"v1.0.0\"\n")
+        if (fileExists("lib.nv") == false) {
+            writeFile("lib.nv", "package main\n\nmethod greet(string target): string {\n    return \"Hello, " + chr(36) + "{target}!\"\n}\n")
+        }
+        if (fileExists("lib_test.nv") == false) {
+            writeFile("lib_test.nv", "package main\n\nimport @lib\nimport test\n\nmethod testGreet() {\n    test.assertEqual(greet(\"Novus\"), \"Hello, Novus!\", \"greet returns greeting\")\n}\n")
+        }
+    } else {
+        writeFile("project.nv", "project \"${name}\"\nversion \"0.1.0\"\nmain \"main.nv\"\n\n// require \"github.com/user/library\" \"v1.0.0\"\n")
+        if (fileExists("main.nv") == false) {
+            writeFile("main.nv", "package main\n\nmethod main {\n    println \"Hello from ${name}!\"\n}\n")
+        }
+    }
+    if (fileExists(".gitignore") == false) {
+        writeFile(".gitignore", "build/\ndist/\n*.o\n*.so\n*.dylib\n*.dll\n")
+    }
+    if (isLib) {
+        println "created library project.nv (project \"${name}\") - next: novusc test"
+        return 0
     }
     println "created project.nv (project \"${name}\") - next: novusc run"
     return 0

@@ -80,22 +80,24 @@ method resolveNativeCompiler(map<string, object> meta, map<string, string> optio
     if (options.has("--target")) {
         var zig = env("NOVUS_ZIG")
         if (zig == "") { zig = "zig" }
-        if (options.has("--cc")) { zig = options["--cc"] }
+        else { zig = validateNativeFlag("NOVUS_ZIG", zig) }
+        if (options.has("--cc")) { zig = validateNativeFlag("--cc", options["--cc"]) }
+        var target = validateNativeFlag("--target", options["--target"])
         if (meta["cpp"]) {
-            return zig + " c++ -target " + options["--target"]
+            return zig + " c++ -target " + target
         }
-        return zig + " cc -target " + options["--target"]
+        return zig + " cc -target " + target
     }
-    if (options.has("--cc")) { return options["--cc"] }
+    if (options.has("--cc")) { return validateNativeFlag("--cc", options["--cc"]) }
     if (meta["hipkernel"]) {
         var hipcc = detectHipCompiler()
         if (hipcc != "") { return hipcc }
         eprintln "novusc: @Kernel / HIP device code requires 'hipcc' (ROCm) - install ROCm or set NOVUS_HIPCC"
         exit(1)
     }
-    if (meta["cc"] != "") { return "" + meta["cc"] }
+    if (meta["cc"] != "") { return validateNativeFlag("cc", "" + meta["cc"]) }
     if (meta["cpp"] == false) { return defaultCc }
-    if (env("NOVUS_CXX") != "") { return env("NOVUS_CXX") }
+    if (env("NOVUS_CXX") != "") { return validateNativeFlag("NOVUS_CXX", env("NOVUS_CXX")) }
     if (platform() == "windows") { return "g++" }
     if (hasUnixBin("g++")) { return "g++" }
     if (hasUnixBin("clang++")) { return "clang++" }

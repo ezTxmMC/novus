@@ -1,7 +1,10 @@
 package parser
 
 import lexer
+import os
 import progress
+import strings
+import term
 
 // Token predicates and expectations used by all parser files.
 //
@@ -70,9 +73,43 @@ method expectIdent(array<string> tokens, integer p, string what): integer {
     return p + 1
 }
 
+method shouldShowErrorSnippet(): bool {
+    if (os.env("NOVUS_PLAIN_ERRORS") == "1") { return false }
+    if (os.env("NOVUS_PRETTY_ERRORS") == "1") { return true }
+    return term.isTty()
+}
+
+method printErrorSnippet(string pos) {
+    if (shouldShowErrorSnippet() == false) { return }
+    var colon = strings.lastIndexOf(pos, ":")
+    if (colon <= 0 || colon + 1 >= pos.length()) { return }
+    var file = pos.substring(0, colon)
+    var lineText = pos.substring(colon + 1, pos.length())
+    if (strings.isNumeric(lineText) == false || os.isFile(file) == false) { return }
+    var lineNum = parseInt(lineText)
+    if (lineNum <= 0) { return }
+    var lines = readFile(file).split("\n")
+    if (lineNum > lines.length()) { return }
+    var srcLine = lines[lineNum - 1]
+    var gutter = "" + lineNum
+    var pad = strings.repeat(" ", gutter.length())
+    var indent = 0
+    while (indent < srcLine.length() && (srcLine.charAt(indent) == " " || srcLine.charAt(indent) == "\t")) {
+        indent = indent + 1
+    }
+    var spanLen = srcLine.length() - indent
+    if (spanLen < 1) { spanLen = 1 }
+    var carets = strings.repeat(" ", indent) + strings.repeat("^", spanLen)
+    eprintln pad + " --> " + pos
+    eprintln pad + " |"
+    eprintln gutter + " | " + srcLine
+    eprintln pad + " | " + carets
+}
+
 method fail(string message, string pos): integer {
     progressAbort()
     eprintln "error: " + pos + ": " + message
+    printErrorSnippet(pos)
     exit(1)
     return 0
 }

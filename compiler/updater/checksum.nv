@@ -1,0 +1,65 @@
+package updater
+
+import crypto
+import http
+import os
+import strings
+
+// Supply-chain SHA256SUMS verification for `novusc upgrade`.
+
+method parseChecksumEntry(string sumsText, string assetName): string {
+    for (rawLine in sumsText.split("\n")) {
+        var line = rawLine.trim()
+        if (line == "" || line.startsWith("#")) {
+            continue
+        }
+        var sep = line.indexOf(" ")
+        if (sep < 64) {
+            sep = line.indexOf("\t")
+        }
+        if (sep < 64) {
+            continue
+        }
+        var digest = line.substring(0, sep).trim().toLower()
+        var name = line.substring(sep, line.length()).trim()
+        name = strings.stripPrefix(name, "*")
+        name = strings.stripPrefix(name, "./")
+        if (name == assetName && digest.length() == 64) {
+            return digest
+        }
+    }
+    return ""
+}
+
+method verifyDownloadedChecksum(string baseUrl, string assetName, string filePath, bool required): bool {
+    var resp = http.request("GET", baseUrl + "/SHA256SUMS", "", {"User-Agent": "novusc"})
+    if (resp["ok"] == false) {
+        if (required) {
+            eprintln "novusc upgrade: SHA256SUMS missing from release (--require-checksum set)"
+            os.remove(filePath)
+            return false
+        }
+        eprintln "novusc upgrade: warning: SHA256SUMS not found in release (skipping checksum check)"
+        return true
+    }
+    var expected = parseChecksumEntry("" + resp["body"], assetName)
+    if (expected == "") {
+        if (required) {
+            eprintln "novusc upgrade: no SHA256SUMS entry for ${assetName} (--require-checksum set)"
+            os.remove(filePath)
+            return false
+        }
+        eprintln "novusc upgrade: warning: no SHA256SUMS entry for ${assetName} (skipping checksum check)"
+        return true
+    }
+    var actual = crypto.hex(crypto.sha256(os.readFile(filePath))).toLower()
+    if (crypto.timingSafeEqual(actual, expected) == false) {
+        os.remove(filePath)
+        eprintln "novusc upgrade: SHA-256 integrity mismatch for ${assetName}!"
+        eprintln "  expected: ${expected}"
+        eprintln "  actual:   ${actual}"
+        return false
+    }
+    println "verified SHA-256 (${assetName}): ${actual.substring(0, 12)}..."
+    return true
+}

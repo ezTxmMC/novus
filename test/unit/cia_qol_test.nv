@@ -1,0 +1,171 @@
+package main
+
+import bytes
+import crypto
+import http
+import json
+import net
+import os
+import path
+import test
+
+// Unit tests for CIA (Confidentiality, Integrity, Availability), stability, and QoL improvements.
+
+method ciaNovuscBin(): string {
+    var envBin = os.env("NOVUSC")
+    if (envBin != "" && os.isFile(envBin)) { return envBin }
+    var ext = ""
+    if (os.platform() == "windows") { ext = ".exe" }
+    var local = path.join(os.cwd(), "build", "novusc" + ext)
+    if (os.isFile(local)) { return local }
+    return "novusc" + ext
+}
+
+method ciaLspBin(): string {
+    var ext = ""
+    if (os.platform() == "windows") { ext = ".exe" }
+    var local = path.join(os.cwd(), "build", "novus-lsp" + ext)
+    if (os.isFile(local)) { return local }
+    return ""
+}
+
+method testChaCha20Poly1305Rfc8439AndTampering() {
+    var key = bytes.fromHex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f")
+    var nonce = bytes.fromHex("070000004041424344454647")
+    var aad = bytes.fromHex("50515253c0c1c2c3c4c5c6c7")
+    var pt = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it."
+    var expectedCt = "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b6116"
+    var expectedTag = "1ae10b594f09e26a7e902ecbd0600691"
+
+    var sealed = crypto.aeadEncrypt(key, nonce, pt, aad)
+    test.assertEqual(crypto.hex(sealed), expectedCt + expectedTag, "RFC 8439 ciphertext + tag")
+    test.assertEqual(crypto.aeadDecrypt(key, nonce, sealed, aad), pt, "RFC 8439 decrypt roundtrip")
+
+    // Tamper checks (Integrity + Confidentiality)
+    var flippedCt = bytes.putU8(bytes.u8(sealed, 0) ^ 1) + bytes.slice(sealed, 1, bytes.size(sealed))
+    test.assertNull(crypto.aeadDecrypt(key, nonce, flippedCt, aad), "tampered ciphertext returns null")
+    var last = bytes.size(sealed) - 1
+    var flippedTag = bytes.slice(sealed, 0, last) + bytes.putU8(bytes.u8(sealed, last) ^ 1)
+    test.assertNull(crypto.aeadDecrypt(key, nonce, flippedTag, aad), "tampered tag returns null")
+    test.assertNull(crypto.aeadDecrypt(key, nonce, sealed, aad + "x"), "wrong AAD returns null")
+    var wrongKey = bytes.putU8(bytes.u8(key, 0) ^ 1) + bytes.slice(key, 1, 32)
+    test.assertNull(crypto.aeadDecrypt(wrongKey, nonce, sealed, aad), "wrong key returns null")
+    test.assertNull(crypto.aeadDecrypt(key, nonce, "short", aad), "truncated sealed buffer returns null")
+
+    var emptySealed = crypto.aeadEncrypt(key, nonce, "", aad)
+    test.assertEqual(bytes.size(emptySealed), 16, "empty plaintext yields 16-byte tag")
+    test.assertEqual(crypto.aeadDecrypt(key, nonce, emptySealed, aad), "", "empty plaintext decrypts")
+}
+
+method testHmacSha512AndPbkdf2Vectors() {
+    var key1 = bytes.fromHex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b")
+    test.assertEqual(
+        crypto.hex(crypto.hmacSha512(key1, "Hi There")),
+        "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854",
+        "HMAC-SHA512 RFC 4231 case 1"
+    )
+    test.assertEqual(
+        crypto.hex(crypto.hmacSha512("Jefe", "what do ya want for nothing?")),
+        "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737",
+        "HMAC-SHA512 RFC 4231 case 2"
+    )
+    test.assertEqual(
+        crypto.hex(crypto.pbkdf2Sha256("password", "salt", 1, 32)),
+        "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b",
+        "PBKDF2-HMAC-SHA256 c=1"
+    )
+    test.assertEqual(
+        crypto.hex(crypto.pbkdf2Sha256("password", "salt", 2, 32)),
+        "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43",
+        "PBKDF2-HMAC-SHA256 c=2"
+    )
+    test.assertEqual(
+        crypto.hex(crypto.pbkdf2Sha256("password", "salt", 4096, 32)),
+        "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a",
+        "PBKDF2-HMAC-SHA256 c=4096"
+    )
+}
+
+method testTransportAndNetHardening() {
+    var badMethod = http.request("GET\r\nX: 1", "http://127.0.0.1:9", "", {})
+    test.assertFalse(badMethod["ok"], "invalid HTTP method rejected")
+    test.assertContains("" + badMethod["error"], "invalid HTTP method", "invalid method error message")
+
+    var badUrl = http.request("GET", "http://127.0.0.1/\n", "", {})
+    test.assertFalse(badUrl["ok"], "URL with control char rejected")
+    test.assertContains("" + badUrl["error"], "invalid URL", "invalid URL error message")
+
+    var server = -1
+    var port = 39510
+    while (port < 39540 && server < 0) {
+        server = net.listen("127.0.0.1", port)
+        if (server < 0) { port = port + 1 }
+    }
+    test.assertTrue(server >= 0, "loopback listen ok")
+    var client = net.connectTimeout("127.0.0.1", port, 2000)
+    test.assertTrue(client >= 0, "net.connectTimeout connects cleanly")
+    net.close(client)
+    net.close(server)
+
+    // Invalid socket guards never crash
+    test.assertEqual(net.recv(-1, 16), "", "net.recv(-1) returns empty safely")
+    test.assertTrue(net.failed(), "net.recv(-1) marks status failed")
+    test.assertEqual(net.send(-1, "hi"), 0, "net.send(-1) returns 0 safely")
+    test.assertTrue(net.failed(), "net.send(-1) marks status failed")
+}
+
+method testQolDoctorTyposPrettyErrorsAndInitLib() {
+    var bin = ciaNovuscBin()
+    var doc = os.spawn(bin, ["doctor"])
+    test.assertEqual(doc["code"], 0, "novusc doctor exits 0")
+    test.assertContains("" + doc["stdout"], "novusc doctor", "doctor banner")
+    test.assertContains("" + doc["stdout"], "C/C++:", "doctor reports compilers")
+
+    var docJson = os.spawn(bin, ["doctor", "--json"])
+    test.assertEqual(docJson["code"], 0, "novusc doctor --json exits 0")
+    var parsed = json.parse("" + docJson["stdout"])
+    test.assertTrue(parsed["hasCc"], "doctor JSON reports hasCc=true")
+
+    var typoCmd = os.spawn(bin, ["biuld"])
+    test.assertEqual(typoCmd["code"], 1, "unknown command exits 1")
+    test.assertContains("" + typoCmd["stderr"], "did you mean 'build'", "command typo suggestion")
+
+    var dir = test.tempDir("nv-cia-qol")
+    var sample = path.join(dir, "ok.nv")
+    os.writeFile(sample, "method main { println 1 }\n")
+    var typoOpt = os.spawn(bin, ["build", sample, "--cflag", "-O2"])
+    test.assertEqual(typoOpt["code"], 1, "unknown option exits 1")
+    test.assertContains("" + typoOpt["stderr"], "did you mean '--cflags'", "option typo suggestion")
+
+    var badCc = os.spawn(bin, ["build", sample, "--cc", "gcc;echo PWNED"])
+    test.assertEqual(badCc["code"], 1, "--cc shell metachar rejected")
+    var badTarget = os.spawn(bin, ["build", sample, "--target", "x86_64;echo PWNED"])
+    test.assertEqual(badTarget["code"], 1, "--target shell metachar rejected")
+
+    var broken = path.join(dir, "broken.nv")
+    os.writeFile(broken, "method main {\n    var x = 1 +\n}\n")
+    var pretty = os.spawnWith(bin, ["check", broken], {"env": {"NOVUS_PRETTY_ERRORS": "1"}})
+    test.assertEqual(pretty["code"], 1, "broken file check exits 1")
+    test.assertContains("" + pretty["stderr"], "-->", "pretty error prints source header")
+    test.assertContains("" + pretty["stderr"], "^", "pretty error prints caret span")
+
+    var libDir = path.join(dir, "mylib")
+    os.mkdir(libDir)
+    var initRes = os.spawnWith(bin, ["init", "example.com/mylib", "--lib"], {"cwd": libDir})
+    test.assertEqual(initRes["code"], 0, "novusc init --lib exits 0")
+    test.assertTrue(os.isFile(path.join(libDir, "project.nv")), "init --lib writes project.nv")
+    test.assertTrue(os.isFile(path.join(libDir, "lib.nv")), "init --lib writes lib.nv")
+    test.assertTrue(os.isFile(path.join(libDir, "lib_test.nv")), "init --lib writes lib_test.nv")
+    test.assertTrue(os.isFile(path.join(libDir, ".gitignore")), "init --lib writes .gitignore")
+    var testRes = os.spawnWith(bin, ["test"], {"cwd": libDir})
+    test.assertEqual(testRes["code"], 0, "generated lib_test.nv passes novusc test")
+
+    var upHelp = os.spawn(bin, ["upgrade", "--help"])
+    test.assertContains("" + upHelp["stdout"], "--require-checksum", "novusc upgrade --help mentions --require-checksum")
+    var lsp = ciaLspBin()
+    if (lsp != "") {
+        var lspUp = os.spawn(lsp, ["upgrade", "--help"])
+        test.assertContains("" + lspUp["stdout"], "--require-checksum", "novus-lsp upgrade --help mentions --require-checksum")
+    }
+    os.removeAll(dir)
+}

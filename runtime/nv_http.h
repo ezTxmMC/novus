@@ -129,21 +129,113 @@ static nv nv_http_parse_headers(nv text) {
     return out;
 }
 
+static void nv_http_wipe_and_remove(const char *path) {
+    if (!path || !path[0]) {
+        return;
+    }
+    {
+        FILE *f = fopen(path, "r+b");
+        if (f) {
+            if (fseek(f, 0, SEEK_END) == 0) {
+                long sz = ftell(f);
+                if (sz > 0 && sz <= 1048576 && fseek(f, 0, SEEK_SET) == 0) {
+                    unsigned char zeros[1024];
+                    memset(zeros, 0, sizeof(zeros));
+                    while (sz > 0) {
+                        size_t chunk = (size_t)(sz > (long)sizeof(zeros) ? (long)sizeof(zeros) : sz);
+                        if (fwrite(zeros, 1, chunk, f) != chunk) {
+                            break;
+                        }
+                        sz -= (long)chunk;
+                    }
+                    fflush(f);
+                }
+            }
+            fclose(f);
+        }
+    }
+    remove(path);
+}
+
+static int nv_http_valid_method(const char *m, int len) {
+    int i;
+    if (len <= 0 || len > 16) {
+        return 0;
+    }
+    for (i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)m[i];
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int nv_http_valid_url(const char *u, int len) {
+    int i;
+    if (len <= 0 || len > 16384) {
+        return 0;
+    }
+    for (i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)u[i];
+        if (c < 0x20u || c == 0x7fu) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static long long nv_http_max_bytes(void) {
+    const char *env = getenv("NOVUS_HTTP_MAX_BYTES");
+    if (env && env[0]) {
+        long long v = atoll(env);
+        return v > 0 ? v : 0;
+    }
+    return 268435456LL; /* 256 MiB default cap */
+}
+
 /* {status, ok, body, headers, error} - never aborts on transport errors. */
 static nv nv_http_request(nv method, nv url, nv body, nv headers) {
-    nv outFile = nv_http_temp_file("body", 0, 0);
-    nv hdrFile = nv_http_temp_file("headers", 0, 0);
-    nv errFile = nv_http_temp_file("stderr", 0, 0);
+    nv methodStr = nv_to_str(method);
+    nv urlStr = nv_to_str(url);
+    nv result = nv_map();
+    nv outFile, hdrFile, errFile;
     nv cfgFile = 0;
     nv bodyFile = 0;
-    nv result = nv_map();
     nv statusText;
     NvSb cmd, cfg;
     int hasContentType = 0, i;
+    long long maxBytes;
+    if (!nv_http_valid_method(nv_cstr(methodStr), methodStr->slen)) {
+        nv_map_set(result->m, "status", nv_int(0));
+        nv_map_set(result->m, "ok", nv_bool(0));
+        nv_map_set(result->m, "body", &nv_empty_str_val);
+        nv_map_set(result->m, "headers", nv_map());
+        nv_map_set(result->m, "error", nv_str("http: invalid HTTP method"));
+        return result;
+    }
+    if (!nv_http_valid_url(nv_cstr(urlStr), urlStr->slen)) {
+        nv_map_set(result->m, "status", nv_int(0));
+        nv_map_set(result->m, "ok", nv_bool(0));
+        nv_map_set(result->m, "body", &nv_empty_str_val);
+        nv_map_set(result->m, "headers", nv_map());
+        nv_map_set(result->m, "error", nv_str("http: invalid URL (empty or control characters)"));
+        return result;
+    }
+    outFile = nv_http_temp_file("body", 0, 0);
+    hdrFile = nv_http_temp_file("headers", 0, 0);
+    errFile = nv_http_temp_file("stderr", 0, 0);
     nv_sb_init(&cmd);
     nv_sb_init(&cfg);
-    nv_sb_add(&cmd, "curl -s -S -L --max-redirs 10 --proto =http,https --proto-redir =http,https --connect-timeout 30 --max-time 300 -X ");
-    nv_sb_add(&cmd, nv_shell_quote(nv_cstr(nv_str_case(nv_to_str(method), 1))));
+    nv_sb_add(&cmd, "curl -s -S -L --max-redirs 10 --proto =http,https --proto-redir =http,https --connect-timeout 30 --max-time 300");
+    maxBytes = nv_http_max_bytes();
+    if (maxBytes > 0) {
+        char maxBuf[48];
+        snprintf(maxBuf, sizeof(maxBuf), " --max-filesize %lld", maxBytes);
+        nv_sb_add(&cmd, maxBuf);
+    }
+    nv_sb_add(&cmd, " -X ");
+    nv_sb_add(&cmd, nv_shell_quote(nv_cstr(nv_str_case(methodStr, 1))));
     nv_sb_add(&cmd, " --output ");
     nv_sb_add(&cmd, nv_shell_quote(nv_cstr(outFile)));
     nv_sb_add(&cmd, " --dump-header ");
@@ -207,10 +299,10 @@ static nv nv_http_request(nv method, nv url, nv body, nv headers) {
     remove(nv_cstr(hdrFile));
     remove(nv_cstr(errFile));
     if (cfgFile) {
-        remove(nv_cstr(cfgFile));
+        nv_http_wipe_and_remove(nv_cstr(cfgFile));
     }
     if (bodyFile) {
-        remove(nv_cstr(bodyFile));
+        nv_http_wipe_and_remove(nv_cstr(bodyFile));
     }
     return result;
 }

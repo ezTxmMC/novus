@@ -208,6 +208,28 @@ method isStagingFile(string file): bool {
 // "" when there is no usable cache (off, not creatable, not writable). A
 // staged executable (the cache refused the rename) is returned as it is; the
 // caller deletes it after use (isStagingFile).
+method ensurePrivateCacheDir(string directory): bool {
+    var existed = os.isDir(directory)
+    if (existed == false) {
+        os.mkdir(directory)
+        if (os.isDir(directory) && platform() != "windows") {
+            os.chmod(directory, 448)
+        }
+    }
+    return os.isDir(directory)
+}
+
+method isSafeCacheEntry(string executable): bool {
+    if (os.isFile(executable) == false) {
+        return false
+    }
+    if (os.isSymlink(executable)) {
+        os.remove(executable)
+        return false
+    }
+    return true
+}
+
 method cachedExecutable(string code, map<string, string> options): string {
     var directory = cacheDirectory()
     if (directory == "") {
@@ -215,13 +237,12 @@ method cachedExecutable(string code, map<string, string> options): string {
     }
     // checked before any compile, so a bad value never costs a C compiler run
     var limit = cacheLimitBytes()
-    os.mkdir(directory)
-    if (os.isDir(directory) == false) {
+    if (ensurePrivateCacheDir(directory) == false) {
         return ""
     }
     var key = cacheKey(code, options)
     var executable = path.join(directory, key + executableSuffix(options))
-    if (os.isFile(executable)) {
+    if (isSafeCacheEntry(executable)) {
         progressStep("Cached", "reused from run cache")
         markUsed(executable)
         return executable
@@ -237,14 +258,13 @@ method cachedExecutableSplit(map<string, string> gen, map<string, string> option
         return ""
     }
     var limit = cacheLimitBytes()
-    os.mkdir(directory)
-    if (os.isDir(directory) == false) {
+    if (ensurePrivateCacheDir(directory) == false) {
         return ""
     }
     var code = gen["full"]
     var key = cacheKey(code, options)
     var executable = path.join(directory, key + executableSuffix(options))
-    if (os.isFile(executable)) {
+    if (isSafeCacheEntry(executable)) {
         progressStep("Cached", "reused from run cache")
         markUsed(executable)
         return executable

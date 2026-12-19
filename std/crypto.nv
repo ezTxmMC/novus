@@ -20,8 +20,20 @@ method sha512(string data): string native "nv_crypto_sha512"
 // RFC 2104 HMAC-SHA256, as 32 raw bytes.
 method hmacSha256(string key, string data): string native "nv_crypto_hmac_sha256"
 
+// RFC 2104 HMAC-SHA512, as 64 raw bytes.
+method hmacSha512(string key, string data): string native "nv_crypto_hmac_sha512"
+
 // RFC 5869 HKDF-SHA256 key derivation (`length` up to 8160 raw bytes).
 method hkdfSha256(string ikm, string salt, string info, integer length): string native "nv_crypto_hkdf_sha256"
+
+// RFC 2898 PBKDF2-HMAC-SHA256 password key derivation (`iterations` 1..10M, `length` up to 65536 bytes).
+method pbkdf2Sha256(string password, string salt, integer iterations, integer length): string native "nv_crypto_pbkdf2_sha256"
+
+// RFC 8439 ChaCha20-Poly1305 AEAD encryption (32-byte key, 12-byte nonce) -> ciphertext || 16-byte tag.
+method aeadEncrypt(string key, string nonce, string plaintext, string aad): string native "nv_crypto_aead_encrypt"
+
+// RFC 8439 ChaCha20-Poly1305 AEAD decryption -> plaintext, or null if tag verification fails.
+method aeadDecrypt(string key, string nonce, string sealed, string aad): object native "nv_crypto_aead_decrypt"
 
 // Constant-time byte comparison (safe for MACs, signatures, and secret tokens).
 method timingSafeEqual(string a, string b): bool native "nv_crypto_timing_safe_equal"

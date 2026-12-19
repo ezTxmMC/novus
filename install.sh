@@ -8,9 +8,10 @@
 #   --version <tag>   / NOVUS_VERSION=<tag>     install a specific release tag
 #   --dir <path>      / NOVUS_INSTALL_DIR=<dir> target bin directory (default: ~/.local/bin, or /usr/local/bin as root)
 #   --from-source     / NOVUS_FROM_SOURCE=1     build novusc + novus-lsp from git source instead of downloading binaries
-#   --no-lsp          / NOVUS_NO_LSP=1          install only novusc, skip novus-lsp
-#   --repo <o/r>      / NOVUS_REPO=<owner/repo> GitHub repository (default: ezTxmMC/novus)
-#   --help, -h                                  show this help
+#   --no-lsp            / NOVUS_NO_LSP=1            install only novusc, skip novus-lsp
+#   --require-checksum  / NOVUS_REQUIRE_CHECKSUM=1  fail if release has no SHA256SUMS
+#   --repo <o/r>        / NOVUS_REPO=<owner/repo>   GitHub repository (default: ezTxmMC/novus)
+#   --help, -h                                      show this help
 set -eu
 
 REPO="${NOVUS_REPO:-ezTxmMC/novus}"
@@ -18,6 +19,7 @@ VERSION="${NOVUS_VERSION:-}"
 INSTALL_DIR="${NOVUS_INSTALL_DIR:-}"
 FROM_SOURCE="${NOVUS_FROM_SOURCE:-0}"
 NO_LSP="${NOVUS_NO_LSP:-0}"
+REQUIRE_CHECKSUM="${NOVUS_REQUIRE_CHECKSUM:-0}"
 TMP_DIR=""
 
 say() {
@@ -51,13 +53,14 @@ Usage:
 Options:
   --version <tag>   Install a specific release tag (e.g. v0.1.0-pre.alpha.12)
   --dir <path>      Install directory (default: ~/.local/bin, or /usr/local/bin as root)
-  --from-source     Clone and bootstrap novusc + novus-lsp from source
-  --no-lsp          Skip installing novus-lsp
-  --repo <o/r>      GitHub repo (default: ezTxmMC/novus)
-  -h, --help        Show this help
+  --from-source       Clone and bootstrap novusc + novus-lsp from source
+  --no-lsp            Skip installing novus-lsp
+  --require-checksum  Fail if SHA256SUMS is missing from the release
+  --repo <o/r>        GitHub repo (default: ezTxmMC/novus)
+  -h, --help          Show this help
 
 Environment variables:
-  NOVUS_VERSION, NOVUS_INSTALL_DIR, NOVUS_FROM_SOURCE, NOVUS_NO_LSP, NOVUS_REPO
+  NOVUS_VERSION, NOVUS_INSTALL_DIR, NOVUS_FROM_SOURCE, NOVUS_NO_LSP, NOVUS_REQUIRE_CHECKSUM, NOVUS_REPO
 EOF
 }
 
@@ -85,6 +88,10 @@ parse_args() {
                 ;;
             --no-lsp)
                 NO_LSP=1
+                shift
+                ;;
+            --require-checksum)
+                REQUIRE_CHECKSUM=1
                 shift
                 ;;
             -h|--help)
@@ -206,6 +213,59 @@ resolve_latest_lsp_tag() {
     resolve_latest_tag_with_prefix "lsp-v"
 }
 
+compute_sha256() {
+    file="$1"
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$file" | awk '{print tolower($1)}'
+        return
+    fi
+    if command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$file" | awk '{print tolower($1)}'
+        return
+    fi
+    printf ''
+}
+
+verify_release_checksum() {
+    base_url="$1"
+    asset_name="$2"
+    staged_file="$3"
+    sums_file="$TMP_DIR/SHA256SUMS.$(printf '%s' "$asset_name" | tr '/' '_')"
+    if ! http_download "$base_url/SHA256SUMS" "$sums_file" 2>/dev/null; then
+        if [ "$REQUIRE_CHECKSUM" = "1" ]; then
+            die "SHA256SUMS missing from release at $base_url (--require-checksum set)"
+        fi
+        warn "SHA256SUMS not found in release (skipping checksum verification)"
+        return 0
+    fi
+    expected="$(awk -v name="$asset_name" '{
+        f = $2
+        sub(/^\*/, "", f)
+        sub(/^\.\//, "", f)
+        if (f == name) { print tolower($1); exit }
+    }' "$sums_file")"
+    if [ -z "$expected" ]; then
+        if [ "$REQUIRE_CHECKSUM" = "1" ]; then
+            die "no SHA256SUMS entry for $asset_name (--require-checksum set)"
+        fi
+        warn "no SHA256SUMS entry for $asset_name (skipping checksum verification)"
+        return 0
+    fi
+    actual="$(compute_sha256 "$staged_file")"
+    if [ -z "$actual" ]; then
+        if [ "$REQUIRE_CHECKSUM" = "1" ]; then
+            die "sha256sum/shasum not installed (--require-checksum set)"
+        fi
+        warn "sha256sum/shasum not found (skipping checksum verification)"
+        return 0
+    fi
+    if [ "$actual" != "$expected" ]; then
+        rm -f "$staged_file"
+        die "SHA-256 mismatch for $asset_name! expected=$expected actual=$actual"
+    fi
+    say "Verified SHA-256 ($asset_name): $(printf '%s' "$actual" | cut -c1-12)..."
+}
+
 install_binary() {
     src="$1"
     name="$2"
@@ -268,6 +328,7 @@ install_from_release() {
         install_from_source
         return
     fi
+    verify_release_checksum "$base_url" "novusc-$target" "$TMP_DIR/novusc$ext"
 
     chmod 755 "$TMP_DIR/novusc$ext"
     if ! "$TMP_DIR/novusc$ext" version >/dev/null 2>&1; then
@@ -283,11 +344,14 @@ install_from_release() {
         if [ -z "$lsp_tag" ]; then
             lsp_tag="$tag"
         fi
-        lsp_url="https://github.com/$REPO/releases/download/$lsp_tag/novus-lsp-$target"
+        lsp_base="https://github.com/$REPO/releases/download/$lsp_tag"
+        lsp_url="$lsp_base/novus-lsp-$target"
         say "Downloading novus-lsp ($lsp_tag, $target) ..."
         if http_download "$lsp_url" "$TMP_DIR/novus-lsp$ext" 2>/dev/null; then
+            verify_release_checksum "$lsp_base" "novus-lsp-$target" "$TMP_DIR/novus-lsp$ext"
             install_binary "$TMP_DIR/novus-lsp$ext" "novus-lsp$ext"
         elif [ "$lsp_tag" != "$tag" ] && http_download "$base_url/novus-lsp-$target" "$TMP_DIR/novus-lsp$ext" 2>/dev/null; then
+            verify_release_checksum "$base_url" "novus-lsp-$target" "$TMP_DIR/novus-lsp$ext"
             install_binary "$TMP_DIR/novus-lsp$ext" "novus-lsp$ext"
         else
             warn "novus-lsp-$target was not attached to release $lsp_tag (skipped)"

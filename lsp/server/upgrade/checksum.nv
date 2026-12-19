@@ -1,0 +1,64 @@
+package upgrade
+
+import base/platform
+import crypto
+import http
+import os
+import strings
+
+private final UPGRADE_SHA256_HEX_LEN = 64
+
+method upgradeLookupChecksum(string sumsText, string assetName): string {
+    for (rawLine in sumsText.split("\n")) {
+        var line = rawLine.trim()
+        if (line == "" || line.startsWith("#")) {
+            continue
+        }
+        var sep = line.indexOf(" ")
+        if (sep < UPGRADE_SHA256_HEX_LEN) {
+            sep = line.indexOf("\t")
+        }
+        if (sep < UPGRADE_SHA256_HEX_LEN) {
+            continue
+        }
+        var digest = line.substring(0, sep).trim().toLower()
+        var entry = strings.stripPrefix(strings.stripPrefix(line.substring(sep, line.length()).trim(), "*"), "./")
+        if (entry == assetName && digest.length() == UPGRADE_SHA256_HEX_LEN) {
+            return digest
+        }
+    }
+    return ""
+}
+
+method upgradeVerifyChecksum(string baseUrl, string assetName, string filePath, bool required): bool {
+    var response = http.request("GET", baseUrl + "/SHA256SUMS", "", {"User-Agent": UPGRADE_USER_AGENT})
+    if (response["ok"] == false) {
+        if (required) {
+            stderrWriteLine("novus-lsp upgrade: SHA256SUMS missing from release (--require-checksum set)")
+            os.remove(filePath)
+            return false
+        }
+        stderrWriteLine("novus-lsp upgrade: warning: SHA256SUMS not found in release (skipping checksum check)")
+        return true
+    }
+    var expected = upgradeLookupChecksum("" + response["body"], assetName)
+    if (expected == "") {
+        if (required) {
+            stderrWriteLine("novus-lsp upgrade: no SHA256SUMS entry for " + assetName + " (--require-checksum set)")
+            os.remove(filePath)
+            return false
+        }
+        stderrWriteLine("novus-lsp upgrade: warning: no SHA256SUMS entry for " + assetName + " (skipping checksum check)")
+        return true
+    }
+    var actual = crypto.hex(crypto.sha256(os.readFile(filePath))).toLower()
+    if (crypto.timingSafeEqual(actual, expected) == false) {
+        os.remove(filePath)
+        stderrWriteLine("novus-lsp upgrade: SHA-256 integrity mismatch for " + assetName + "!")
+        stderrWriteLine("  expected: " + expected)
+        stderrWriteLine("  actual:   " + actual)
+        return false
+    }
+    stdoutWriteText("verified SHA-256 (" + assetName + "): " + actual.substring(0, 12) + "...\n")
+    return true
+}

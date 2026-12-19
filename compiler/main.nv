@@ -2,6 +2,7 @@ package main
 
 import bundle
 import cconvert
+import doctor
 import driver
 import libexport
 import progress
@@ -52,6 +53,9 @@ method main(array<string> arguments) {
     }
     if (command == "cache") {
         return cacheCommand(arguments)
+    }
+    if (command == "doctor") {
+        return doctorCommand(arguments)
     }
     if (command == "-e" || command == "eval") {
         return evalCommand(arguments)
@@ -115,7 +119,13 @@ method runBuildCommand(string command, array<string> arguments): integer {
     if (command == "run") {
         return runCommand(sourceFor(arguments), arguments)
     }
+    var suggestion = suggestCommand(command)
     eprintln "novusc: unknown command '${command}'"
+    if (suggestion != "") {
+        eprintln "  did you mean '${suggestion}'?"
+        eprintln "  run 'novusc help' to see all commands."
+        return 1
+    }
     printUsage()
     return 1
 }

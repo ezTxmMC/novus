@@ -1,0 +1,167 @@
+package doctor
+
+import driver
+import fmt
+import json
+import manifest
+import os
+import path
+import project
+import term
+import thread
+
+// `novusc doctor [--json]`: environment, toolchain, cache, and project diagnostics.
+
+method doctorDetectVersion(string tool, string arg): string {
+    if (os.hasCommand(tool) == false) {
+        return ""
+    }
+    var res = os.run(os.shellQuote(tool) + " " + arg + " 2>&1")
+    if (res["code"] != 0) {
+        return ""
+    }
+    var lines = ("" + res["output"]).trim().split("\n")
+    if (lines.length() == 0) {
+        return ""
+    }
+    return lines[0].trim()
+}
+
+method doctorMark(string level): string {
+    var fancy = term.isTty() && term.colorsEnabled()
+    if (level == "ok") {
+        if (fancy) { return term.green("[ok]") }
+        return "[ok]"
+    }
+    if (level == "warn") {
+        if (fancy) { return term.yellow("[warn]") }
+        return "[warn]"
+    }
+    if (fancy) { return term.red("[fail]") }
+    return "[fail]"
+}
+
+method doctorCacheStats(): map<string, object> {
+    var dir = cacheDirectory()
+    if (dir == "") {
+        return {"enabled": false, "dir": "off", "entries": 0, "bytes": 0, "limit": 0}
+    }
+    var entries = cacheEntries(dir)
+    var total = 0
+    for (id in entries) {
+        total = total + entries[id].size()
+    }
+    return {"enabled": true, "dir": dir, "entries": entries.length(), "bytes": total, "limit": cacheLimitBytes()}
+}
+
+method doctorCollect(): map<string, object> {
+    var compilers = {
+        "default": cCompiler({}),
+        "gcc": doctorDetectVersion("gcc", "--version"),
+        "clang": doctorDetectVersion("clang", "--version"),
+        "g++": doctorDetectVersion("g++", "--version"),
+        "hipcc": doctorDetectVersion("hipcc", "--version"),
+        "zig": doctorDetectVersion("zig", "version")
+    }
+    var lspBin = findLspBinary()
+    var lspVer = ""
+    if (lspBin != "") {
+        var r = os.run(os.shellQuote(lspBin) + " --version 2>&1")
+        if (r["code"] == 0) { lspVer = ("" + r["output"]).trim() }
+    }
+    var tools = {
+        "git": doctorDetectVersion("git", "--version"),
+        "curl": doctorDetectVersion("curl", "--version"),
+        "pkg-config": doctorDetectVersion("pkg-config", "--version")
+    }
+    var manifestPath = findManifest(".")
+    var projInfo = {"found": false, "file": "", "name": "", "version": ""}
+    if (manifestPath != "") {
+        var m = parseManifest(manifestPath)
+        projInfo = {"found": true, "file": manifestPath, "name": m.name(), "version": m.version()}
+    }
+    var hasCc = compilers["gcc"] != "" || compilers["clang"] != "" || doctorDetectVersion("cc", "--version") != "" || compilers["zig"] != ""
+    return {
+        "version": project.version(),
+        "executable": os.exePath(),
+        "platform": platform(),
+        "arch": os.arch(),
+        "cpus": thread.cpus(),
+        "hasCc": hasCc,
+        "compilers": compilers,
+        "lsp": {"path": lspBin, "version": lspVer},
+        "tools": tools,
+        "cache": doctorCacheStats(),
+        "depsDir": depsCacheDir(),
+        "project": projInfo
+    }
+}
+
+method printDoctorReport(map<string, object> info) {
+    println "novusc doctor — Novus " + info["version"]
+    println ""
+    println doctorMark("ok") + " Runtime:  " + info["platform"] + "/" + info["arch"] + " (" + info["cpus"] + " CPUs)"
+    if (info["executable"] != "") {
+        println doctorMark("ok") + " Binary:   " + info["executable"]
+    }
+    var compilers = info["compilers"]
+    if (info["hasCc"]) {
+        println doctorMark("ok") + " C/C++:    default=" + compilers["default"]
+    } else {
+        println doctorMark("fail") + " C/C++:    no C compiler (gcc, clang, cc, or zig) found on PATH"
+    }
+    for (name in ["gcc", "clang", "g++", "hipcc", "zig"]) {
+        if (compilers[name] != "") {
+            println "       " + name + ": " + compilers[name]
+        }
+    }
+    var lsp = info["lsp"]
+    if (lsp["path"] != "") {
+        println doctorMark("ok") + " LSP:      " + lsp["version"] + " (" + lsp["path"] + ")"
+    } else {
+        println doctorMark("warn") + " LSP:      novus-lsp not found (optional: run 'make lsp' or install.sh)"
+    }
+    var tools = info["tools"]
+    for (name in ["git", "curl", "pkg-config"]) {
+        if (tools[name] != "") {
+            println doctorMark("ok") + " Tool:     " + name + " (" + tools[name] + ")"
+        } else {
+            println doctorMark("warn") + " Tool:     " + name + " not found"
+        }
+    }
+    var cache = info["cache"]
+    if (cache["enabled"]) {
+        println doctorMark("ok") + " Cache:    " + cache["dir"] + " (" + cache["entries"] + " programs, " + fmt.bytes(cache["bytes"]) + " / " + fmt.bytes(cache["limit"]) + ")"
+    } else {
+        println doctorMark("warn") + " Cache:    disabled (NOVUS_CACHE=off)"
+    }
+    println doctorMark("ok") + " Deps:     " + info["depsDir"]
+    var proj = info["project"]
+    if (proj["found"]) {
+        println doctorMark("ok") + " Project:  " + proj["name"] + " " + proj["version"] + " (" + proj["file"] + ")"
+    } else {
+        println doctorMark("ok") + " Project:  none in current directory (standalone mode)"
+    }
+}
+
+method doctorCommand(array<string> arguments): integer {
+    var asJson = false
+    var i = 1
+    while (i < arguments.length()) {
+        if (arguments[i] == "--json") { asJson = true }
+        else if (arguments[i] == "-h" || arguments[i] == "--help") {
+            println "usage: novusc doctor [--json]"
+            println "Checks your Novus toolchain, C/C++/GPU compilers, LSP, cache, and project health."
+            return 0
+        }
+        i = i + 1
+    }
+    var info = doctorCollect()
+    if (asJson) {
+        println json.pretty(info)
+    } else {
+        printDoctorReport(info)
+    }
+    if (info["hasCc"]) { return 0 }
+    return 1
+}

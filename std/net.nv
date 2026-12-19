@@ -22,8 +22,11 @@ method listen(string host, integer port): integer native "nv_net_listen"
 // The next waiting connection, or -1 with status AGAIN when there is none.
 method accept(integer server): integer native "nv_net_accept"
 
-// Connects to host:port. Returns the socket, or -1 (status ERROR).
+// Connects to host:port with a 30s timeout. Returns the socket, or -1 (status ERROR).
 method connect(string host, integer port): integer native "nv_net_connect"
+
+// Connects to host:port with an explicit timeout in milliseconds. Returns -1 on timeout/error.
+method connectTimeout(string host, integer port, integer timeoutMs): integer native "nv_net_connect_timeout"
 
 // Up to `max` bytes. An empty result with status AGAIN means nothing was
 // ready; with status CLOSED it means the peer is gone.

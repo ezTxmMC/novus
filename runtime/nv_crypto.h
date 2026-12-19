@@ -767,9 +767,9 @@ static void nv_hmac_sha256(const unsigned char *key, size_t klen, const unsigned
     memcpy(outerBuf, opad, 64);
     memcpy(outerBuf + 64, innerHash, 32);
     nv_sha256(outerBuf, 96, out);
-    memset(kblock, 0, sizeof(kblock));
-    memset(ipad, 0, sizeof(ipad));
-    memset(opad, 0, sizeof(opad));
+    nv_memzero(kblock, sizeof(kblock));
+    nv_memzero(ipad, sizeof(ipad));
+    nv_memzero(opad, sizeof(opad));
 }
 
 static nv nv_crypto_hmac_sha256(nv keyVal, nv dataVal) {
@@ -832,8 +832,8 @@ static nv nv_crypto_hkdf_sha256(nv ikmVal, nv saltVal, nv infoVal, nv lengthVal)
         memcpy(outBuf + written, prev, (size_t)copyLen);
         written += copyLen;
     }
-    memset(prk, 0, sizeof(prk));
-    memset(prev, 0, sizeof(prev));
+    nv_memzero(prk, sizeof(prk));
+    nv_memzero(prev, sizeof(prev));
     free(stepBuf);
     return res;
 }
@@ -851,6 +851,396 @@ static nv nv_crypto_timing_safe_equal(nv aVal, nv bVal) {
         diff = (unsigned char)(diff | (unsigned char)(ca ^ cb));
     }
     return nv_bool(diff == 0);
+}
+
+/* ---- HMAC-SHA512 (RFC 2104) & PBKDF2-HMAC-SHA256 (RFC 2898) ---- */
+
+static void nv_hmac_sha512(const unsigned char *key, size_t klen, const unsigned char *msg, size_t mlen, unsigned char out[64]) {
+    unsigned char kblock[128], ipad[128], opad[128], innerHash[64], outerBuf[192];
+    unsigned char *innerBuf;
+    size_t i;
+    memset(kblock, 0, 128);
+    if (klen > 128) {
+        nv_sha512(key, klen, kblock);
+    } else if (klen > 0) {
+        memcpy(kblock, key, klen);
+    }
+    for (i = 0; i < 128; i++) {
+        ipad[i] = (unsigned char)(kblock[i] ^ 0x36u);
+        opad[i] = (unsigned char)(kblock[i] ^ 0x5cu);
+    }
+    innerBuf = (unsigned char *)malloc(128 + mlen);
+    if (!innerBuf) {
+        nv_memzero(kblock, sizeof(kblock));
+        nv_memzero(ipad, sizeof(ipad));
+        nv_memzero(opad, sizeof(opad));
+        nv_error("out of memory in hmacSha512");
+    }
+    memcpy(innerBuf, ipad, 128);
+    if (mlen > 0) {
+        memcpy(innerBuf + 128, msg, mlen);
+    }
+    nv_sha512(innerBuf, 128 + mlen, innerHash);
+    nv_memzero(innerBuf, 128 + mlen);
+    free(innerBuf);
+    memcpy(outerBuf, opad, 128);
+    memcpy(outerBuf + 128, innerHash, 64);
+    nv_sha512(outerBuf, 192, out);
+    nv_memzero(kblock, sizeof(kblock));
+    nv_memzero(ipad, sizeof(ipad));
+    nv_memzero(opad, sizeof(opad));
+    nv_memzero(innerHash, sizeof(innerHash));
+    nv_memzero(outerBuf, sizeof(outerBuf));
+}
+
+static nv nv_crypto_hmac_sha512(nv keyVal, nv dataVal) {
+    int klen, dlen;
+    const char *key = nv_bin(keyVal, &klen);
+    const char *data = nv_bin(dataVal, &dlen);
+    unsigned char mac[64];
+    nv_hmac_sha512((const unsigned char *)key, (size_t)klen, (const unsigned char *)data, (size_t)dlen, mac);
+    {
+        nv out = nv_strn((const char *)mac, 64);
+        nv_memzero(mac, sizeof(mac));
+        return out;
+    }
+}
+
+static nv nv_crypto_pbkdf2_sha256(nv passVal, nv saltVal, nv iterVal, nv lenVal) {
+    int plen, slen;
+    const unsigned char *pass = (const unsigned char *)nv_bin(passVal, &plen);
+    const unsigned char *salt = (const unsigned char *)nv_bin(saltVal, &slen);
+    long long iters = nv_as_int(iterVal);
+    long long dkLen = nv_as_int(lenVal);
+    unsigned char *saltBlock;
+    unsigned char u[32], t[32];
+    char *outBuf;
+    nv res;
+    int blocks, blk, written = 0;
+    if (iters < 1 || iters > 10000000) {
+        nv_error("crypto.pbkdf2Sha256: iterations %lld out of range (1..10000000)", iters);
+    }
+    if (dkLen <= 0) {
+        return &nv_empty_str_val;
+    }
+    if (dkLen > 65536) {
+        nv_error("crypto.pbkdf2Sha256: length %lld exceeds max 65536 bytes", dkLen);
+    }
+    saltBlock = (unsigned char *)malloc((size_t)slen + 4);
+    if (!saltBlock) {
+        nv_error("out of memory in pbkdf2Sha256");
+    }
+    if (slen > 0) {
+        memcpy(saltBlock, salt, (size_t)slen);
+    }
+    res = nv_str_alloc_fused((int)dkLen, &outBuf);
+    blocks = (int)((dkLen + 31) / 32);
+    for (blk = 1; blk <= blocks; blk++) {
+        long long iter;
+        int i, copyLen;
+        saltBlock[slen] = (unsigned char)((blk >> 24) & 0xff);
+        saltBlock[slen + 1] = (unsigned char)((blk >> 16) & 0xff);
+        saltBlock[slen + 2] = (unsigned char)((blk >> 8) & 0xff);
+        saltBlock[slen + 3] = (unsigned char)(blk & 0xff);
+        nv_hmac_sha256(pass, (size_t)plen, saltBlock, (size_t)slen + 4, u);
+        memcpy(t, u, 32);
+        for (iter = 1; iter < iters; iter++) {
+            nv_hmac_sha256(pass, (size_t)plen, u, 32, u);
+            for (i = 0; i < 32; i++) {
+                t[i] ^= u[i];
+            }
+        }
+        copyLen = (int)(dkLen - written);
+        if (copyLen > 32) {
+            copyLen = 32;
+        }
+        memcpy(outBuf + written, t, (size_t)copyLen);
+        written += copyLen;
+    }
+    nv_memzero(u, sizeof(u));
+    nv_memzero(t, sizeof(t));
+    nv_memzero(saltBlock, (size_t)slen + 4);
+    free(saltBlock);
+    return res;
+}
+
+/* ---- ChaCha20-Poly1305 AEAD (RFC 8439) ---- */
+
+static inline uint32_t nv_le32_read(const unsigned char *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static inline void nv_le32_write(unsigned char *p, uint32_t v) {
+    p[0] = (unsigned char)(v & 0xffu);
+    p[1] = (unsigned char)((v >> 8) & 0xffu);
+    p[2] = (unsigned char)((v >> 16) & 0xffu);
+    p[3] = (unsigned char)((v >> 24) & 0xffu);
+}
+
+#define NV_CHACHA_QR(a, b, c, d) do { \
+    (a) += (b); (d) ^= (a); (d) = nv_rotl32((d), 16); \
+    (c) += (d); (b) ^= (c); (b) = nv_rotl32((b), 12); \
+    (a) += (b); (d) ^= (a); (d) = nv_rotl32((d), 8); \
+    (c) += (d); (b) ^= (c); (b) = nv_rotl32((b), 7); \
+} while (0)
+
+static void nv_chacha20_block(const unsigned char key[32], uint32_t counter, const unsigned char nonce[12], unsigned char out[64]) {
+    uint32_t s[16], x[16];
+    int i;
+    s[0] = 0x61707865u; s[1] = 0x3320646eu; s[2] = 0x79622d32u; s[3] = 0x6b206574u;
+    for (i = 0; i < 8; i++) {
+        s[4 + i] = nv_le32_read(key + i * 4);
+    }
+    s[12] = counter;
+    s[13] = nv_le32_read(nonce);
+    s[14] = nv_le32_read(nonce + 4);
+    s[15] = nv_le32_read(nonce + 8);
+    memcpy(x, s, sizeof(s));
+    for (i = 0; i < 10; i++) {
+        NV_CHACHA_QR(x[0], x[4], x[8], x[12]);
+        NV_CHACHA_QR(x[1], x[5], x[9], x[13]);
+        NV_CHACHA_QR(x[2], x[6], x[10], x[14]);
+        NV_CHACHA_QR(x[3], x[7], x[11], x[15]);
+        NV_CHACHA_QR(x[0], x[5], x[10], x[15]);
+        NV_CHACHA_QR(x[1], x[6], x[11], x[12]);
+        NV_CHACHA_QR(x[2], x[7], x[8], x[13]);
+        NV_CHACHA_QR(x[3], x[4], x[9], x[14]);
+    }
+    for (i = 0; i < 16; i++) {
+        nv_le32_write(out + i * 4, x[i] + s[i]);
+    }
+    nv_memzero(s, sizeof(s));
+    nv_memzero(x, sizeof(x));
+}
+
+static void nv_chacha20_xor(const unsigned char key[32], uint32_t counter, const unsigned char nonce[12],
+                            const unsigned char *in, size_t len, unsigned char *out) {
+    unsigned char block[64];
+    size_t pos = 0;
+    while (pos < len) {
+        size_t chunk = len - pos;
+        size_t i;
+        if (chunk > 64) {
+            chunk = 64;
+        }
+        nv_chacha20_block(key, counter++, nonce, block);
+        for (i = 0; i < chunk; i++) {
+            out[pos + i] = (unsigned char)(in[pos + i] ^ block[i]);
+        }
+        pos += chunk;
+    }
+    nv_memzero(block, sizeof(block));
+}
+
+typedef struct {
+    uint32_t r[5];
+    uint32_t h[5];
+    uint32_t pad[4];
+    unsigned char buf[16];
+    size_t leftover;
+} NvPoly1305;
+
+static void nv_poly1305_init(NvPoly1305 *st, const unsigned char key[32]) {
+    st->r[0] = (nv_le32_read(key + 0)) & 0x3ffffffu;
+    st->r[1] = (nv_le32_read(key + 3) >> 2) & 0x3ffff03u;
+    st->r[2] = (nv_le32_read(key + 6) >> 4) & 0x3ffc0ffu;
+    st->r[3] = (nv_le32_read(key + 9) >> 6) & 0x3f03fffu;
+    st->r[4] = (nv_le32_read(key + 12) >> 8) & 0x00fffffu;
+    st->h[0] = st->h[1] = st->h[2] = st->h[3] = st->h[4] = 0;
+    st->pad[0] = nv_le32_read(key + 16);
+    st->pad[1] = nv_le32_read(key + 20);
+    st->pad[2] = nv_le32_read(key + 24);
+    st->pad[3] = nv_le32_read(key + 28);
+    st->leftover = 0;
+}
+
+static void nv_poly1305_blocks(NvPoly1305 *st, const unsigned char *m, size_t bytes, int finalBlock) {
+    uint32_t hibit = finalBlock ? 0u : (1u << 24);
+    uint32_t r0 = st->r[0], r1 = st->r[1], r2 = st->r[2], r3 = st->r[3], r4 = st->r[4];
+    uint32_t s1 = r1 * 5u, s2 = r2 * 5u, s3 = r3 * 5u, s4 = r4 * 5u;
+    uint32_t h0 = st->h[0], h1 = st->h[1], h2 = st->h[2], h3 = st->h[3], h4 = st->h[4];
+    while (bytes >= 16) {
+        uint64_t d0, d1, d2, d3, d4;
+        uint32_t c;
+        h0 += (nv_le32_read(m + 0)) & 0x3ffffffu;
+        h1 += (nv_le32_read(m + 3) >> 2) & 0x3ffffffu;
+        h2 += (nv_le32_read(m + 6) >> 4) & 0x3ffffffu;
+        h3 += (nv_le32_read(m + 9) >> 6) & 0x3ffffffu;
+        h4 += (nv_le32_read(m + 12) >> 8) | hibit;
+        d0 = (uint64_t)h0 * r0 + (uint64_t)h1 * s4 + (uint64_t)h2 * s3 + (uint64_t)h3 * s2 + (uint64_t)h4 * s1;
+        d1 = (uint64_t)h0 * r1 + (uint64_t)h1 * r0 + (uint64_t)h2 * s4 + (uint64_t)h3 * s3 + (uint64_t)h4 * s2;
+        d2 = (uint64_t)h0 * r2 + (uint64_t)h1 * r1 + (uint64_t)h2 * r0 + (uint64_t)h3 * s4 + (uint64_t)h4 * s3;
+        d3 = (uint64_t)h0 * r3 + (uint64_t)h1 * r2 + (uint64_t)h2 * r1 + (uint64_t)h3 * r0 + (uint64_t)h4 * s4;
+        d4 = (uint64_t)h0 * r4 + (uint64_t)h1 * r3 + (uint64_t)h2 * r2 + (uint64_t)h3 * r1 + (uint64_t)h4 * r0;
+        c = (uint32_t)(d0 >> 26); h0 = (uint32_t)d0 & 0x3ffffffu;
+        d1 += c; c = (uint32_t)(d1 >> 26); h1 = (uint32_t)d1 & 0x3ffffffu;
+        d2 += c; c = (uint32_t)(d2 >> 26); h2 = (uint32_t)d2 & 0x3ffffffu;
+        d3 += c; c = (uint32_t)(d3 >> 26); h3 = (uint32_t)d3 & 0x3ffffffu;
+        d4 += c; c = (uint32_t)(d4 >> 26); h4 = (uint32_t)d4 & 0x3ffffffu;
+        h0 += c * 5u; c = h0 >> 26; h0 &= 0x3ffffffu;
+        h1 += c;
+        m += 16;
+        bytes -= 16;
+    }
+    st->h[0] = h0; st->h[1] = h1; st->h[2] = h2; st->h[3] = h3; st->h[4] = h4;
+}
+
+static void nv_poly1305_update(NvPoly1305 *st, const unsigned char *m, size_t bytes) {
+    if (st->leftover) {
+        size_t want = 16 - st->leftover;
+        if (want > bytes) { want = bytes; }
+        memcpy(st->buf + st->leftover, m, want);
+        bytes -= want;
+        m += want;
+        st->leftover += want;
+        if (st->leftover < 16) { return; }
+        nv_poly1305_blocks(st, st->buf, 16, 0);
+        st->leftover = 0;
+    }
+    if (bytes >= 16) {
+        size_t want = bytes & ~(size_t)15;
+        nv_poly1305_blocks(st, m, want, 0);
+        m += want;
+        bytes -= want;
+    }
+    if (bytes) {
+        memcpy(st->buf, m, bytes);
+        st->leftover = bytes;
+    }
+}
+
+static void nv_poly1305_pad16(NvPoly1305 *st, size_t len) {
+    static const unsigned char zeros[16] = {0};
+    size_t rem = len & 15u;
+    if (rem) {
+        nv_poly1305_update(st, zeros, 16 - rem);
+    }
+}
+
+static void nv_poly1305_finish(NvPoly1305 *st, unsigned char mac[16]) {
+    uint32_t h0, h1, h2, h3, h4, c, g0, g1, g2, g3, g4, mask;
+    uint64_t f;
+    if (st->leftover) {
+        size_t i = st->leftover;
+        st->buf[i++] = 1;
+        while (i < 16) { st->buf[i++] = 0; }
+        nv_poly1305_blocks(st, st->buf, 16, 1);
+    }
+    h0 = st->h[0]; h1 = st->h[1]; h2 = st->h[2]; h3 = st->h[3]; h4 = st->h[4];
+    c = h1 >> 26; h1 &= 0x3ffffffu;
+    h2 += c; c = h2 >> 26; h2 &= 0x3ffffffu;
+    h3 += c; c = h3 >> 26; h3 &= 0x3ffffffu;
+    h4 += c; c = h4 >> 26; h4 &= 0x3ffffffu;
+    h0 += c * 5u; c = h0 >> 26; h0 &= 0x3ffffffu;
+    h1 += c;
+    g0 = h0 + 5u; c = g0 >> 26; g0 &= 0x3ffffffu;
+    g1 = h1 + c; c = g1 >> 26; g1 &= 0x3ffffffu;
+    g2 = h2 + c; c = g2 >> 26; g2 &= 0x3ffffffu;
+    g3 = h3 + c; c = g3 >> 26; g3 &= 0x3ffffffu;
+    g4 = h4 + c - (1u << 26);
+    mask = (g4 >> 31) - 1u;
+    g0 &= mask; g1 &= mask; g2 &= mask; g3 &= mask; g4 &= mask;
+    mask = ~mask;
+    h0 = (h0 & mask) | g0; h1 = (h1 & mask) | g1; h2 = (h2 & mask) | g2; h3 = (h3 & mask) | g3; h4 = (h4 & mask) | g4;
+    h0 = (h0 | (h1 << 26)) & 0xffffffffu;
+    h1 = ((h1 >> 6) | (h2 << 20)) & 0xffffffffu;
+    h2 = ((h2 >> 12) | (h3 << 14)) & 0xffffffffu;
+    h3 = ((h3 >> 18) | (h4 << 8)) & 0xffffffffu;
+    f = (uint64_t)h0 + st->pad[0]; h0 = (uint32_t)f;
+    f = (uint64_t)h1 + st->pad[1] + (f >> 32); h1 = (uint32_t)f;
+    f = (uint64_t)h2 + st->pad[2] + (f >> 32); h2 = (uint32_t)f;
+    f = (uint64_t)h3 + st->pad[3] + (f >> 32); h3 = (uint32_t)f;
+    nv_le32_write(mac + 0, h0);
+    nv_le32_write(mac + 4, h1);
+    nv_le32_write(mac + 8, h2);
+    nv_le32_write(mac + 12, h3);
+    nv_memzero(st, sizeof(*st));
+}
+
+static void nv_aead_compute_tag(const unsigned char key[32], const unsigned char nonce[12],
+                                const unsigned char *aad, size_t aadLen,
+                                const unsigned char *ct, size_t ctLen, unsigned char tag[16]) {
+    unsigned char otk[64];
+    unsigned char lens[16];
+    NvPoly1305 poly;
+    nv_chacha20_block(key, 0u, nonce, otk);
+    nv_poly1305_init(&poly, otk);
+    if (aadLen > 0) {
+        nv_poly1305_update(&poly, aad, aadLen);
+        nv_poly1305_pad16(&poly, aadLen);
+    }
+    if (ctLen > 0) {
+        nv_poly1305_update(&poly, ct, ctLen);
+        nv_poly1305_pad16(&poly, ctLen);
+    }
+    nv_le32_write(lens + 0, (uint32_t)(aadLen & 0xffffffffu));
+    nv_le32_write(lens + 4, (uint32_t)((uint64_t)aadLen >> 32));
+    nv_le32_write(lens + 8, (uint32_t)(ctLen & 0xffffffffu));
+    nv_le32_write(lens + 12, (uint32_t)((uint64_t)ctLen >> 32));
+    nv_poly1305_update(&poly, lens, 16);
+    nv_poly1305_finish(&poly, tag);
+    nv_memzero(otk, sizeof(otk));
+}
+
+static nv nv_crypto_aead_encrypt(nv keyVal, nv nonceVal, nv ptVal, nv aadVal) {
+    int klen, nlen, ptlen, aadlen;
+    const unsigned char *key = (const unsigned char *)nv_bin(keyVal, &klen);
+    const unsigned char *nonce = (const unsigned char *)nv_bin(nonceVal, &nlen);
+    const unsigned char *pt = (const unsigned char *)nv_bin(ptVal, &ptlen);
+    const unsigned char *aad = (const unsigned char *)nv_bin(aadVal, &aadlen);
+    char *outBuf;
+    nv res;
+    if (klen != 32) {
+        nv_error("crypto.aeadEncrypt: key must be 32 bytes (got %d)", klen);
+    }
+    if (nlen != 12) {
+        nv_error("crypto.aeadEncrypt: nonce must be 12 bytes (got %d)", nlen);
+    }
+    nv_check_text_length((size_t)ptlen + 16);
+    res = nv_str_alloc_fused(ptlen + 16, &outBuf);
+    if (ptlen > 0) {
+        nv_chacha20_xor(key, 1u, nonce, pt, (size_t)ptlen, (unsigned char *)outBuf);
+    }
+    nv_aead_compute_tag(key, nonce, aad, (size_t)aadlen, (const unsigned char *)outBuf, (size_t)ptlen,
+                        (unsigned char *)(outBuf + ptlen));
+    return res;
+}
+
+static nv nv_crypto_aead_decrypt(nv keyVal, nv nonceVal, nv sealedVal, nv aadVal) {
+    int klen, nlen, slen, aadlen;
+    const unsigned char *key = (const unsigned char *)nv_bin(keyVal, &klen);
+    const unsigned char *nonce = (const unsigned char *)nv_bin(nonceVal, &nlen);
+    const unsigned char *sealed = (const unsigned char *)nv_bin(sealedVal, &slen);
+    const unsigned char *aad = (const unsigned char *)nv_bin(aadVal, &aadlen);
+    unsigned char expectedTag[16];
+    volatile unsigned char diff = 0;
+    int i, ptlen;
+    char *outBuf;
+    nv res;
+    if (klen != 32) {
+        nv_error("crypto.aeadDecrypt: key must be 32 bytes (got %d)", klen);
+    }
+    if (nlen != 12) {
+        nv_error("crypto.aeadDecrypt: nonce must be 12 bytes (got %d)", nlen);
+    }
+    if (slen < 16) {
+        return nv_nil;
+    }
+    ptlen = slen - 16;
+    nv_aead_compute_tag(key, nonce, aad, (size_t)aadlen, sealed, (size_t)ptlen, expectedTag);
+    for (i = 0; i < 16; i++) {
+        diff = (unsigned char)(diff | (unsigned char)(expectedTag[i] ^ sealed[ptlen + i]));
+    }
+    nv_memzero(expectedTag, sizeof(expectedTag));
+    if (diff != 0) {
+        return nv_nil;
+    }
+    if (ptlen == 0) {
+        return &nv_empty_str_val;
+    }
+    res = nv_str_alloc_fused(ptlen, &outBuf);
+    nv_chacha20_xor(key, 1u, nonce, sealed, (size_t)ptlen, (unsigned char *)outBuf);
+    return res;
 }
 
 #endif /* NV_CRYPTO_H */

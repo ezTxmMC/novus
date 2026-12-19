@@ -20,9 +20,10 @@ private final UPGRADE_HELP_LINES = [
     "  --from-source     clone and build novus-lsp from git source",
     "  --ref <branch>    git branch or tag to use with --from-source (default: master)",
     "  --dir <path>      target bin directory (default: directory of current novus-lsp)",
-    "  --repo <o/r>      GitHub repository (default: ezTxmMC/novus)",
-    "  --force           reinstall even if already on the requested version",
-    "  -h, --help        show this help"
+    "  --repo <o/r>        GitHub repository (default: ezTxmMC/novus)",
+    "  --require-checksum  abort if release has no SHA256SUMS entry",
+    "  --force             reinstall even if already on the requested version",
+    "  -h, --help          show this help"
 ]
 
 method upgradeIsCommand(array<string> arguments): bool {
@@ -58,7 +59,8 @@ method upgradeRunCommand(array<string> arguments): integer {
     if (options["fromSource"] == "1") {
         return upgradeFromSource(repo, options["ref"], installDir)
     }
-    return upgradeFromRelease(repo, options["version"], installDir, options["force"] == "1")
+    var requireChecksum = options["requireChecksum"] == "1" || environmentValue("NOVUS_REQUIRE_CHECKSUM", "") == "1"
+    return upgradeFromRelease(repo, options["version"], installDir, options["force"] == "1", requireChecksum)
 }
 
 method upgradePrintUsage() {
@@ -66,7 +68,7 @@ method upgradePrintUsage() {
 }
 
 method upgradeParseArgs(array<string> arguments): map<string, string> {
-    var options = {"check": "0", "fromSource": "0", "force": "0", "help": "0", "version": "", "ref": "", "dir": "", "repo": ""}
+    var options = {"check": "0", "fromSource": "0", "force": "0", "requireChecksum": "0", "help": "0", "version": "", "ref": "", "dir": "", "repo": ""}
     var i = 1
     while (i < arguments.length()) {
         var arg = arguments[i]
@@ -99,6 +101,10 @@ method upgradeApplyOption(map<string, string> options, array<string> arguments, 
         options["force"] = "1"
         return 1
     }
+    if (arg == "--require-checksum") {
+        options["requireChecksum"] = "1"
+        return 1
+    }
     if ((arg == "--version" || arg == "--ref" || arg == "--dir" || arg == "--repo") && index + 1 < arguments.length()) {
         options[arg.substring(2, arg.length())] = arguments[index + 1]
         return 2
@@ -125,7 +131,7 @@ method upgradeCheckRelease(string repo): integer {
     return 0
 }
 
-method upgradeFromRelease(string repo, string requestedTag, string installDir, bool force): integer {
+method upgradeFromRelease(string repo, string requestedTag, string installDir, bool force, bool requireChecksum): integer {
     var target = upgradeTargetTriple()
     if (target == "") {
         stderrWriteLine("novus-lsp upgrade: no prebuilt binaries for " + operatingSystem() + "/" + os.arch() + " - run 'novus-lsp upgrade --from-source'")
@@ -148,20 +154,25 @@ method upgradeFromRelease(string repo, string requestedTag, string installDir, b
         stderrWriteLine("novus-lsp upgrade: failed to create temporary directory")
         return 1
     }
-    var exitCode = upgradeDownloadAndInstall(repo, tag, target, workDir, installDir)
+    var exitCode = upgradeDownloadAndInstall(repo, tag, target, workDir, installDir, requireChecksum)
     removeTree(workDir)
     return exitCode
 }
 
-method upgradeDownloadAndInstall(string repo, string tag, string target, string workDir, string installDir): integer {
+method upgradeDownloadAndInstall(string repo, string tag, string target, string workDir, string installDir, bool requireChecksum): integer {
     var ext = upgradeExecutableSuffix()
     var binaryName = "novus-lsp" + ext
-    var assetUrl = "https://github.com/" + repo + "/releases/download/" + tag + "/novus-lsp-" + target
+    var baseUrl = "https://github.com/" + repo + "/releases/download/" + tag
+    var assetName = "novus-lsp-" + target
+    var assetUrl = baseUrl + "/" + assetName
     var stagedBinary = path.join(workDir, binaryName)
     stdoutWriteText("downloading novus-lsp " + tag + " (" + target + ")...\n")
     if (http.download(assetUrl, stagedBinary) == false) {
         stderrWriteLine("novus-lsp upgrade: download failed (" + assetUrl + ")")
         stderrWriteLine("  hint: run 'novus-lsp upgrade --from-source' to build from source")
+        return 1
+    }
+    if (upgradeVerifyChecksum(baseUrl, assetName, stagedBinary, requireChecksum) == false) {
         return 1
     }
     if (operatingSystem() != "windows") {

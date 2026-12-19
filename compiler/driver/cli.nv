@@ -33,6 +33,7 @@ method printUsage() {
     println "  novusc update [module]             update project dependencies (alias for deps update)"
     println "  novusc upgrade [options] [tag]     upgrade novusc + novus-lsp (--check, --from-source)"
     println "  novusc cache [dir | clear]         the cache of compiled programs"
+    println "  novusc doctor [--json]             check compilers, LSP, SIMD, cache and project health"
     println "  novusc version"
     println ""
     println "Without a file the commands use the project.nv of the current directory."
@@ -117,8 +118,72 @@ method optionsFrom(array<string> arguments, integer from): map<string, string> {
             i = i + 1
             continue
         }
-        eprintln "novusc: unknown option '${a}'"
+        var hint = suggestOption(a)
+        if (hint != "") {
+            eprintln "novusc: unknown option '${a}' (did you mean '${hint}'?)"
+        } else {
+            eprintln "novusc: unknown option '${a}'"
+        }
         exit(1)
     }
     return options
+}
+
+method editDistance(string left, string right): integer {
+    var m = left.length()
+    var n = right.length()
+    if (m == 0) { return n }
+    if (n == 0) { return m }
+    var prev = []
+    var j = 0
+    while (j <= n) { prev.append(j); j = j + 1 }
+    var i = 1
+    while (i <= m) {
+        var cur = [i]
+        var lc = left.charAt(i - 1)
+        j = 1
+        while (j <= n) {
+            var cost = 1
+            if (lc == right.charAt(j - 1)) { cost = 0 }
+            var best = prev[j] + 1
+            if (cur[j - 1] + 1 < best) { best = cur[j - 1] + 1 }
+            if (prev[j - 1] + cost < best) { best = prev[j - 1] + cost }
+            cur.append(best)
+            j = j + 1
+        }
+        prev = cur
+        i = i + 1
+    }
+    return prev[n]
+}
+
+method suggestClosest(string input, array<string> candidates): string {
+    var best = ""
+    var bestDist = 3
+    var lower = input.toLower()
+    for (cand in candidates) {
+        var dist = editDistance(lower, cand.toLower())
+        if (dist < bestDist) {
+            bestDist = dist
+            best = cand
+        }
+    }
+    return best
+}
+
+method suggestCommand(string input): string {
+    return suggestClosest(input, [
+        "run", "build", "lib", "bundle", "export", "convert", "emit", "check",
+        "fmt", "lint", "test", "watch", "nvh", "init", "deps", "update",
+        "upgrade", "cache", "doctor", "eval", "version", "help"
+    ])
+}
+
+method suggestOption(string input): string {
+    return suggestClosest(input, [
+        "-o", "-j", "--jobs", "--cc", "--cpp", "--cflags", "--ldflags",
+        "-I", "-L", "-l", "--target", "--keep-c", "--no-runtime", "--cache",
+        "--offline", "--window", "--app", "--serve", "--title", "--width",
+        "--height", "--icon", "--devtools", "--fallback", "--quiet", "-q", "--lib"
+    ])
 }

@@ -28,7 +28,8 @@ options:
   --from-source     clone and build novus-lsp from git source
   --ref <branch>    git branch or tag to use with --from-source (default: master)
   --dir <path>      target bin directory (default: directory of current novus-lsp)
-  --repo <o/r>      GitHub repository (default: ezTxmMC/novus)
-  --force           reinstall even if already on the requested version
-  -h, --help        show this help
+  --repo <o/r>        GitHub repository (default: ezTxmMC/novus)
+  --require-checksum  abort if release has no SHA256SUMS entry
+  --force             reinstall even if already on the requested version
+  -h, --help          show this help
 upgrade help exit code: 0

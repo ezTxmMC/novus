@@ -2,6 +2,7 @@ package driver
 
 import os
 import path
+import time
 
 // Placing and running the compiled program.
 
@@ -75,10 +76,21 @@ method watchFingerprint(string source): string {
     return parts.join("|")
 }
 
-// novusc watch <file.nv|.nvh> [args...]: re-runs on file modifications.
+// novusc watch [--clear] <file.nv|.nvh> [args...]: re-runs on file modifications.
 method watchCommand(array<string> arguments): integer {
-    var source = sourceFor(arguments)
-    var argStart = optionStart(arguments)
+    var clearScreen = false
+    var filtered = [arguments[0]]
+    var i = 1
+    while (i < arguments.length()) {
+        if (arguments[i] == "--clear" && filtered.length() == 1) {
+            clearScreen = true
+        } else {
+            filtered.append(arguments[i])
+        }
+        i = i + 1
+    }
+    var source = sourceFor(filtered)
+    var argStart = optionStart(filtered)
     if (fileExists(source) == false) {
         eprintln "novusc: cannot open '${source}'"
         return 1
@@ -86,13 +98,19 @@ method watchCommand(array<string> arguments): integer {
     var opts = {"--no-exec": "true"}
     var stamp = ""
     while (true) {
+        if (fileExists(source) == false) {
+            os.sleep(100)
+            continue
+        }
         var nextStamp = watchFingerprint(source)
         if (nextStamp != stamp) {
             if (stamp != "") {
-                println "--- change detected, re-running ${source} ---"
+                if (clearScreen) { print chr(27) + "[2J" + chr(27) + "[H" }
+                var clock = time.format(time.now(), "%H:%M:%S")
+                println "[${clock}] change detected -> re-running ${source}"
             }
             stamp = nextStamp
-            runCommandWithOptions(source, arguments, argStart, opts)
+            runCommandWithOptions(source, filtered, argStart, opts)
         }
         os.sleep(250)
     }

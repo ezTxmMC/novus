@@ -1108,6 +1108,7 @@ define class NvhConn {
     private bool live: get, set
     private bool closing: get, set
     private string vid: get, set
+    private integer lastActive: get, set
 }
 
 // Serves the pages, files and views until the program is stopped.
@@ -1209,7 +1210,7 @@ method drainServerBridge(map<string, object> conns) {
         var frame = "data: " + json.stringify({"bridge": m}) + "\n\n"
         for (key in conns) {
             if (conns[key].live()) {
-                conns[key].output(conns[key].output() + frame)
+                queueOutput(conns[key], frame)
             }
         }
     }
@@ -1224,14 +1225,38 @@ method nowMs(): integer {
 }
 
 method acceptAll(integer server, map<string, object> conns): integer {
+    var now = os.time()
     while (true) {
         var s = net.accept(server)
         if (s < 0) {
             return 0
         }
-        conns["" + s] = NvhConn{fd=s, input="", output="", live=false, closing=false, vid=""}
+        if (conns.length() >= MAX_CONNS) {
+            net.close(s)
+            continue
+        }
+        conns["" + s] = NvhConn{fd=s, input="", output="", live=false, closing=false, vid="", lastActive=now}
     }
     return 0
+}
+
+method isAsciiDigits(string text): bool {
+    if (text == "") { return false }
+    var i = 0
+    while (i < text.length()) {
+        var code = ord(text.charAt(i))
+        if (code < 48 || code > 57) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+method queueOutput(NvhConn conn, string chunk) {
+    if (bytes.size(conn.output()) + bytes.size(chunk) > MAX_OUTPUT_BYTES) {
+        conn.closing(true)
+        return
+    }
+    conn.output(bytes.join([conn.output(), chunk]))
 }
 
 method readFrom(NvhConn conn, map<string, object> conns): integer {
@@ -1242,6 +1267,7 @@ method readFrom(NvhConn conn, map<string, object> conns): integer {
         }
         return 0
     }
+    conn.lastActive(os.time())
     if (conn.live()) {
         return 0
     }
@@ -1272,7 +1298,7 @@ method readFrom(NvhConn conn, map<string, object> conns): integer {
     var length = 0
     if (headers.has("content-length")) {
         var rawLen = headers["content-length"]
-        if (rawLen == "" || rawLen.startsWith("-")) {
+        if (isAsciiDigits(rawLen) == false || rawLen.length() > 12) {
             respond(conn, "GET", 400, "text/plain", "invalid content-length")
             return 0
         }
@@ -1296,6 +1322,11 @@ method readFrom(NvhConn conn, map<string, object> conns): integer {
 }
 
 private final MAX_BODY_BYTES = 16777216
+private final MAX_OUTPUT_BYTES = 16777216
+private final MAX_STATIC_BYTES = 67108864
+private final MAX_CONNS = 1024
+private final MAX_VIEWS = 4096
+private final IDLE_CONN_SECONDS = 30
 private final HTTP_OK = 200
 private final HTTP_NOT_FOUND = 404
 private final HTTP_NOT_ALLOWED = 405
@@ -1304,8 +1335,9 @@ private final HTML_TYPE = "text/html; charset=utf-8"
 
 private final HTTP_REASONS = {
     200: "OK", 204: "No Content", 400: "Bad Request", 403: "Forbidden",
-    404: "Not Found", 405: "Method Not Allowed", 413: "Payload Too Large",
-    431: "Request Header Fields Too Large", 500: "Internal Server Error"
+    404: "Not Found", 405: "Method Not Allowed", 408: "Request Timeout",
+    413: "Payload Too Large", 431: "Request Header Fields Too Large",
+    500: "Internal Server Error", 503: "Service Unavailable"
 }
 
 private final MIME_TYPES = {
@@ -1394,6 +1426,19 @@ method serveMounted(NvhConn conn, string verb, string target, string where): boo
 
 // A new view of the page `route`, rendered once, or a 500 when that fails.
 method servePage(NvhConn conn, string verb, string target, NvhComponent route, map<string, string> params) {
+    if (views.length() >= MAX_VIEWS) {
+        var now = os.time()
+        var expired = []
+        for (vid in views) {
+            if (views[vid].nvExpired(now)) { expired.append(vid) }
+        }
+        for (vid in expired) { views.remove(vid) }
+        if (views.length() >= MAX_VIEWS) {
+            logRequest(verb, target, 503)
+            respond(conn, verb, 503, "text/plain", "server busy: too many active views")
+            return
+        }
+    }
     var view = NvhView()
     view.nvStart(newViewId(), route.nvNew())
     var root = view.nvRoot()
@@ -1419,7 +1464,14 @@ method logRequest(string verb, string target, integer status) {
 }
 
 method respond(NvhConn conn, string verb, integer status, string kind, string body) {
-    var head = "HTTP/1.1 " + status + " " + reason(status) + "\r\nContent-Type: " + kind + "\r\nContent-Length: " + bytes.size(body) + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+    var head = "HTTP/1.1 " + status + " " + reason(status) +
+        "\r\nContent-Type: " + kind +
+        "\r\nContent-Length: " + bytes.size(body) +
+        "\r\nCache-Control: no-store" +
+        "\r\nX-Content-Type-Options: nosniff" +
+        "\r\nX-Frame-Options: SAMEORIGIN" +
+        "\r\nReferrer-Policy: same-origin" +
+        "\r\nConnection: close\r\n\r\n"
     if (verb == "HEAD") {
         conn.output(bytes.join([conn.output(), head]))
         conn.closing(true)
@@ -1483,14 +1535,14 @@ method startLive(NvhConn conn, map<string, string> params, map<string, object> c
     view.nvSetSocket(conn.fd())
     conn.live(true)
     conn.vid(view.nvId())
-    conn.output(conn.output() + "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: keep-alive\r\n\r\n: live\n\n")
+    conn.output(conn.output() + "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: keep-alive\r\n\r\n: live\n\n")
     push(conn, view.nvRefresh())
     return 0
 }
 
 method push(NvhConn conn, map<string, object> update): integer {
     if (update["p"].length() > 0 || update["s"].length() > 0 || update.has("go") || update.has("error")) {
-        conn.output(conn.output() + "data: " + json.stringify(update) + "\n\n")
+        queueOutput(conn, "data: " + json.stringify(update) + "\n\n")
     }
     return 0
 }
@@ -1566,13 +1618,21 @@ method sweep(integer now, map<string, object> conns): integer {
     for (vid in expired) {
         views.remove(vid)
     }
+    var idleKeys = []
     for (key in conns) {
         var c = conns[key]
         if (c.live()) {
-            c.output(c.output() + ": ping\n\n")
+            queueOutput(c, ": ping\n\n")
             if (views.has(c.vid())) {
                 views[c.vid()].nvTouch()
             }
+        } else if (now - c.lastActive() >= IDLE_CONN_SECONDS) {
+            idleKeys.append(key)
+        }
+    }
+    for (key in idleKeys) {
+        if (conns.has(key)) {
+            drop(conns[key], conns)
         }
     }
     return 0
@@ -1606,6 +1666,10 @@ method serveFile(NvhConn conn, string verb, string rel, string dir): bool {
     }
     if (fileReal != rootReal && fileReal.startsWith(prefix) == false) {
         return false
+    }
+    if (os.fileSize(fileReal) > MAX_STATIC_BYTES) {
+        respond(conn, verb, 413, "text/plain", "file too large")
+        return true
     }
     respond(conn, verb, 200, mimeType(fileReal), os.readFile(fileReal))
     return true

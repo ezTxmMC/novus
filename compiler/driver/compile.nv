@@ -32,17 +32,19 @@ method cCompiler(map<string, string> options): string {
         var zig = env("NOVUS_ZIG")
         if (zig == "") {
             zig = "zig"
+        } else {
+            zig = validateNativeFlag("NOVUS_ZIG", zig)
         }
         if (options.has("--cc")) {
-            zig = options["--cc"]
+            zig = validateNativeFlag("--cc", options["--cc"])
         }
-        return zig + " cc -target " + options["--target"]
+        return zig + " cc -target " + validateNativeFlag("--target", options["--target"])
     }
     if (options.has("--cc")) {
-        return options["--cc"]
+        return validateNativeFlag("--cc", options["--cc"])
     }
     if (env("NOVUS_CC") != "") {
-        return env("NOVUS_CC")
+        return validateNativeFlag("NOVUS_CC", env("NOVUS_CC"))
     }
     if (platform() == "windows") {
         return "gcc"

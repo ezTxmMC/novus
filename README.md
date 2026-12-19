@@ -133,10 +133,11 @@ novusc lint [paths...]             run Pureline & semantic lints via novus-lsp
 novusc test [options] [paths...]   discover and run *_test.nv / test_*.nv tests (-k, -v, -j, --list, --json)
 novusc watch [file.nv] [args...]   re-run automatically on file changes
 novusc update [module]             re-fetch all (or one) project.nv dependencies
-novusc upgrade [options] [tag]     self-update novusc (and novus-lsp)
+novusc upgrade [options] [tag]     self-update novusc (and novus-lsp) with SHA256SUMS verification
 novusc deps [add|update]           inspect, add or update dependencies
 novusc nvh <file.nvh>              the Novus code a .nvh component compiles to
 novusc cache [dir | clear]         the cache of compiled programs
+novusc doctor [--json]             check compilers, LSP, cache, deps and project health
 novusc version
 ```
 
@@ -782,7 +783,7 @@ implemented by the C runtime, everything else is plain Novus you can read.
 | [json](std/json.nv) | `stringify`, `pretty`, `parse`, `tryParse` (null instead of aborting), `parseOr`, `isValid` (strict), `load`, `save` (2-arg or 3-arg); surrogate pairs decode to real UTF-8, nesting is limited to 256 levels, the writer always emits valid JSON (ill-formed UTF-8 becomes U+FFFD, NaN/Infinity become `null`) |
 | [http](std/http.nv) | `get`/`post`/`put`/`delete`, `request` -> `{status, ok, body, headers, error}`, `download`, `getJson`, `postJson` (driven by `curl`, https included) |
 | [url](std/url.nv) | RFC 3986 URL `parse`, `format`, `resolve`, `normalizePath`, `encode`/`encodeComponent`, `decode`/`decodeQuery`, `parseQuery`, `buildQuery` |
-| [net](std/net.nv) | TCP sockets (`connect`, `listen`, `accept`, `read`, `write`, `close`, `setTimeout`) with `SOCK_CLOEXEC` |
+| [net](std/net.nv) | TCP sockets (`connect`, `connectTimeout`, `listen`, `accept`, `recv`, `send`, `poll`, `peer`, `close`) with `SOCK_CLOEXEC` and IPv4/IPv6 peer formatting |
 | [strings](std/strings.nv) | `repeat`, `padLeft`/`padRight`, `reverse`, `lines`, `words`, `count`, `lastIndexOf`, `capitalize`, `isDigit`/`isAlpha`/`isSpace`/`isNumeric`, `chars`, `stripPrefix`/`stripSuffix`, `truncate`, `compare` |
 | [arrays](std/arrays.nv) | `sort`/`sortDesc`, `reverse`, `unique` (linear for arrays of strings or of numbers - NaN is always kept and costs nothing extra - pairwise like `contains` for other mixes), `range`, `slice`, `concat`, `sum`/`min`/`max`, `first`/`last`, `countOf`, `copy`, `chunk` |
 | [maps](std/maps.nv) | `merge`, `fromPairs`, `invert`, `copy`, `entries`, `countValues` |
@@ -793,7 +794,7 @@ implemented by the C runtime, everything else is plain Novus you can read.
 | [log](std/log.nv) | `debug`/`info`/`warn`/`error` to stderr with levels and timestamps |
 | [cli](std/cli.nv) | `parse(args)` -> positional arguments and `--options`, `option`, `flag`, `argument` |
 | [base64](std/base64.nv) | `encode`, `decode` |
-| [crypto](std/crypto.nv) | `sha256`, `sha512`, `hmacSha256`, `hkdfSha256`, `timingSafeEqual`, `sha1`, `md5`, `uuid3`, `uuid4`, `randomBytes`, `aesCfb8Encrypt`/`aesCfb8Decrypt`, `rsaVerifyPkcs1Sha256` |
+| [crypto](std/crypto.nv) | `sha256`, `sha512`, `hmacSha256`, `hmacSha512`, `hkdfSha256`, `pbkdf2Sha256`, `aeadEncrypt`/`aeadDecrypt` (RFC 8439 ChaCha20-Poly1305), `timingSafeEqual`, `sha1`, `md5`, `uuid3`, `uuid4`, `random`, `cipher`/`update`/`release` (AES-128 CFB-8), `rsaGenerate`/`rsaEncrypt`/`rsaDecrypt` |
 | [hash](std/hash.nv) | `fnv1a`, `crc32`, `bucket`, `hex` |
 | [zlib](std/zlib.nv) | `compress`/`decompress`, `deflate`/`inflate`, `adler32`, `failed`/`clearError` |
 | [bytes](std/bytes.nv) | NUL-safe binary buffer reads/writes (`u8`..`i64`, `f32`/`f64`, `varInt`/`varLong`, `slice`, `join`, `hex`/`fromHex`) |

@@ -79,7 +79,17 @@ static void nv_net_nonblocking(nv_sock s) {
     ioctlsocket(s, FIONBIO, &on);
 #else
     int flags = fcntl(s, F_GETFL, 0);
-    fcntl(s, F_SETFL, flags | O_NONBLOCK);
+    if (flags >= 0) {
+        fcntl(s, F_SETFL, flags | O_NONBLOCK);
+    }
+#ifdef FD_CLOEXEC
+    {
+        int fdFlags = fcntl(s, F_GETFD, 0);
+        if (fdFlags >= 0) {
+            fcntl(s, F_SETFD, fdFlags | FD_CLOEXEC);
+        }
+    }
+#endif
 #endif
 }
 
@@ -226,10 +236,12 @@ static nv nv_net_accept(nv server) {
     return nv_int((long long)c);
 }
 
-static nv nv_net_connect(nv host, nv port) {
+static nv nv_net_connect_timeout(nv host, nv port, nv timeoutVal) {
     struct addrinfo *info;
     nv_sock s;
     int on = 1;
+    int rc;
+    long long timeoutMs = nv_as_int(timeoutVal);
     nv_net_start();
     nv_net_last = NV_NET_OK;
     info = nv_net_resolve(nv_cstr(host), (int)nv_as_int(port), 0);
@@ -242,29 +254,90 @@ static nv nv_net_connect(nv host, nv port) {
     s = socket(info->ai_family, info->ai_socktype | SOCK_CLOEXEC, info->ai_protocol);
 #else
     s = socket(info->ai_family, info->ai_socktype, info->ai_protocol);
-#if !defined(_WIN32) && defined(FD_CLOEXEC)
-    if (s != NV_BADSOCK) {
-        int fl = fcntl(s, F_GETFD, 0);
-        if (fl >= 0) { fcntl(s, F_SETFD, fl | FD_CLOEXEC); }
-    }
-#endif
 #endif
     if (s == NV_BADSOCK) {
         nv_net_fail("socket");
         freeaddrinfo(info);
         return nv_int(-1);
     }
-    if (connect(s, info->ai_addr, (int)info->ai_addrlen) != 0) {
-        nv_net_fail("connect");
-        nv_net_shutclose(s);
-        freeaddrinfo(info);
-        return nv_int(-1);
+    nv_net_nonblocking(s);
+    rc = connect(s, info->ai_addr, (int)info->ai_addrlen);
+    if (rc != 0) {
+#ifdef _WIN32
+        int err = WSAGetLastError();
+        int inProg = (err == WSAEWOULDBLOCK || err == WSAEINPROGRESS);
+#else
+        int inProg = (errno == EINPROGRESS || errno == EINTR);
+#endif
+        if (!inProg) {
+            nv_net_fail("connect");
+            nv_net_shutclose(s);
+            freeaddrinfo(info);
+            return nv_int(-1);
+        }
+        {
+#ifdef _WIN32
+            WSAPOLLFD pfd;
+            int waitRes;
+            pfd.fd = s; pfd.events = POLLOUT; pfd.revents = 0;
+            waitRes = WSAPoll(&pfd, 1, (INT)(timeoutMs < 0 ? -1 : (timeoutMs > INT_MAX ? INT_MAX : timeoutMs)));
+#else
+            struct pollfd pfd;
+            int waitRes;
+            long long deadline = timeoutMs < 0 ? 0 : nv_now_ms() + timeoutMs;
+            pfd.fd = s; pfd.events = POLLOUT; pfd.revents = 0;
+            for (;;) {
+                int ms = timeoutMs < 0 ? -1 : (timeoutMs > INT_MAX ? INT_MAX : (int)timeoutMs);
+                waitRes = poll(&pfd, 1, ms);
+                if (waitRes >= 0 || errno != EINTR) { break; }
+                if (timeoutMs >= 0) {
+                    long long left = deadline - nv_now_ms();
+                    timeoutMs = left < 0 ? 0 : left;
+                }
+            }
+#endif
+            if (waitRes == 0) {
+                nv_net_last = NV_NET_ERROR;
+                snprintf(nv_net_message, sizeof(nv_net_message), "connect: timed out");
+                nv_net_shutclose(s);
+                freeaddrinfo(info);
+                return nv_int(-1);
+            }
+            if (waitRes < 0) {
+                nv_net_fail("connect");
+                nv_net_shutclose(s);
+                freeaddrinfo(info);
+                return nv_int(-1);
+            }
+            {
+                int soErr = 0;
+#ifdef _WIN32
+                int slen = (int)sizeof(soErr);
+#else
+                socklen_t slen = (socklen_t)sizeof(soErr);
+#endif
+                if (getsockopt(s, SOL_SOCKET, SO_ERROR, (char *)&soErr, &slen) != 0 || soErr != 0) {
+                    nv_net_last = NV_NET_ERROR;
+#ifdef _WIN32
+                    snprintf(nv_net_message, sizeof(nv_net_message), "connect: winsock error %d", soErr);
+#else
+                    snprintf(nv_net_message, sizeof(nv_net_message), "connect: %s", strerror(soErr ? soErr : errno));
+#endif
+                    nv_net_shutclose(s);
+                    freeaddrinfo(info);
+                    return nv_int(-1);
+                }
+            }
+        }
     }
     freeaddrinfo(info);
-    nv_net_nonblocking(s);
     nv_net_nosigpipe(s);
     setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&on, sizeof(on));
     return nv_int((long long)s);
+}
+
+static nv nv_net_connect(nv host, nv port) {
+    return nv_net_connect_timeout(host, port, nv_int(30000));
 }
 
 /* Up to `max` bytes. "" with status AGAIN means nothing was ready, "" with
@@ -278,6 +351,11 @@ static nv nv_net_recv(nv sock, nv max) {
     int onHeap = 0;
     long long got;
     nv_net_last = NV_NET_OK;
+    if ((long long)s < 0) {
+        nv_net_last = NV_NET_ERROR;
+        snprintf(nv_net_message, sizeof(nv_net_message), "recv: invalid socket");
+        return &nv_empty_str_val;
+    }
     if (want <= 0) {
         return &nv_empty_str_val;
     }
@@ -290,7 +368,13 @@ static nv nv_net_recv(nv sock, nv max) {
         buf = (char *)nv_alloc_atomic((size_t)want + 1);
         onHeap = 1;
     }
-    got = (long long)recv(s, buf, (int)want, 0);
+    do {
+        got = (long long)recv(s, buf, (int)want, 0);
+    } while (got < 0
+#ifndef _WIN32
+             && errno == EINTR
+#endif
+    );
     if (got == 0) {
         if (onHeap) {
             nv_gc_free_large(buf);
@@ -328,14 +412,25 @@ static nv nv_net_send(nv sock, nv data) {
     const char *bytes = nv_bin(data, &len);
     long long sent;
     nv_net_last = NV_NET_OK;
+    if ((long long)s < 0) {
+        nv_net_last = NV_NET_ERROR;
+        snprintf(nv_net_message, sizeof(nv_net_message), "send: invalid socket");
+        return nv_int(0);
+    }
     if (len == 0) {
         return nv_int(0);
     }
+    do {
 #ifdef MSG_NOSIGNAL
-    sent = (long long)send(s, bytes, len, MSG_NOSIGNAL);
+        sent = (long long)send(s, bytes, len, MSG_NOSIGNAL);
 #else
-    sent = (long long)send(s, bytes, len, 0);
+        sent = (long long)send(s, bytes, len, 0);
 #endif
+    } while (sent < 0
+#ifndef _WIN32
+             && errno == EINTR
+#endif
+    );
     if (sent < 0) {
         nv_net_last = nv_net_would_block() ? NV_NET_AGAIN : NV_NET_ERROR;
         if (nv_net_last == NV_NET_ERROR) {
@@ -471,6 +566,14 @@ static nv nv_net_peer(nv sock) {
             return nv_str("");
         }
         snprintf(out, sizeof(out), "%s:%d", host, (int)ntohs(v4->sin_port));
+        return nv_str(out);
+    }
+    if (addr.ss_family == AF_INET6) {
+        struct sockaddr_in6 *v6 = (struct sockaddr_in6 *)&addr;
+        if (!inet_ntop(AF_INET6, &v6->sin6_addr, host, sizeof(host))) {
+            return nv_str("");
+        }
+        snprintf(out, sizeof(out), "[%s]:%d", host, (int)ntohs(v6->sin6_port));
         return nv_str(out);
     }
     return nv_str("");

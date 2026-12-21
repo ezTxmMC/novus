@@ -5,6 +5,7 @@ import os
 
 import ast
 import nvh
+import nvmd
 import parser
 import std
 
@@ -32,7 +33,7 @@ import std
 method moduleOf(string rel, map<string, string> modules): string {
     var best = ""
     for (key in modules) {
-        if (key.endsWith("/")) {
+        if (key.endsWith("/") || key.startsWith("project:")) {
             continue
         }
         if (rel == key || rel.startsWith(key + "/")) {
@@ -44,21 +45,35 @@ method moduleOf(string rel, map<string, string> modules): string {
     return best
 }
 
-// The source files of a folder (.nv, .nvh), sorted ([] when it is none).
+// The source files of a folder (.nv, .nvh, .nvmd), sorted ([] when it is none).
+// When both `Name.nvmd` and a stale nvmd-generated `Name.nvh` exist, the `.nvmd`
+// source wins so no duplicate component class is emitted.
 method sourceFilesIn(string dir): array<string> {
     var out = []
     if (os.isDir(dir) == false) {
         return out
     }
-    for (entry in os.listDir(dir)) {
+    var entries = os.listDir(dir)
+    var hasNvmd = {}
+    for (entry in entries) {
+        if (entry.endsWith(".nvmd") && os.isFile(joinPath(dir, entry))) {
+            hasNvmd[entry.substring(0, entry.length() - 5)] = true
+        }
+    }
+    for (entry in entries) {
         if (entry.endsWith("_test.nv") || entry.startsWith(".novusc_test_runner_")) {
             continue
         }
-        if (isSourceName(entry)) {
-            if (os.isFile(joinPath(dir, entry))) {
-                out.append(entry)
+        if (isSourceName(entry) == false || os.isFile(joinPath(dir, entry)) == false) {
+            continue
+        }
+        if (entry.endsWith(".nvh")) {
+            var stem = entry.substring(0, entry.length() - 4)
+            if (hasNvmd.has(stem) && nvmdIsGenerated(readFile(joinPath(dir, entry)))) {
+                continue
             }
         }
+        out.append(entry)
     }
     return arrays.sort(out)
 }

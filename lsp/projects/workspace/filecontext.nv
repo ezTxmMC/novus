@@ -10,7 +10,7 @@ import semantics/semantic
 import syntax/outline
 import syntax/parsing
 
-private final WORKSPACE_SOURCE_EXTENSIONS = [".nv", ".nvh"]
+private final WORKSPACE_SOURCE_EXTENSIONS = [".nv", ".nvh", ".nvmd"]
 private final WORKSPACE_NO_IMPORT_LOOKUP = "the context has no import lookup"
 
 // The kinds of files that are program sources: `fileKindOf` calls everything that is no manifest and no `.nvh` a Novus

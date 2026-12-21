@@ -1,0 +1,141 @@
+package nvmd
+
+import strings
+
+// Frontmatter (`--- ... ---`) and `<?nv ... ?>` header translation for `.nvmd`.
+// Preserves exact 1:1 line numbering and injects the `nvh-markdown/markdown` import.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+method nvmdReadHeader(array<string> lines, string file): map<string, object> {
+    var next = 0
+    var frontEnd = 0 - 1
+    var rows = []
+    if (lines.length() > 0 && lines[0].trim() == NVMD_FRONTMATTER_FENCE) {
+        frontEnd = nvmdFrontmatterEnd(lines, file)
+        rows = nvmdFrontmatterRows(lines, frontEnd, file)
+        next = frontEnd + 1
+    }
+    var headerAt = nvmdNextNonBlank(lines, next)
+    var hasHeader = headerAt < lines.length() && lines[headerAt].trim().startsWith(NVMD_HEADER_OPENER)
+    if (hasHeader == false && frontEnd >= 0) {
+        rows[frontEnd] = NVMD_MARKDOWN_IMPORT + " " + NVMD_HEADER_CLOSER
+        return {"rows": rows, "next": next, "opened": true}
+    }
+    if (hasHeader == false) {
+        return {"rows": [], "next": 0, "opened": false}
+    }
+    var headerEnd = nvmdCodeEnd(lines, headerAt, file)
+    while (next <= headerEnd) {
+        rows.append(nvmdHeaderRow(lines, next, headerAt, headerEnd, frontEnd >= 0, file))
+        next = next + 1
+    }
+    return {"rows": rows, "next": next, "opened": true}
+}
+
+method nvmdHeaderRow(array<string> lines, integer index, integer headerAt, integer headerEnd, bool framed, string file): string {
+    var line = lines[index]
+    if (index == headerAt) {
+        line = nvmdOpenerRow(line, framed)
+    }
+    if (index != headerEnd) {
+        return line
+    }
+    return nvmdCloserRow(line, index == headerAt, file, index)
+}
+
+method nvmdOpenerRow(string line, bool framed): string {
+    var at = line.indexOf(NVMD_HEADER_OPENER)
+    var rest = line.substring(at + NVMD_HEADER_OPENER.length(), line.length())
+    if (framed) {
+        return line.substring(0, at) + rest
+    }
+    return line.substring(0, at) + NVMD_HEADER_OPENER + " " + NVMD_GENERATED_MARKER + rest
+}
+
+method nvmdCloserRow(string line, bool sameLineAsOpener, string file, integer index): string {
+    var at = strings.lastIndexOf(line, NVMD_HEADER_CLOSER)
+    var before = line.substring(0, at)
+    if (sameLineAsOpener) {
+        before = before.substring(before.indexOf(NVMD_HEADER_OPENER) + NVMD_HEADER_OPENER.length(), before.length()).replace(NVMD_GENERATED_MARKER, "")
+    }
+    if (nvmdIsBlank(before) == false) {
+        nvmdFail(file, index, "write the `?>` that closes the header on a line of its own (the markdown import is added in front of it)")
+    }
+    return line.substring(0, at) + NVMD_MARKDOWN_IMPORT + " " + line.substring(at, line.length())
+}
+
+method nvmdNextNonBlank(array<string> lines, integer from): integer {
+    var index = from
+    while (index < lines.length() && nvmdIsBlank(lines[index])) {
+        index = index + 1
+    }
+    return index
+}
+
+method nvmdFrontmatterEnd(array<string> lines, string file): integer {
+    var index = 1
+    while (index < lines.length()) {
+        if (lines[index].trim() == NVMD_FRONTMATTER_FENCE) {
+            return index
+        }
+        index = index + 1
+    }
+    nvmdFail(file, 0, "unclosed frontmatter (missing ---)")
+    return 0
+}
+
+method nvmdFrontmatterRows(array<string> lines, integer end, string file): array<string> {
+    var rows = [NVMD_HEADER_OPENER + " " + NVMD_GENERATED_MARKER]
+    var index = 1
+    while (index < end) {
+        rows.append(nvmdPropRow(lines[index], file, index))
+        index = index + 1
+    }
+    rows.append("")
+    return rows
+}
+
+method nvmdPropRow(string line, string file, integer index): string {
+    if (nvmdIsBlank(line) || line.trim().startsWith("#")) {
+        return ""
+    }
+    var colon = line.indexOf(":")
+    if (colon < 0) {
+        nvmdFail(file, index, "frontmatter line '" + line.trim() + "' is not 'key: value'")
+    }
+    var key = line.substring(0, colon).trim()
+    if (nvmdIsName(key) == false) {
+        nvmdFail(file, index, "frontmatter key '" + key + "' is not a name (letters, digits and _)")
+    }
+    var raw = line.substring(colon + 1, line.length()).trim()
+    return "prop string " + key + " = " + nvmdLiteral(nvmdUnquote(raw))
+}
+
+method nvmdUnquote(string value): string {
+    if (value.length() < 2) {
+        return value
+    }
+    var first = value.charAt(0)
+    if ((first == NVMD_QUOTE || first == "'") && first == value.charAt(value.length() - 1)) {
+        return value.substring(1, value.length() - 1)
+    }
+    return value
+}
+
+method nvmdCodeEnd(array<string> lines, integer from, string file): integer {
+    var opener = lines[from].indexOf(NVMD_HEADER_OPENER) + NVMD_HEADER_OPENER.length()
+    if (lines[from].indexOf(NVMD_HEADER_CLOSER, opener) >= 0) {
+        return from
+    }
+    var index = from + 1
+    while (index < lines.length()) {
+        if (lines[index].contains(NVMD_HEADER_CLOSER)) {
+            return index
+        }
+        index = index + 1
+    }
+    nvmdFail(file, from, "unclosed <?nv (missing ?>)")
+    return from
+}

@@ -485,6 +485,8 @@ console.log('codelens targets');
 
   const nvhTargets = findCodeLensTargets('<div>Hello</div>\n', '/p/App.nvh', 'novus-html');
   check(nvhTargets.length === 1 && nvhTargets[0].kind === 'component' && nvhTargets[0].line === 0, 'nvh component gets line-0 component CodeLens');
+  const nvmdTargets = findCodeLensTargets('---\ntitle: Docs\n---\n# Hello\n', '/p/Docs.nvmd', 'nvmd');
+  check(nvmdTargets.length === 1 && nvmdTargets[0].kind === 'component' && nvmdTargets[0].line === 0, 'nvmd page gets line-0 component CodeLens');
 
   const cCharSrc = [
     'c {',

@@ -737,7 +737,14 @@ method add(integer by) {
 
 ```sh
 novusc run Counter.nvh               # serves it on http://localhost:8080
+novusc run Guide.nvmd                # compiles Markdown + Novus directly via nvh-markdown
 ```
+
+`.nvmd` pages (Markdown with optional `---` frontmatter, `<?nv ... ?>` header,
+`{expr}`, `{#if}`/`{#for}`, and `<Component>` tags) are recognized directly by
+`novusc` and `novus-lsp` and render through
+[github.com/ezTxmMC/nvh-markdown](https://github.com/ezTxmMC/nvh-markdown) — no
+manual `.nvmd -> .nvh` pre-generation step required.
 
 Templates have `{expr}`, `{@html expr}`, `{#if}`/`{:else}`/`{/if}`,
 `{#for x, i in xs}`/`{/for}`, the PHP forms `<?= expr ?>` and

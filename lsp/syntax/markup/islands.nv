@@ -43,9 +43,9 @@ define class MarkupHeader {
     }
 }
 
-// nil when the text has no header.
+// nil when the text has no header. For `.nvmd`, an optional `--- ... ---` frontmatter block may precede `<?nv`.
 method markupLocateHeader(string text): MarkupHeader {
-    var start = 0
+    var start = markupFrontmatterEndOffset(text)
     while (start < text.length() && markupIsSpace(text.charAt(start))) {
         start = start + 1
     }
@@ -73,7 +73,7 @@ method findIslands(string text): array<Island> {
 // scan follows the compiler's tokenizer: comments, `{...}` expressions, `<?= ?>` code, attributes and the text of
 // script and style elements are skipped, so a tag-like text inside them is no tag.
 method componentTagNames(string text): array<Island> {
-    var start = 0
+    var start = markupFrontmatterEndOffset(text)
     var header = markupLocateHeader(text)
     if (isSome(header)) {
         start = header.templateStart

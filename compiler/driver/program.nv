@@ -60,7 +60,7 @@ method watchCollect(string dir, integer depth, array<string> parts) {
             watchCollect(full, depth + 1, parts)
             continue
         }
-        if (entry.endsWith(".nv") || entry.endsWith(".nvh") || entry.endsWith(".h") || entry.endsWith(".hpp") || entry.endsWith(".c") || entry.endsWith(".cpp") || entry == "project.nv") {
+        if (entry.endsWith(".nv") || entry.endsWith(".nvh") || entry.endsWith(".nvmd") || entry.endsWith(".h") || entry.endsWith(".hpp") || entry.endsWith(".c") || entry.endsWith(".cpp") || entry == "project.nv") {
             parts.append(full + ":" + os.modifiedMillis(full))
         }
     }

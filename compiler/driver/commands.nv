@@ -88,17 +88,17 @@ method depsCommand(array<string> arguments): integer {
         return 0
     }
     for (key in modules) {
-        if (key.endsWith("/") == false) {
+        if (key.endsWith("/") == false && key.startsWith("project:") == false) {
             println "${key} -> ${modules[key]}"
         }
     }
     return 0
 }
 
-// novusc nvh <file.nvh>: prints the Novus source a component compiles to.
+// novusc nvh <file.nvh|.nvmd>: prints the Novus source a component compiles to.
 method nvhCommand(array<string> arguments): integer {
     if (arguments.length() < 2 || isComponentName(arguments[1]) == false) {
-        eprintln "usage: novusc nvh <file.nvh>"
+        eprintln "usage: novusc nvh <file.nvh|.nvmd>"
         return 1
     }
     var file = arguments[1]

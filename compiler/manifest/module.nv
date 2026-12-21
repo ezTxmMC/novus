@@ -14,6 +14,7 @@ import nvh
 
 // The key under which the module table carries the generated source (no import path can be this).
 final PROJECT_MODULE_KEY = "project:module"
+final OFFLINE_MODULE_KEY = "project:offline"
 
 // The Novus source of the `project` module for a manifest.
 method projectModuleSource(Manifest m): string {

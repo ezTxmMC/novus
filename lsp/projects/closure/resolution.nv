@@ -103,7 +103,7 @@ method closureComponentTarget(ClosureFile file, TextSource source, string tag): 
     var directory = manifestDirectoryOf(file.filePath)
     for (sub in CLOSURE_COMPONENT_FOLDERS) {
         var folder = closureJoin(directory, sub)
-        if (source.exists(closureJoin(folder, tag + ".nvh"))) {
+        if (source.exists(closureJoin(folder, tag + ".nvh")) || source.exists(closureJoin(folder, tag + ".nvmd"))) {
             return closureComponentImport(closurePackagePath(file.root, folder), tag)
         }
     }

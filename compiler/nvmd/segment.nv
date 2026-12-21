@@ -1,0 +1,164 @@
+package nvmd
+
+// Markdown segment emitter for `.nvmd`: dedents common whitespace, replaces
+// inline `{expr}` with `nvh-markdown` markers (skipping code spans, `\{`/`\}`
+// and `{#id}` heading anchors) and emits `{@html markdown.render(...)}` /
+// `{@html markdown.fill(markdown.render(...), [...])}` keeping exact line count.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+private final NVMD_RENDER_CALL = "markdown.render("
+private final NVMD_FILL_CALL = "markdown.fill("
+
+method nvmdFlushSegment(array<object> segment, string file, integer first, array<string> rows) {
+    if (segment.length() == 0) {
+        return
+    }
+    var texts = []
+    for (entry in segment) {
+        texts.append(entry[0])
+    }
+    if (nvmdAllBlank(texts)) {
+        for (text in texts) {
+            rows.append("")
+        }
+        return
+    }
+    var values = []
+    var escaped = []
+    var offset = nvmdCommonIndent(texts)
+    var index = 0
+    while (index < segment.length()) {
+        var text = texts[index].substring(nvmdIndentOf(texts[index], offset), texts[index].length())
+        if (segment[index][1] == false) {
+            text = nvmdReplaceInline(text, values, file, first + index)
+        }
+        escaped.append(nvmdEscape(text))
+        index = index + 1
+    }
+    nvmdSegmentRows(escaped, values, rows)
+}
+
+method nvmdSegmentRows(array<string> escaped, array<string> values, array<string> rows) {
+    var open = "{@html " + NVMD_RENDER_CALL + NVMD_QUOTE
+    var close = NVMD_QUOTE + ")}"
+    if (values.length() > 0) {
+        open = "{@html " + NVMD_FILL_CALL + NVMD_RENDER_CALL + NVMD_QUOTE
+        close = NVMD_QUOTE + "), [" + values.join(", ") + "])}"
+    }
+    var last = escaped.length() - 1
+    var index = 0
+    while (index <= last) {
+        var row = escaped[index]
+        if (index == 0) {
+            row = open + row
+        }
+        if (index == last) {
+            row = row + close
+        }
+        rows.append(row)
+        index = index + 1
+    }
+}
+
+method nvmdAllBlank(array<string> texts): bool {
+    for (text in texts) {
+        if (nvmdIsBlank(text) == false) {
+            return false
+        }
+    }
+    return true
+}
+
+method nvmdCommonIndent(array<string> texts): integer {
+    var common = 0 - 1
+    for (text in texts) {
+        if (nvmdIsBlank(text)) {
+            continue
+        }
+        var indent = nvmdIndentOf(text, text.length())
+        if (common < 0 || indent < common) {
+            common = indent
+        }
+    }
+    return common
+}
+
+method nvmdIndentOf(string text, integer limit): integer {
+    var count = 0
+    while (count < limit && count < text.length() && (text.charAt(count) == " " || text.charAt(count) == chr(9))) {
+        count = count + 1
+    }
+    return count
+}
+
+method nvmdReplaceInline(string text, array<string> values, string file, integer line): string {
+    var out = ""
+    var i = 0
+    while (i < text.length()) {
+        var ch = text.charAt(i)
+        if (ch == "`") {
+            var span = nvmdCodeSpanEnd(text, i)
+            out = out + text.substring(i, span)
+            i = span
+            continue
+        }
+        if (ch == NVMD_BACKSLASH && i + 1 < text.length() && (text.charAt(i + 1) == "{" || text.charAt(i + 1) == "}")) {
+            out = out + text.charAt(i + 1)
+            i = i + 2
+            continue
+        }
+        if (ch != "{") {
+            out = out + ch
+            i = i + 1
+            continue
+        }
+        if (nvmdIsHeadingId(text, i)) {
+            out = out + text.substring(i, text.length())
+            i = text.length()
+            continue
+        }
+        var close = nvmdCloseBrace(text, i)
+        if (close < 0) {
+            nvmdFail(file, line, "unclosed '{' (write \\{ for a literal brace)")
+        }
+        var expression = text.substring(i + 1, close - 1).trim()
+        if (expression == "") {
+            nvmdFail(file, line, "empty {} (write \\{ for a literal brace)")
+        }
+        out = out + NVMD_MARKER_OPEN + values.length() + NVMD_MARKER_CLOSE
+        values.append(expression)
+        i = close
+    }
+    return out
+}
+
+method nvmdCodeSpanEnd(string text, integer at): integer {
+    var run = 0
+    while (at + run < text.length() && text.charAt(at + run) == "`") {
+        run = run + 1
+    }
+    var close = text.indexOf(text.substring(at, at + run), at + run)
+    if (close < 0) {
+        return at + run
+    }
+    return close + run
+}
+
+method nvmdIsHeadingId(string text, integer at): bool {
+    if (text.trim().startsWith("#") == false || at + 2 >= text.length() || text.charAt(at + 1) != "#") {
+        return false
+    }
+    var close = text.indexOf("}", at)
+    if (close < 0 || nvmdIsBlank(text.substring(close + 1, text.length())) == false) {
+        return false
+    }
+    var id = text.substring(at + 2, close)
+    for (ch in id) {
+        if (ch != "-" && ch != "_" && (ch < "0" || (ch > "9" && ch < "A") || (ch > "Z" && ch < "a") || ch > "z")) {
+            return false
+        }
+    }
+    return id != ""
+}

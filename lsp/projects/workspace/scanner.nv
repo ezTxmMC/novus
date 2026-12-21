@@ -5,8 +5,8 @@ import projects/manifest
 
 private final WORKSPACE_SCAN_DEPTH = 12
 private final WORKSPACE_SCAN_FILE_LIMIT = 20000
-private final WORKSPACE_SCAN_EXTENSIONS = [".nv", ".nvh"]
-private final WORKSPACE_COMPONENT_EXTENSIONS = [".nvh"]
+private final WORKSPACE_SCAN_EXTENSIONS = [".nv", ".nvh", ".nvmd"]
+private final WORKSPACE_COMPONENT_EXTENSIONS = [".nvh", ".nvmd"]
 private final WORKSPACE_MANIFEST_NAME = "project.nv"
 private final WORKSPACE_SLASH = "/"
 

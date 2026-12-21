@@ -9,14 +9,17 @@ import syntax/parsing
 private final MARKUP_BASE_CLASS = "NvhComponent"
 private final MARKUP_UNCLOSED_MESSAGE = "unclosed <?nv (missing ?>)"
 
-// The class name of a component: the file name without `.nvh`, every byte that is no ASCII letter or digit turned
-// into `_`, and a `_` in front of a leading digit (nvhClassName of the compiler).
+// The class name of a component: the file name without `.nvh` or `.nvmd`, every byte that is no ASCII letter
+// or digit turned into `_`, and a `_` in front of a leading digit (nvhClassName of the compiler).
 method componentClassName(string filePath): string {
     var start = filePath.length()
     while (start > 0 && markupIsPathSeparator(filePath.charAt(start - 1)) == false) {
         start = start - 1
     }
     var base = filePath.substring(start, filePath.length())
+    if (base.endsWith(".nvmd")) {
+        base = base.substring(0, base.length() - 5)
+    }
     if (base.endsWith(".nvh")) {
         base = base.substring(0, base.length() - 4)
     }
@@ -76,6 +79,11 @@ define class MarkupComponentParser {
         file.decls = [componentClass]
         if (isSome(header)) {
             this.readHeader(file, header, componentClass)
+        }
+        if (markupIsNvmdPath(this.filePath)) {
+            var frontProps = markupFrontmatterProps(this.text, this.className)
+            componentClass.members = markupMergeDecls(frontProps, componentClass.members)
+            file.imports.append(markupNvmdMarkdownImport())
         }
         file.declSignature = parsingDeclSignature(file)
         return file

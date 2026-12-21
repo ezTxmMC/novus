@@ -12,7 +12,7 @@ private final LIFECYCLE_REGISTER_METHOD = "client/registerCapability"
 private final LIFECYCLE_WATCH_METHOD = "workspace/didChangeWatchedFiles"
 private final LIFECYCLE_SECTION = "novus"
 private final LIFECYCLE_WATCH_ID = "novus-watched-files"
-private final LIFECYCLE_WATCH_GLOBS = ["**/*.nv", "**/*.nvh"]
+private final LIFECYCLE_WATCH_GLOBS = ["**/*.nv", "**/*.nvh", "**/*.nvmd"]
 
 // Copies every field into the client object that the encoders hold; the object itself is never replaced.
 method lifecycleFillClient(ClientInfo target, ClientInfo source) {

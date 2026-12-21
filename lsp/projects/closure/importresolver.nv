@@ -8,6 +8,8 @@ import projects/stdlib
 import syntax/outline
 
 private final CLOSURE_WEB_IMPLICIT = "web"
+private final CLOSURE_NVMD_MODULE = "github.com/ezTxmMC/nvh-markdown"
+private final CLOSURE_NVMD_VERSION = "latest"
 
 // Resolves the imports of a project the way compiler/loader/loader.nv does: a package folder below the root, else
 // a std module; `@file` below the root; `"module/pkg/file"` through the module table. Resolution never fails
@@ -78,17 +80,34 @@ define class ImportResolver {
         if (closureIsSourceName(relative)) {
             return closureUnresolved("import @" + relative + ": leave the extension out (import @" + closureStripSourceExtension(relative) + ")")
         }
-        for (extension in [".nv", ".nvh"]) {
-            var candidate = closureJoin(scope.root, relative + extension)
-            if (this.isFile(candidate)) {
-                return closureFileOf(candidate, scope)
-            }
+        var found = this.resolveSingleFile(scope.root, relative)
+        if (found != "") {
+            return closureFileOf(found, scope)
         }
-        return closureUnresolved("import @" + relative + ": there is no " + relative + ".nv (or .nvh)")
+        return closureUnresolved("import @" + relative + ": there is no " + relative + ".nv (or .nvh/.nvmd)")
+    }
+
+    method resolveSingleFile(string root, string relative): string {
+        var nvPath = closureJoin(root, relative + ".nv")
+        if (this.isFile(nvPath)) {
+            return nvPath
+        }
+        var nvhPath = closureJoin(root, relative + ".nvh")
+        var nvmdPath = closureJoin(root, relative + ".nvmd")
+        if (this.isFile(nvhPath) && (this.isFile(nvmdPath) == false || closureIsGeneratedNvh(this.source.textOf(nvhPath)) == false)) {
+            return nvhPath
+        }
+        if (this.isFile(nvmdPath)) {
+            return nvmdPath
+        }
+        return ""
     }
 
     method lookupModule(string importPath): ClosureResolution {
         var match = this.modules.find(importPath)
+        if (isNone(match)) {
+            match = this.fallbackNvmdModule(importPath)
+        }
         if (isNone(match)) {
             return closureUnresolved(this.unknownModuleMessage(importPath))
         }
@@ -100,6 +119,26 @@ define class ImportResolver {
             return this.lookupEntry(match.entry, scope)
         }
         return this.lookupInModule(match.entry, match.rest, scope)
+    }
+
+    method fallbackNvmdModule(string importPath): ModuleMatch {
+        if (importPath != CLOSURE_NVMD_MODULE && importPath.startsWith(CLOSURE_NVMD_MODULE + "/") == false) {
+            return nothing()
+        }
+        var cached = dependencyDirectoryOf(dependencyCacheDirectory(), CLOSURE_NVMD_MODULE, CLOSURE_NVMD_VERSION)
+        var status = ModuleStatus.NotFetched
+        if (this.source.isDirectory(cached)) {
+            status = ModuleStatus.Ready
+        }
+        var entry = ModuleEntry(CLOSURE_NVMD_MODULE, CLOSURE_NVMD_VERSION, cached, status, "")
+        if (entry.isReady()) {
+            entry.entryFile = moduleEntryFile(this.source, cached)
+        }
+        var rest = ""
+        if (importPath != CLOSURE_NVMD_MODULE) {
+            rest = importPath.substring(CLOSURE_NVMD_MODULE.length() + 1, importPath.length())
+        }
+        return ModuleMatch(entry, rest)
     }
 
     method lookupEntry(ModuleEntry entry, ClosureScope scope): ClosureResolution {
@@ -116,11 +155,9 @@ define class ImportResolver {
         if (this.sourceFilesIn(folder).length() > 0) {
             return closureFolderOf(folder, scope)
         }
-        for (extension in [".nv", ".nvh"]) {
-            var candidate = closureJoin(entry.dir, rest + extension)
-            if (this.isFile(candidate)) {
-                return closureFileOf(candidate, scope)
-            }
+        var single = this.resolveSingleFile(entry.dir, rest)
+        if (single != "") {
+            return closureFileOf(single, scope)
         }
         return closureUnresolved("module " + entry.module + " has no package or file '" + rest + "'")
     }

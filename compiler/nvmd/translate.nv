@@ -1,0 +1,92 @@
+package nvmd
+
+// Entry point for direct `.nvmd` -> `.nvh` translation inside `novusc`,
+// matching `github.com/ezTxmMC/nvh-markdown/nvmd` 1:1.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+method transpileNvmdToNvh(string source, string file): string {
+    var lines = nvmdSourceLines(source)
+    var header = nvmdReadHeader(lines, file)
+    var rows = header["rows"]
+    nvmdTranslateBody(lines, parseInt("" + header["next"]), file, rows)
+    if (header["opened"] == false) {
+        nvmdOpenFirstRow(rows)
+    }
+    return rows.join(NVMD_NEWLINE)
+}
+
+method nvmdOpenFirstRow(array<string> rows) {
+    var opener = NVMD_HEADER_OPENER + " " + NVMD_GENERATED_MARKER + " " + NVMD_MARKDOWN_IMPORT + " " + NVMD_HEADER_CLOSER
+    if (rows.length() == 0) {
+        rows.append(opener)
+        return
+    }
+    rows[0] = opener + rows[0]
+}
+
+method nvmdTranslateBody(array<string> lines, integer from, string file, array<string> rows) {
+    var segment = []
+    var fence = ""
+    var index = from
+    while (index < lines.length()) {
+        var line = lines[index]
+        if (fence != "") {
+            segment.append([line, true])
+            index = index + 1
+            fence = nvmdFenceAfter(line, fence)
+            continue
+        }
+        var opened = nvmdFenceMarker(line)
+        if (opened != "") {
+            segment.append([line, true])
+            index = index + 1
+            fence = opened
+            continue
+        }
+        var end = nvmdConstructEnd(lines, index, file)
+        if (end < index) {
+            segment.append([line, false])
+            index = index + 1
+            continue
+        }
+        nvmdFlushSegment(segment, file, index - segment.length(), rows)
+        segment = []
+        while (index <= end) {
+            rows.append(lines[index])
+            index = index + 1
+        }
+    }
+    nvmdFlushSegment(segment, file, index - segment.length(), rows)
+}
+
+method nvmdFenceMarker(string line): string {
+    var trimmed = line.trim()
+    if (trimmed.length() < 3) {
+        return ""
+    }
+    var fenceChar = trimmed.charAt(0)
+    if (fenceChar != "`" && fenceChar != "~") {
+        return ""
+    }
+    var count = 0
+    while (count < trimmed.length() && trimmed.charAt(count) == fenceChar) {
+        count = count + 1
+    }
+    if (count < 3) {
+        return ""
+    }
+    return trimmed.substring(0, count)
+}
+
+method nvmdFenceAfter(string line, string marker): string {
+    var closing = nvmdFenceMarker(line)
+    if (closing == "" || closing.charAt(0) != marker.charAt(0) || closing.length() < marker.length()) {
+        return marker
+    }
+    if (closing.length() != line.trim().length()) {
+        return marker
+    }
+    return ""
+}

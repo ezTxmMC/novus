@@ -311,7 +311,7 @@ export class Parser {
       const last = tok.value.split(/[\\/]/).pop() ?? tok.value;
       return {
         kind: 'Import',
-        name: last.replace(/\.nvh?$/, ''),
+        name: last.replace(/\.nv(?:h|md)?$/, ''),
         isFile: true,
         path: tok.value,
         nameSpan: { start: tok.start, end: tok.end },

@@ -1,0 +1,99 @@
+package markup
+
+import base/text
+import bytes
+import syntax/outline
+
+private final MARKUP_FRONTMATTER_FENCE = "---"
+private final MARKUP_NVMD_EXTENSION = ".nvmd"
+private final MARKUP_NVMD_MARKDOWN_IMPORT = "github.com/ezTxmMC/nvh-markdown/markdown"
+private final MARKUP_PROP_TYPE = "string"
+private final MARKUP_PROP_MODIFIERS = ["private", "prop"]
+
+method markupIsNvmdPath(string filePath): bool {
+    return filePath.endsWith(MARKUP_NVMD_EXTENSION)
+}
+
+// Byte offset immediately after the closing `---` line of YAML frontmatter at offset 0, or 0 when
+// the text does not begin with a closed frontmatter block.
+method markupFrontmatterEndOffset(string text): integer {
+    var firstEnd = markupLineEndOffset(text, 0)
+    if (text.substring(0, firstEnd).trim() != MARKUP_FRONTMATTER_FENCE) {
+        return 0
+    }
+    var offset = markupAdvanceNewline(text, firstEnd)
+    while (offset < text.length()) {
+        var lineEnd = markupLineEndOffset(text, offset)
+        if (text.substring(offset, lineEnd).trim() == MARKUP_FRONTMATTER_FENCE) {
+            return markupAdvanceNewline(text, lineEnd)
+        }
+        offset = markupAdvanceNewline(text, lineEnd)
+    }
+    return 0
+}
+
+// Synthetic `prop string <key>` declarations for every valid `key: value` entry in `.nvmd` frontmatter,
+// carrying exact source spans so hover, completion and go-to-definition work on frontmatter props.
+method markupFrontmatterProps(string text, string className): array<Decl> {
+    var props = []
+    var endOffset = markupFrontmatterEndOffset(text)
+    if (endOffset == 0) {
+        return props
+    }
+    var firstEnd = markupLineEndOffset(text, 0)
+    var offset = markupAdvanceNewline(text, firstEnd)
+    while (offset < endOffset) {
+        var lineEnd = markupLineEndOffset(text, offset)
+        var line = text.substring(offset, lineEnd)
+        if (line.trim() == MARKUP_FRONTMATTER_FENCE) {
+            return props
+        }
+        markupAppendFrontmatterProp(props, text, offset, lineEnd, className)
+        offset = markupAdvanceNewline(text, lineEnd)
+    }
+    return props
+}
+
+method markupAppendFrontmatterProp(array<Decl> props, string text, integer lineStart, integer lineEnd, string className) {
+    var trimmed = text.substring(lineStart, lineEnd).trim()
+    if (trimmed == "" || trimmed.startsWith("#")) {
+        return
+    }
+    var colon = bytes.indexOf(text, ":", lineStart)
+    if (colon < 0 || colon >= lineEnd) {
+        return
+    }
+    var keyStart = lineStart
+    while (keyStart < colon && markupIsSpace(text.charAt(keyStart))) {
+        keyStart = keyStart + 1
+    }
+    var keyEnd = markupTrimEnd(text, keyStart, colon)
+    var key = text.substring(keyStart, keyEnd)
+    if (markupIsIdentifier(key) == false) {
+        return
+    }
+    var field = Decl(DeclKind.Field, key, Span(keyStart, keyEnd), Span(lineStart, lineEnd))
+    field.typeText = MARKUP_PROP_TYPE
+    field.modifiers = MARKUP_PROP_MODIFIERS
+    field.container = className
+    props.append(field)
+}
+
+method markupNvmdMarkdownImport(): ImportDecl {
+    return ImportDecl(ImportKind.Module, MARKUP_NVMD_MARKDOWN_IMPORT, Span(0, 0), Span(0, 0))
+}
+
+method markupLineEndOffset(string text, integer from): integer {
+    var nl = bytes.indexOf(text, MARKUP_LINE_FEED, from)
+    if (nl < 0) {
+        return text.length()
+    }
+    return nl
+}
+
+method markupAdvanceNewline(string text, integer lineEnd): integer {
+    if (lineEnd < text.length()) {
+        return lineEnd + 1
+    }
+    return text.length()
+}

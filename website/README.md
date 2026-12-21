@@ -9,15 +9,12 @@ documentation as `.nvmd` (Markdown with Novus, rendered by
 ```sh
 cd website
 make deps       # fetch nvh-markdown and nvh-tailwindcss (project.nv)
-make content    # content/**/*.nvmd -> *.nvh (nvh-markdown's generator; the compiler only reads .nvh)
-make dev        # content + dev server on http://localhost:8080, Tailwind watches
-make export     # content + the static site in dist/ + the link check
-make clean      # removes the generated .nvh files and dist/
+make dev        # dev server on http://localhost:8080, Tailwind watches
+make export     # static site in dist/ + the link check
+make clean      # removes dist/ and any optional generated .nvh files
 ```
 
-The `.nvmd` files are the sources; the `.nvh` next to them are generated and git-ignored. Run `make content` (or
-`novusc run ~/.novus/deps/github.com/ezTxmMC/nvh-markdown@latest/nvmd.nv watch content` while writing) before `novusc run main.nv`. Without
-the generated files the compiler reports `no package 'content/start'`.
+`novusc` compiles `.nvmd` pages directly through `github.com/ezTxmMC/nvh-markdown` — no separate `make content` pre-generation step is required (`make content` remains available if you explicitly want to materialize `.nvh` files on disk).
 
 `SITE_URL` sets the address written into `sitemap.xml`. The first run downloads the Tailwind standalone
 binary (once, into `~/.novus/tools`).
@@ -34,5 +31,5 @@ binary (once, into `~/.novus/tools`).
 
 The site is standalone: it needs `novusc` and this folder, no Novus source tree. Examples, the benchmarks and the numbers on the landing page are read from `snapshot/`, a copy that
 `make sync NOVUS=<path to a Novus checkout>` (`tools/sync.sh`) refreshes; run it with a release so they do not drift
-from the language. To add a documentation page: create `content/<section>/<name>.nvmd` (then `make content`), add it to
+from the language. To add a documentation page: create `content/<section>/<name>.nvmd`, add it to
 `data/nav.nv` and `site/routes.nv`.

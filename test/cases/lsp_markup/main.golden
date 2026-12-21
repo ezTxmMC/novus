@@ -210,6 +210,15 @@
   import Package [strings] span 5-19 target 12-19
 == NUL byte
   fields 2 hash ok true lines 5
+== nvmd page exposes frontmatter props, header and markdown import
+  kind=nvh hash ok true lines=11 tokens=11 comments=0 package=[]
+  Class my_guide name 0-0 full 0-92 body 41-92 base=[NvhComponent] 0-0 members=3
+    Field title type=[string] name 4-9 full 4-18 container=my_guide modifiers=[private, prop] params=0 doc=[] locals=0
+    Field slug type=[string] name 19-23 full 19-32 container=my_guide modifiers=[private, prop] params=0 doc=[] locals=0
+    Field level type=[integer] name 82-87 full 69-91 container=my_guide modifiers=[private, prop] params=0 doc=[] locals=0
+  import File [components/Callout] span 42-68 target 50-68
+  import Module [github.com/ezTxmMC/nvh-markdown/markdown] span 0-0 target 0-0
+  nvmd tags [Callout]
 == examples/web/pages/Home.nvh
   class Home members [total, changed] imports 0 defines 0 issues 0
   tags [Layout, Counter, Counter, Clock] header 1

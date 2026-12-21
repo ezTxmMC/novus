@@ -10,7 +10,7 @@ import syntax/outline
 
 private final CLOSURE_LIST_DEPTH = 12
 private final CLOSURE_LIST_CURRENT = "."
-private final CLOSURE_SOURCE_EXTENSIONS = [".nv", ".nvh"]
+private final CLOSURE_SOURCE_EXTENSIONS = [".nv", ".nvh", ".nvmd"]
 
 // Builds the list behind importableTargets: std modules (a local folder of the same name hides its std module, as
 // it does for the compiler), then the packages and files of the project, then those of every Ready dependency.

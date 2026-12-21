@@ -6,8 +6,8 @@ import { BinaryLocation, locateCompiler, workspaceRoots } from './launcher';
 export type FileMode = 'run' | 'build' | 'runWindow' | 'buildWindow' | 'check' | 'test' | 'watch' | 'fmt';
 export type ProjectCommand = 'test' | 'lint' | 'init' | 'deps' | 'update' | 'cache clear';
 
-const NV_ONLY_MODES = new Set<FileMode>(['test', 'watch', 'fmt']);
-const NVH_ONLY_MODES = new Set<FileMode>(['runWindow', 'buildWindow']);
+const NV_ONLY_MODES = new Set<FileMode>(['test', 'fmt']);
+const COMPONENT_ONLY_MODES = new Set<FileMode>(['runWindow', 'buildWindow']);
 
 const terminalCwds = new WeakMap<vscode.Terminal, string>();
 
@@ -77,20 +77,21 @@ async function resolveTargetDocument(targetUri?: vscode.Uri): Promise<vscode.Tex
 export async function executeCurrentFile(mode: FileMode, targetUri?: vscode.Uri): Promise<void> {
   const document = await resolveTargetDocument(targetUri);
   if (!document) {
-    void vscode.window.showInformationMessage('Open a Novus (.nv) or component (.nvh) file first.');
+    void vscode.window.showInformationMessage('Open a Novus (.nv), component (.nvh), or Markdown page (.nvmd) file first.');
     return;
   }
   const lang = document.languageId;
-  if (NVH_ONLY_MODES.has(mode) && lang !== 'novus-html') {
-    void vscode.window.showInformationMessage('Native window mode requires an open .nvh component file.');
+  const isComponent = lang === 'novus-html' || lang === 'nvmd';
+  if (COMPONENT_ONLY_MODES.has(mode) && !isComponent) {
+    void vscode.window.showInformationMessage('Native window mode requires an open .nvh or .nvmd component file.');
     return;
   }
   if (NV_ONLY_MODES.has(mode) && lang !== 'novus') {
     void vscode.window.showInformationMessage(`'novusc ${mode}' requires an open Novus (.nv) file.`);
     return;
   }
-  if (lang !== 'novus' && lang !== 'novus-html') {
-    void vscode.window.showInformationMessage('Open a Novus (.nv) file or a component (.nvh) to run it.');
+  if (lang !== 'novus' && !isComponent) {
+    void vscode.window.showInformationMessage('Open a Novus (.nv), component (.nvh), or Markdown page (.nvmd) to run it.');
     return;
   }
   if (document.isUntitled) {

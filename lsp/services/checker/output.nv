@@ -6,7 +6,7 @@ import base/platform
 // `novusc check` output: `ok: <file>` or `error: <file>:<line>[:<column>]: <message>`; the position-less forms are
 // `error: <file>: <message>` and `error: <message>`. Every other line (progress text, warnings) is ignored.
 private final CHECKER_ERROR_PREFIX = "error: "
-private final CHECKER_SOURCE_EXTENSIONS = [".nv", ".nvh"]
+private final CHECKER_SOURCE_EXTENSIONS = [".nv", ".nvh", ".nvmd"]
 private final CHECKER_FILE_SEPARATOR = ": "
 private final CHECKER_NOT_IN_PATH = [" ", "'", "\""]
 

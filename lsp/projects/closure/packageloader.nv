@@ -60,16 +60,28 @@ define class PackageLoader {
     }
 
     // Full paths of the source files of a folder, sorted; [] when it is not a folder.
+    // Skips stale nvmd-generated `.nvh` files when a sibling `.nvmd` source exists.
     method sourceFilesOf(string folder): array<string> {
         var found = []
         if (this.source.isDirectory(folder) == false) {
             return found
         }
-        for (entry in this.source.entriesOf(folder)) {
-            var entryPath = closureJoin(folder, entry)
-            if (closureIsSourceName(entry) && this.source.isDirectory(entryPath) == false) {
-                found.append(entryPath)
+        var entries = this.source.entriesOf(folder)
+        var hasNvmd = {}
+        for (entry in entries) {
+            if (entry.endsWith(".nvmd") && this.source.isDirectory(closureJoin(folder, entry)) == false) {
+                hasNvmd[entry.substring(0, entry.length() - 5)] = true
             }
+        }
+        for (entry in entries) {
+            var entryPath = closureJoin(folder, entry)
+            if (closureIsSourceName(entry) == false || this.source.isDirectory(entryPath)) {
+                continue
+            }
+            if (entry.endsWith(".nvh") && hasNvmd.has(entry.substring(0, entry.length() - 4)) && closureIsGeneratedNvh(this.source.textOf(entryPath))) {
+                continue
+            }
+            found.append(entryPath)
         }
         return found
     }

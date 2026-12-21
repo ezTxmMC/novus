@@ -38,23 +38,23 @@ Children are **Markdown** as well.
 
 ## Wiring
 
-`novusc` reads `.nv` and `.nvh` only. A `.nvmd` file is translated to the `.nvh` next to it by the generator of the dependency [nvh-markdown](https://github.com/ezTxmMC/nvh-markdown), and the generated component renders its Markdown with that package at run time, so a project with `.nvmd` files requires it:
+`novusc` recognizes `.nvmd` directly alongside `.nv` and `.nvh`, translating each page on the fly into an `NvhComponent` backed by [nvh-markdown](https://github.com/ezTxmMC/nvh-markdown). You can run, build, check, watch or import `.nvmd` files straight away without a pre-generation step:
+
+```bash
+novusc run Intro.nvmd            # serves on :8080
+novusc run --window Intro.nvmd   # native desktop window
+novusc build Intro.nvmd          # standalone binary
+novusc nvh Intro.nvmd            # inspect the compiled Novus component
+```
+
+Pin or override the Markdown renderer in `project.nv` (when omitted, `novusc` automatically resolves `github.com/ezTxmMC/nvh-markdown` `"latest"` from `$NOVUS_DEPS`):
 
 ```nv
 require "github.com/ezTxmMC/nvh-markdown" "latest"
 replace "github.com/ezTxmMC/nvh-markdown" "../nvh-markdown"     // a local checkout, optional
 ```
 
-Run the generator before the compiler, and again whenever a `.nvmd` changes:
-
-```bash
-novusc run nvh-markdown/nvmd.nv build content      # name.nvmd -> name.nvh, only what changed
-novusc run nvh-markdown/nvmd.nv watch content      # while writing
-novusc run nvh-markdown/nvmd.nv translate Intro.nvmd   # print the .nvh of one file
-novusc run nvh-markdown/nvmd.nv clean content      # remove the generated files
-```
-
-The `.nvh` files are build output: put them in `.gitignore`. A generated file starts with `<?nv /* nvmd-generated */`; the generator never overwrites or removes a `.nvh` without it. The line numbers of the `.nvh` are those of the `.nvmd`, so compiler errors point at the right line (inside a Markdown segment at its first line).
+Line numbers are preserved 1:1 with the `.nvmd` source, so compiler errors point straight at the `.nvmd` line (inside a Markdown segment at its first line). If older `/* nvmd-generated */` `.nvh` files are still on disk next to `.nvmd`, the compiler automatically prefers the `.nvmd` source.
 
 ## Anatomy
 

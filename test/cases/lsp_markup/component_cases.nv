@@ -133,6 +133,16 @@ method runNulCases() {
     println("  fields " + file.decls[0].members.length() + " hash ok " + (file.textHash == textHashOf(text)) + " lines " + file.lineCount)
 }
 
+method runNvmdCases() {
+    var text = "---\ntitle: \"Guide\"\nslug: \"guide\"\n---\n<?nv\nimport @components/Callout\nprop integer level = 1\n?>\n# {title}\n<Callout type=\"note\">Hi</Callout>\n"
+    showComponent("nvmd page exposes frontmatter props, header and markdown import", "/w/pages/my-guide.nvmd", text, editorParseOptions())
+    var tags = []
+    for (island in componentTagNames(text)) {
+        tags.append(text.substring(island.span.start, island.span.end))
+    }
+    println("  nvmd tags " + tags)
+}
+
 method runComponentCases() {
     runShapeCases()
     runFieldCases()
@@ -145,4 +155,5 @@ method runComponentCases() {
     runSignatureDetailCases()
     runHeaderRuleCases()
     runNulCases()
+    runNvmdCases()
 }

@@ -1,0 +1,138 @@
+package nvmd
+
+import parser
+
+// Shared constants and text helpers for direct `.nvmd` (Markdown + Novus)
+// translation via `github.com/ezTxmMC/nvh-markdown`.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+final NVMD_NEWLINE = chr(10)
+final NVMD_CARRIAGE_RETURN = chr(13)
+final NVMD_QUOTE = chr(34)
+final NVMD_BACKSLASH = chr(92)
+final NVMD_MARKER_OPEN = chr(1)
+final NVMD_MARKER_CLOSE = chr(2)
+
+final NVMD_FRONTMATTER_FENCE = "---"
+final NVMD_HEADER_OPENER = "<?nv"
+final NVMD_HEADER_CLOSER = "?>"
+
+final NVMD_PACKAGE_MODULE = "github.com/ezTxmMC/nvh-markdown"
+final NVMD_MARKDOWN_MODULE = "github.com/ezTxmMC/nvh-markdown/markdown"
+final NVMD_MARKDOWN_IMPORT = "import " + NVMD_QUOTE + NVMD_MARKDOWN_MODULE + NVMD_QUOTE
+final NVMD_GENERATED_MARKER = "/* nvmd-generated */"
+
+method nvmdIsBlank(string text): bool {
+    var i = 0
+    while (i < text.length()) {
+        if (text.charAt(i) > " ") {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+method nvmdIsNameStart(string ch): bool {
+    return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch == "_"
+}
+
+method nvmdIsName(string text): bool {
+    if (text.length() == 0 || nvmdIsNameStart(text.charAt(0)) == false) {
+        return false
+    }
+    var i = 1
+    while (i < text.length()) {
+        var ch = text.charAt(i)
+        if (nvmdIsNameStart(ch) == false && (ch < "0" || ch > "9")) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+method nvmdSourceLines(string source): array<string> {
+    var lines = []
+    for (line in source.split(NVMD_NEWLINE)) {
+        if (line.endsWith(NVMD_CARRIAGE_RETURN)) {
+            line = line.substring(0, line.length() - 1)
+        }
+        lines.append(line)
+    }
+    return lines
+}
+
+method nvmdFail(string file, integer index, string message) {
+    fail(message, file + ":" + (index + 1))
+}
+
+method nvmdLiteral(string value): string {
+    return NVMD_QUOTE + nvmdEscape(value) + NVMD_QUOTE
+}
+
+// Escapes characters inside a Novus string literal while preserving line breaks
+// so generated `.nvh` rows keep exact 1:1 line numbers with the `.nvmd` source.
+method nvmdEscape(string text): string {
+    var out = ""
+    var i = 0
+    while (i < text.length()) {
+        var ch = text.charAt(i)
+        i = i + 1
+        if (ch == NVMD_BACKSLASH || ch == NVMD_QUOTE) {
+            out = out + NVMD_BACKSLASH + ch
+            continue
+        }
+        if (ch == "$" && i < text.length() && text.charAt(i) == "{") {
+            out = out + "$" + NVMD_QUOTE + " + " + NVMD_QUOTE
+            continue
+        }
+        out = out + ch
+    }
+    return out
+}
+
+method nvmdSkipString(string text, integer at): integer {
+    var i = at + 1
+    while (i < text.length()) {
+        if (text.charAt(i) == NVMD_BACKSLASH) {
+            i = i + 2
+            continue
+        }
+        if (text.charAt(i) == NVMD_QUOTE) {
+            return i + 1
+        }
+        i = i + 1
+    }
+    return text.length()
+}
+
+method nvmdCloseBrace(string text, integer open): integer {
+    var depth = 0
+    var i = open
+    while (i < text.length()) {
+        var ch = text.charAt(i)
+        if (ch == NVMD_QUOTE) {
+            i = nvmdSkipString(text, i)
+            continue
+        }
+        if (ch == "{") {
+            depth = depth + 1
+        }
+        if (ch == "}") {
+            depth = depth - 1
+        }
+        if (ch == "}" && depth == 0) {
+            return i + 1
+        }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+// Whether a `.nvh` file text was previously emitted by the nvh-markdown generator.
+method nvmdIsGenerated(string text): bool {
+    return text.trim().startsWith(NVMD_HEADER_OPENER + " " + NVMD_GENERATED_MARKER)
+}

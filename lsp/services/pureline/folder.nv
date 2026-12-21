@@ -9,7 +9,7 @@ import strings
 // altogether) and generated files (one of the markers in the first lines).
 private final PURELINE_SLASH = "/"
 private final PURELINE_BACKSLASH = "\\"
-private final PURELINE_SOURCE_EXTENSIONS = [".nv", ".nvh"]
+private final PURELINE_SOURCE_EXTENSIONS = [".nv", ".nvh", ".nvmd"]
 private final PURELINE_MANIFEST_NAME = "project.nv"
 private final PURELINE_TEST_FOLDERS = { "test": true, "tests": true }
 private final PURELINE_GENERATED_MARKERS = ["generated", "do not edit"]

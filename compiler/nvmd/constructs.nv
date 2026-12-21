@@ -1,0 +1,151 @@
+package nvmd
+
+// Novus constructs embedded in `.nvmd` bodies: template blocks (`{#if}`, `{:else}`,
+// `{/if}`, `{#for}`, `{/for}`, `{@html ...}`), `<?nv ... ?>` code, uppercase
+// `<Component ...>` tags, and lower-case HTML blocks with nvh event/bind/class handlers.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+private final NVMD_BLOCK_OPENERS = ["{#", "{:", "{/", "{@html "]
+
+method nvmdConstructEnd(array<string> lines, integer index, string file): integer {
+    var trimmed = lines[index].trim()
+    if (trimmed.startsWith(NVMD_HEADER_OPENER)) {
+        return nvmdCodeEnd(lines, index, file)
+    }
+    if (nvmdIsBlockLine(trimmed)) {
+        return index
+    }
+    if (nvmdIsComponentTag(trimmed)) {
+        return nvmdTagEnd(lines, index, file)
+    }
+    return nvmdHandlerBlockEnd(lines, index)
+}
+
+method nvmdIsBlockLine(string trimmed): bool {
+    if (trimmed.endsWith("}") == false) {
+        return false
+    }
+    for (opener in NVMD_BLOCK_OPENERS) {
+        if (trimmed.startsWith(opener)) {
+            return true
+        }
+    }
+    return false
+}
+
+method nvmdIsComponentTag(string trimmed): bool {
+    var nameAt = 1
+    if (trimmed.startsWith("</")) {
+        nameAt = 2
+    }
+    if (trimmed.length() <= nameAt || trimmed.charAt(0) != "<") {
+        return false
+    }
+    var first = trimmed.charAt(nameAt)
+    return first >= "A" && first <= "Z"
+}
+
+method nvmdTagEnd(array<string> lines, integer from, string file): integer {
+    var quote = ""
+    var depth = 0
+    var index = from
+    while (index < lines.length()) {
+        var line = lines[index]
+        var column = 0
+        if (index == from) {
+            column = line.indexOf("<") + 1
+        }
+        while (column < line.length()) {
+            var ch = line.charAt(column)
+            column = column + 1
+            if (quote != "") {
+                if (ch == quote) {
+                    quote = ""
+                }
+                continue
+            }
+            if (ch == NVMD_QUOTE || ch == "'") {
+                quote = ch
+                continue
+            }
+            depth = depth + nvmdBraceDelta(ch)
+            if (ch == ">" && depth <= 0) {
+                return nvmdEndOfTag(lines, index, column, file)
+            }
+        }
+        index = index + 1
+    }
+    nvmdFail(file, from, "unclosed component tag (missing >)")
+    return from
+}
+
+method nvmdBraceDelta(string ch): integer {
+    if (ch == "{") {
+        return 1
+    }
+    if (ch == "}") {
+        return 0 - 1
+    }
+    return 0
+}
+
+method nvmdEndOfTag(array<string> lines, integer index, integer column, string file): integer {
+    var rest = lines[index].substring(column, lines[index].length())
+    if (nvmdIsBlank(rest) == false) {
+        nvmdFail(file, index, "a component tag stands on its own line (found '" + rest.trim() + "' after it)")
+    }
+    return index
+}
+
+method nvmdHandlerBlockEnd(array<string> lines, integer index): integer {
+    if (nvmdStartsHtmlBlock(lines[index].trim()) == false) {
+        return index - 1
+    }
+    var end = index
+    while (end + 1 < lines.length() && nvmdIsBlank(lines[end + 1]) == false) {
+        end = end + 1
+    }
+    if (nvmdHasHandler(lines, index, end)) {
+        return end
+    }
+    return index - 1
+}
+
+method nvmdStartsHtmlBlock(string trimmed): bool {
+    return trimmed.length() > 1 && trimmed.charAt(0) == "<" && trimmed.charAt(1) >= "a" && trimmed.charAt(1) <= "z"
+}
+
+method nvmdHasHandler(array<string> lines, integer from, integer to): bool {
+    var index = from
+    while (index <= to) {
+        if (nvmdHasHandlerAttribute(lines[index])) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+method nvmdHasHandlerAttribute(string line): bool {
+    if (line.contains(" bind=") || line.contains(" class:")) {
+        return true
+    }
+    var at = line.indexOf(" @")
+    while (at >= 0) {
+        if (nvmdIsEventName(line, at + 2)) {
+            return true
+        }
+        at = line.indexOf(" @", at + 2)
+    }
+    return false
+}
+
+method nvmdIsEventName(string line, integer from): bool {
+    var i = from
+    while (i < line.length() && (nvmdIsNameStart(line.charAt(i)) || line.charAt(i) == "." || line.charAt(i) == "-")) {
+        i = i + 1
+    }
+    return i > from && i < line.length() && line.charAt(i) == "="
+}

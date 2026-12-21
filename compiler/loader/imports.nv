@@ -7,6 +7,7 @@ import path
 import ast
 import manifest
 import nvh
+import nvmd
 import parser
 import std
 
@@ -42,13 +43,19 @@ method loadSingleFile(string rel, string root, string from, map<string, string> 
     if (isSourceName(rel)) {
         fail("import @" + rel + ": leave the extension out (import @" + rel.substring(0, rel.length() - sourceExtension(rel).length()) + ")", from)
     }
-    for (extension in SOURCE_EXTENSIONS) {
-        var candidate = joinPath(root, rel + extension)
-        if (fileExists(candidate)) {
-            return loadFile(candidate, root, from, loaded, out, modules)
-        }
+    var nvPath = joinPath(root, rel + ".nv")
+    if (fileExists(nvPath)) {
+        return loadFile(nvPath, root, from, loaded, out, modules)
     }
-    fail("import @" + rel + ": there is no " + joinPath(root, rel + ".nv") + " (or .nvh)", from)
+    var nvhPath = joinPath(root, rel + ".nvh")
+    var nvmdPath = joinPath(root, rel + ".nvmd")
+    if (fileExists(nvhPath) && (fileExists(nvmdPath) == false || nvmdIsGenerated(readFile(nvhPath)) == false)) {
+        return loadFile(nvhPath, root, from, loaded, out, modules)
+    }
+    if (fileExists(nvmdPath)) {
+        return loadFile(nvmdPath, root, from, loaded, out, modules)
+    }
+    fail("import @" + rel + ": there is no " + joinPath(root, rel + ".nv") + " (or .nvh/.nvmd)", from)
     return 0
 }
 
@@ -142,6 +149,10 @@ method followImport(string d, string head, string root, string from, map<string,
 // import "path": a dependency module, or an error saying what to write instead.
 method followModuleImport(string rel, string from, map<string, string> loaded, array<string> out, map<string, string> modules) {
     var module = moduleOf(rel, modules)
+    if (module == "" && (rel == NVMD_PACKAGE_MODULE || rel.startsWith(NVMD_PACKAGE_MODULE + "/"))) {
+        ensureModule(NVMD_PACKAGE_MODULE, "latest", modules, modules.has(OFFLINE_MODULE_KEY))
+        module = moduleOf(rel, modules)
+    }
     if (module != "") {
         loadModuleImport(rel, module, from, loaded, out, modules)
         return

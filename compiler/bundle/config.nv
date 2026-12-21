@@ -164,7 +164,7 @@ method finalizeBundleDefaults(BundleConfig cfg) {
     if (cfg.description() == "") {
         cfg.description(cfg.appName() + " built with Novus")
     }
-    if (cfg.source().endsWith(".nvh") && cfg.buildOptions().has("--serve") == false) {
+    if ((cfg.source().endsWith(".nvh") || cfg.source().endsWith(".nvmd")) && cfg.buildOptions().has("--serve") == false) {
         cfg.windowApp(true)
         cfg.buildOptions()["--window"] = "true"
     }

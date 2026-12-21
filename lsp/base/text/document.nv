@@ -10,6 +10,7 @@ private final FILE_KIND_NVH = "nvh"
 private final FILE_KIND_MANIFEST = "manifest"
 private final TEXT_MANIFEST_FILE_NAME = "project.nv"
 private final TEXT_NVH_EXTENSION = ".nvh"
+private final TEXT_NVMD_EXTENSION = ".nvmd"
 private final TEXT_NUL_CHARACTER = chr(0)
 
 // hash.fnv1a stops at a NUL byte, so two texts that share the prefix before it would collide as cache keys;
@@ -66,7 +67,7 @@ method fileKindOf(string filePath): string {
     if (baseName == TEXT_MANIFEST_FILE_NAME) {
         return FILE_KIND_MANIFEST
     }
-    if (baseName.endsWith(TEXT_NVH_EXTENSION)) {
+    if (baseName.endsWith(TEXT_NVH_EXTENSION) || baseName.endsWith(TEXT_NVMD_EXTENSION)) {
         return FILE_KIND_NVH
     }
     return FILE_KIND_NV

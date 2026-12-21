@@ -236,6 +236,24 @@ method resolveModulesInner(Manifest m, map<string, string> modules, bool offline
     }
 }
 
+// Ensures a default module (such as github.com/ezTxmMC/nvh-markdown for .nvmd)
+// is present in `modules`, fetching or reusing it from the dependency cache if
+// the manifest did not already declare or replace it.
+method ensureModule(string moduleName, string version, map<string, string> modules, bool offline): bool {
+    if (modules.has(moduleName)) {
+        return true
+    }
+    var dir = fetchDependency(moduleName, version, offline)
+    modules[moduleName] = moduleEntry(dir)
+    modules[moduleName + "/"] = dir
+    var nested = path.join(dir, "project.nv")
+    if (fileExists(nested)) {
+        var seen = {}
+        resolveModulesInner(parseManifest(nested), modules, offline, false, seen, canonicalDirPath(dir), 0)
+    }
+    return true
+}
+
 // Module table for the project a source file belongs to ({} without one).
 method modulesFor(string manifestFile): map<string, string> {
     return modulesFor(manifestFile, false)
@@ -243,6 +261,9 @@ method modulesFor(string manifestFile): map<string, string> {
 
 method modulesFor(string manifestFile, bool offline): map<string, string> {
     var modules = {}
+    if (offline) {
+        modules[OFFLINE_MODULE_KEY] = "1"
+    }
     if (manifestFile == "") {
         return modules
     }

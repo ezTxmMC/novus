@@ -595,7 +595,7 @@ export class Analysis {
       if (rel.startsWith('@')) {
         // one file of a package, relative to the project root
         const root = projectRoot(path.dirname(base));
-        for (const ext of ['.nv', '.nvh']) {
+        for (const ext of ['.nv', '.nvh', '.nvmd']) {
           const file = path.join(root, rel.slice(1) + ext);
           if (fs.existsSync(file)) return URI.file(file).toString();
         }

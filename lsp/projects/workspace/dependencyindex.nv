@@ -9,7 +9,7 @@ import projects/modules
 
 private final WORKSPACE_DEPENDENCY_DEPTH = 12
 private final WORKSPACE_DEPENDENCY_MAX_DIRS = 500
-private final WORKSPACE_DEPENDENCY_EXTENSIONS = [".nv", ".nvh"]
+private final WORKSPACE_DEPENDENCY_EXTENSIONS = [".nv", ".nvh", ".nvmd"]
 private final WORKSPACE_DEPENDENCY_MAIN_PACKAGE = "main"
 private final WORKSPACE_DEPENDENCY_SEPARATOR = "@"
 private final WORKSPACE_DEPENDENCY_STAMP_MARK = "#"

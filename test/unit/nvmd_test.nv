@@ -1,0 +1,169 @@
+package main
+
+import os
+import path
+import test
+
+// End-to-end tests for direct `.nvmd` recognition and compilation via
+// `github.com/ezTxmMC/nvh-markdown` (no manual `.nvmd` -> `.nvh` pre-generation).
+
+method novuscBin(): string {
+    var envBin = os.env("NOVUSC")
+    if (envBin != "" && os.isFile(envBin)) {
+        return envBin
+    }
+    var ext = ""
+    if (os.platform() == "windows") {
+        ext = ".exe"
+    }
+    var local = path.join(os.cwd(), "build", "novusc" + ext)
+    if (os.isFile(local)) {
+        return local
+    }
+    return "novusc" + ext
+}
+
+method writeStubMarkdownPkg(string pkgDir) {
+    os.mkdir(path.join(pkgDir, "markdown"))
+    os.writeFile(path.join(pkgDir, "project.nv"),
+        "project \"github.com/ezTxmMC/nvh-markdown\"\nversion \"0.1.0\"\nlib \"lib.nv\"\n")
+    os.writeFile(path.join(pkgDir, "lib.nv"), "package main\n")
+    os.writeFile(path.join(pkgDir, "markdown", "markdown.nv"),
+        "package markdown\n" +
+        "import web\n" +
+        "method render(string src): string {\n" +
+        "    return \"<md>\" + src.trim() + \"</md>\"\n" +
+        "}\n" +
+        "method fill(string html, array values): string {\n" +
+        "    var out = html\n" +
+        "    var i = 0\n" +
+        "    while (i < values.length()) {\n" +
+        "        out = out.replace(chr(1) + i + chr(2), web.escape(values[i]))\n" +
+        "        i = i + 1\n" +
+        "    }\n" +
+        "    return out\n" +
+        "}\n")
+}
+
+method testDirectNvmdInProjectAndDedupStaleNvh() {
+    var bin = novuscBin()
+    var root = test.tempDir("nv-nvmd-proj")
+    var mdPkg = path.join(root, "nvh-markdown")
+    var appDir = path.join(root, "app")
+    writeStubMarkdownPkg(mdPkg)
+    os.mkdir(path.join(appDir, "components"))
+    os.mkdir(path.join(appDir, "pages"))
+
+    os.writeFile(path.join(appDir, "project.nv"),
+        "project \"demo/docs\"\n" +
+        "main \"main.nv\"\n" +
+        "require \"github.com/ezTxmMC/nvh-markdown\" \"latest\"\n" +
+        "replace \"github.com/ezTxmMC/nvh-markdown\" \"../nvh-markdown\"\n")
+    os.writeFile(path.join(appDir, "components", "Badge.nvh"),
+        "<?nv\nprop string label = \"\"\n?>\n<span class=\"badge\">{label}</span>\n")
+    os.writeFile(path.join(appDir, "pages", "hello-world.nvmd"),
+        "---\n" +
+        "title: \"Hello Markdown\"\n" +
+        "slug: \"hello\"\n" +
+        "---\n" +
+        "<?nv\n" +
+        "import @components/Badge\n" +
+        "prop integer level = 2\n" +
+        "ref integer clicks = 0\n" +
+        "method bump() { clicks = clicks + 1 }\n" +
+        "?>\n" +
+        "# {title} {#intro}\n\n" +
+        "Level {level + 1}, literal \\{ok\\}, code `{ignored}`.\n\n" +
+        "{#if level > 1}\n" +
+        "Active section\n" +
+        "{/if}\n\n" +
+        "<Badge label={slug} />\n\n" +
+        "<button @click=\"bump\">Hits: {clicks}</button>\n\n" +
+        "```nv\nprintln \"{raw}\"\n```\n")
+    // Stale generated .nvh next to .nvmd must be ignored in favor of the .nvmd source.
+    os.writeFile(path.join(appDir, "pages", "hello-world.nvh"),
+        "<?nv /* nvmd-generated */\nprop string title = \"STALE\"\nimport \"github.com/ezTxmMC/nvh-markdown/markdown\" ?>\n<p>STALE</p>\n")
+    os.writeFile(path.join(appDir, "main.nv"),
+        "package main\n" +
+        "import pages\n" +
+        "import web\n" +
+        "method main {\n" +
+        "    println web.renderHtml(hello_world())\n" +
+        "}\n")
+
+    var ran = os.spawnWith(bin, ["run"], {"cwd": appDir})
+    test.assertEqual(ran["code"], 0, "direct nvmd project run exit 0: " + ran["stderr"])
+    var html = "" + ran["stdout"]
+    test.assertContains(html, "Hello Markdown", "frontmatter prop rendered")
+    test.assertContains(html, "{#intro}", "heading anchor id preserved")
+    test.assertContains(html, "Level 3, literal {ok}, code `{ignored}`.", "inline expr + escapes + code span")
+    test.assertContains(html, "Active section", "if block evaluated")
+    test.assertContains(html, "<span class=\"badge\" data-nv=\"c2\">hello</span>", "child .nvh component rendered")
+    test.assertContains(html, "data-nv-click=\"[&quot;c1&quot;,&quot;bump&quot;", "interactive HTML handler preserved")
+    test.assertContains(html, "println \"{raw}\"", "fenced code braces left literal")
+    test.assertTrue(html.contains("STALE") == false, "stale nvmd-generated .nvh skipped")
+
+    var nvhOut = os.spawnWith(bin, ["nvh", path.join(appDir, "pages", "hello-world.nvmd")], {"cwd": appDir})
+    test.assertEqual(nvhOut["code"], 0, "novusc nvh works directly on .nvmd")
+    test.assertContains("" + nvhOut["stdout"], "define class hello_world based NvhComponent", "nvh emits dash-sanitized class")
+    test.assertContains("" + nvhOut["stdout"], "import \"github.com/ezTxmMC/nvh-markdown/markdown\"", "nvh imports nvh-markdown")
+    os.removeAll(root)
+}
+
+method testStandaloneNvmdAutoResolvesFromDepsCache() {
+    var bin = novuscBin()
+    var root = test.tempDir("nv-nvmd-auto")
+    var depsDir = path.join(root, "deps")
+    var pkgDir = path.join(depsDir, "github.com", "ezTxmMC", "nvh-markdown@latest")
+    var workDir = path.join(root, "work")
+    writeStubMarkdownPkg(pkgDir)
+    os.mkdir(workDir)
+
+    os.writeFile(path.join(workDir, "Guide.nvmd"),
+        "---\ntitle: \"Standalone Guide\"\n---\n# {title}\n")
+    os.writeFile(path.join(workDir, "main.nv"),
+        "package main\nimport @Guide\nmethod main {\n" +
+        "    var g = Guide()\n    g.nvDefaults()\n    var out = []\n    g.nvRender(out)\n    println out.join(\"\")\n}\n")
+
+    var ran = os.spawnWith(bin, ["run", "main.nv"], {"cwd": workDir, "env": {"NOVUS_DEPS": depsDir}})
+    test.assertEqual(ran["code"], 0, "standalone nvmd without project.nv auto-resolves nvh-markdown: " + ran["stderr"])
+    test.assertContains("" + ran["stdout"], "Standalone Guide", "standalone nvmd rendered")
+
+    var checked = os.spawnWith(bin, ["check", "Guide.nvmd", "--offline"], {"cwd": workDir, "env": {"NOVUS_DEPS": depsDir}})
+    test.assertEqual(checked["code"], 0, "standalone nvmd check --offline passes with cached nvh-markdown")
+
+    var emptyDeps = path.join(root, "empty-deps")
+    os.mkdir(emptyDeps)
+    var offlineMiss = os.spawnWith(bin, ["check", "Guide.nvmd", "--offline"], {"cwd": workDir, "env": {"NOVUS_DEPS": emptyDeps}})
+    test.assertTrue(offlineMiss["code"] != 0, "check --offline fails when nvh-markdown is missing from cache")
+    test.assertContains("" + offlineMiss["stderr"], "not fetched", "offline missing message mentions not fetched")
+    os.removeAll(root)
+}
+
+method testNvmdSyntaxErrorsReportRightLine() {
+    var bin = novuscBin()
+    var root = test.tempDir("nv-nvmd-err")
+    var depsDir = path.join(root, "deps")
+    writeStubMarkdownPkg(path.join(depsDir, "github.com", "ezTxmMC", "nvh-markdown@latest"))
+    var envMap = {"NOVUS_DEPS": depsDir}
+
+    var unclosedFm = path.join(root, "unclosed.nvmd")
+    os.writeFile(unclosedFm, "---\ntitle: Oops\n# body\n")
+    var r1 = os.spawnWith(bin, ["check", unclosedFm, "--offline"], {"env": envMap})
+    test.assertTrue(r1["code"] != 0, "unclosed frontmatter fails")
+    test.assertContains("" + r1["stderr"], "unclosed frontmatter", "unclosed frontmatter message")
+
+    var badExpr = path.join(root, "badexpr.nvmd")
+    os.writeFile(badExpr, "# ok\n\nhello {unclosed\n")
+    var r2 = os.spawnWith(bin, ["check", badExpr, "--offline"], {"env": envMap})
+    test.assertTrue(r2["code"] != 0, "unclosed brace fails")
+    test.assertContains("" + r2["stderr"], ":3:", "unclosed brace reports exact line 3")
+
+    var inlineTag = path.join(root, "inlinetag.nvmd")
+    os.writeFile(inlineTag, "<Badge /> extra text\n")
+    var r3 = os.spawnWith(bin, ["check", inlineTag, "--offline"], {"env": envMap})
+    test.assertTrue(r3["code"] != 0, "trailing text after component tag fails")
+    test.assertContains("" + r3["stderr"], "stands on its own line", "component tag line rule message")
+
+    os.removeAll(root)
+}

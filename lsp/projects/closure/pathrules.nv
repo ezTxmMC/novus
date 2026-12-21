@@ -77,6 +77,9 @@ method closureQualifierOf(string packagePath): string {
 }
 
 method closureStripSourceExtension(string fileName): string {
+    if (fileName.endsWith(".nvmd")) {
+        return fileName.substring(0, fileName.length() - 5)
+    }
     if (fileName.endsWith(".nvh")) {
         return fileName.substring(0, fileName.length() - 4)
     }
@@ -87,5 +90,9 @@ method closureStripSourceExtension(string fileName): string {
 }
 
 method closureIsSourceName(string fileName): bool {
-    return fileName.endsWith(".nv") || fileName.endsWith(".nvh")
+    return fileName.endsWith(".nv") || fileName.endsWith(".nvh") || fileName.endsWith(".nvmd")
+}
+
+method closureIsGeneratedNvh(string text): bool {
+    return text.trim().startsWith("<?nv /* nvmd-generated */")
 }

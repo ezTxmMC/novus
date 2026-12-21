@@ -15,7 +15,7 @@ final NVH_NEWLINE = chr(10)
 final NVH_RETURN = chr(13)
 final NVH_TAB = chr(9)
 
-private final EXTENSIONS = [".nvh"]
+private final EXTENSIONS = [".nvh", ".nvmd"]
 
 // What a Novus string literal writes for a character it cannot hold as it is.
 private final LITERAL_ESCAPES = { chr(92): chr(92) + chr(92), chr(34): chr(92) + chr(34), chr(10): chr(92) + "n",

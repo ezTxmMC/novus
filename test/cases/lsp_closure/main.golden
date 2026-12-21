@@ -39,8 +39,8 @@
   /p/geo/a.nv Project root=/p q=[geo] package=[geo] module=[] rootLevel=false
   std: []
   issue unresolved-import /p/main.nv 7-11: no package 'nope': there is no folder nope with .nv files and no standard module of that name
-  issue unresolved-import /p/main.nv 20-27: import @missing: there is no missing.nv (or .nvh)
-  issue unresolved-import /p/main.nv 36-43: import @geo/zzz: there is no geo/zzz.nv (or .nvh)
+  issue unresolved-import /p/main.nv 20-27: import @missing: there is no missing.nv (or .nvh/.nvmd)
+  issue unresolved-import /p/main.nv 36-43: import @geo/zzz: there is no geo/zzz.nv (or .nvh/.nvmd)
   issue unresolved-import /p/main.nv 52-61: import "no/module": no dependency module of that name in project.nv (packages of this project are imported without quotes: import no/module)
   issue unresolved-import /p/main.nv 71-77: import "a/b.nv": file paths are not imported - a folder is a package: import it (import a) or one file of it (import @a/b, relative to the project root)
   issue unresolved-import /p/other.nv 7-12: no package 'empty': there is no folder empty with .nv files and no standard module of that name

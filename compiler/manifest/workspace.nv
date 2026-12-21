@@ -1,0 +1,168 @@
+package manifest
+
+import os
+import path
+
+// Multi-module workspace support: resolving `parent "<name>" [".."]` chains,
+// inheriting shared workspace metadata, and recording workspace manifests for
+// run-cache invalidation.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+final MAX_WORKSPACE_DEPTH = 8
+
+method canonicalManifestPath(string file): string {
+    return path.normalize(path.absolute(file)).replace("\\", "/")
+}
+
+method canonicalDirPath(string dir): string {
+    return path.normalize(path.absolute(dir)).replace("\\", "/")
+}
+
+// Resolves and validates the parent project.nv declared by `child`.
+// Returns "" when `child` has no `parent` directive.
+method parentManifestFile(Manifest child): string {
+    if (child.parentName() == "") {
+        return ""
+    }
+    var rel = child.parentPath()
+    if (rel == "") {
+        rel = ".."
+    }
+    var dir = path.absolute(path.join(child.dir(), rel))
+    var file = path.join(dir, "project.nv")
+    if (fileExists(file) == false) {
+        eprintln "novusc: parent '" + child.parentName() + "' project.nv not found: " + file
+        exit(1)
+    }
+    return file
+}
+
+// Loads and validates the immediate parent manifest of `child`.
+method loadParentManifest(Manifest child): Manifest {
+    var file = parentManifestFile(child)
+    var parent = parseManifest(file)
+    if (parent.name() != child.parentName()) {
+        var found = "no project name"
+        if (parent.name() != "") {
+            found = "project '" + parent.name() + "'"
+        }
+        eprintln "novusc: parent project mismatch in " + child.file() + ": expected '" + child.parentName() + "' but " + file + " declares " + found
+        exit(1)
+    }
+    return parent
+}
+
+// Returns the ordered chain [oldestParent, ..., parent, manifest], checking
+// for cyclic `parent` references and excessive nesting depth.
+method manifestChain(Manifest leaf): array<Manifest> {
+    var reversed = [leaf]
+    var ancestors = {}
+    ancestors[canonicalManifestPath(leaf.file())] = true
+    var current = leaf
+    var depth = 0
+    while (current.parentName() != "") {
+        depth = depth + 1
+        if (depth > MAX_WORKSPACE_DEPTH) {
+            eprintln "novusc: parent manifest chain exceeds maximum depth (" + MAX_WORKSPACE_DEPTH + ") from " + leaf.file()
+            exit(1)
+        }
+        var parent = loadParentManifest(current)
+        var key = canonicalManifestPath(parent.file())
+        if (ancestors.has(key)) {
+            eprintln "novusc: cyclic parent reference involving " + parent.file()
+            exit(1)
+        }
+        ancestors[key] = true
+        reversed.append(parent)
+        current = parent
+    }
+    var ordered = []
+    var i = reversed.length() - 1
+    while (i >= 0) {
+        ordered.append(reversed[i])
+        i = i - 1
+    }
+    return ordered
+}
+
+// Fills empty scalar metadata on `leaf` from its parent chain (nearest parent
+// wins, child always overrides when set).
+method applyParentDefaults(Manifest leaf) {
+    if (leaf.parentName() == "") {
+        return
+    }
+    var chain = manifestChain(leaf)
+    var i = chain.length() - 2
+    while (i >= 0) {
+        var ancestor = chain[i]
+        if (leaf.version() == "" && ancestor.version() != "") {
+            leaf.version(ancestor.version())
+        }
+        if (leaf.novus() == "" && ancestor.novus() != "") {
+            leaf.novus(ancestor.novus())
+        }
+        if (leaf.author() == "" && ancestor.author() != "") {
+            leaf.author(ancestor.author())
+        }
+        if (leaf.identifier() == "" && ancestor.identifier() != "") {
+            leaf.identifier(ancestor.identifier())
+        }
+        if (leaf.cc() == "" && ancestor.cc() != "") {
+            leaf.cc(ancestor.cc())
+        }
+        i = i - 1
+    }
+}
+
+// Records every manifest file in `leaf`'s parent chain and declared local
+// modules into `deps["file:..."]` so run-cache invalidation tracks workspace
+// edits.
+method collectWorkspaceManifestDeps(string manifestFile, map<string, string> deps) {
+    if (manifestFile == "") {
+        return
+    }
+    var root = parseManifest(manifestFile)
+    var visited = {}
+    recordWorkspaceDeps(root, visited, deps, 0)
+}
+
+method recordWorkspaceDeps(Manifest current, map<string, bool> visited, map<string, string> deps, integer depth) {
+    if (depth > MAX_WORKSPACE_DEPTH) {
+        return
+    }
+    var key = canonicalManifestPath(current.file())
+    if (visited.has(key)) {
+        return
+    }
+    visited[key] = true
+    deps["file:" + path.absolute(current.file())] = "1"
+    for (modName in current.moduleOrder()) {
+        var modDir = path.absolute(path.join(current.dir(), current.modules()[modName]))
+        var modManifest = path.join(modDir, "project.nv")
+        if (fileExists(modManifest)) {
+            recordWorkspaceDeps(parseManifest(modManifest), visited, deps, depth + 1)
+        }
+    }
+    if (current.parentName() != "") {
+        recordWorkspaceDeps(loadParentManifest(current), visited, deps, depth + 1)
+    }
+}
+
+// Registers a local workspace module entry under `alias` when unused.
+method registerLocalModule(string alias, string modDir, string entryFile, map<string, string> modules) {
+    if (alias == "" || modules.has(alias)) {
+        return
+    }
+    modules[alias] = entryFile
+    modules[alias + "/"] = modDir
+}
+
+// Whether a parent workspace exposes its own importable library file.
+method parentHasLibraryEntry(Manifest parent): bool {
+    if (parent.lib() != "") {
+        return fileExists(path.join(parent.dir(), parent.lib()))
+    }
+    return fileExists(path.join(parent.dir(), "lib.nv"))
+}

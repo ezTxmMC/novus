@@ -25,6 +25,10 @@ method manifestSnippets(): array<Snippet> {
             "require \"#{1:github.com/user/lib}\" \"#{2:latest}\"").withVerify(verify).withFixtures({SNIPPETS_FIXTURE_KEY: SNIPPETS_FIXTURE_REQUIRE}),
         Snippet("mf_replace", ["replace"], "Use a local checkout instead of fetching (relative path)", manifest,
             "replace \"#{1:github.com/user/lib}\" \"#{2:../lib}\"").withVerify(verify).withFixtures({SNIPPETS_FIXTURE_KEY: SNIPPETS_FIXTURE_REPLACE}),
+        Snippet("mf_module", ["module"], "Declare a local workspace sub-module", manifest,
+            "module \"#{1:core}\" \"#{2:./core}\"").withVerify(verify).withFixtures({SNIPPETS_FIXTURE_KEY: SNIPPETS_FIXTURE_WS_MODULE}),
+        Snippet("mf_parent", ["parent"], "Link this sub-module to a parent workspace", manifest,
+            "parent \"#{1:workspace}\" \"#{2:..}\"").withVerify(verify).withFixtures({SNIPPETS_FIXTURE_KEY: SNIPPETS_FIXTURE_WS_PARENT}),
         Snippet("mf_lib", ["lib"], "Entry file when imported as a dependency", manifest,
             "lib \"#{1:lib.nv}\"").withVerify(verify),
         Snippet("mf_main", ["mainfile"], "Entry file of the program", manifest,
@@ -96,6 +100,12 @@ method snippetsManifestProject(Snippet snippet, string expansion): SnippetsProje
     }
     if (kind == SNIPPETS_FIXTURE_REPLACE) {
         text = "require \"" + SNIPPETS_LIBRARY_MODULE + "\"\n" + text
+    }
+    if (kind == SNIPPETS_FIXTURE_WS_MODULE) {
+        project.files["p/core/lib.nv"] = "package core\nmethod coreHello(): string {\n    return \"hi\"\n}\n"
+    }
+    if (kind == SNIPPETS_FIXTURE_WS_PARENT) {
+        project.files["project.nv"] = "project \"workspace\"\nversion \"0.1.0\"\nmodule \"t\" \"./p\"\n"
     }
     if (text.startsWith("project") == false) {
         text = "project \"t\"\n" + text

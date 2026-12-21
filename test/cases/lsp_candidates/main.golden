@@ -314,7 +314,7 @@ type: 0 snippets
 member: 0 snippets
 importTarget: 0 snippets
 annotation: 0 snippets
-manifest directive: project manifest require replace lib mainfile manifestfull projectfull
+manifest directive: project manifest require replace module parent lib mainfile manifestfull projectfull
 manifest value: 0
 == statement snippet sout (1)
   6 sout (Snippet) Print a line => println "${1:text}"
@@ -381,7 +381,7 @@ classMember: 26 offered, 24 ranked, duplicates []
 topLevel: 67 offered, 62 ranked, duplicates []
 nvhHeader: 8 offered, 6 ranked, duplicates []
 nvhOutside: 2 offered, 2 ranked, duplicates []
-manifest: 31 offered, 27 ranked
+manifest: 33 offered, 29 ranked
 #### unloaded files on disk
 == a named pipe is skipped (2)
   7 Alpha (Class) import @real => Alpha() +edit@14[import @real\n\n]

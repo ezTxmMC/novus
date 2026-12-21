@@ -49,21 +49,23 @@ method mergeManifestNative(string searchDir, map<string, object> meta) {
     if (manifestPath == "") {
         return
     }
-    var m = parseManifest(manifestPath)
-    if (m.cc() != "") { meta["cc"] = m.cc() }
-    for (v in m.links()) { appendUniqueText(meta["links"], v) }
-    for (v in m.cflags()) { appendUniqueText(meta["flags"], v) }
-    for (v in m.ldflags()) { appendUniqueText(meta["ldflags"], v) }
-    for (v in m.pkgconfigs()) { appendUniqueText(meta["pkgs"], v) }
-    for (v in m.includes()) {
-        var resolved = v
-        if (path.isAbsolute(v) == false) { resolved = path.join(m.dir(), v) }
-        appendUniqueText(meta["includes"], resolved)
-    }
-    for (v in m.libpaths()) {
-        var resolved = v
-        if (path.isAbsolute(v) == false) { resolved = path.join(m.dir(), v) }
-        appendUniqueText(meta["libpaths"], resolved)
+    var chain = manifestChain(parseManifest(manifestPath))
+    for (m in chain) {
+        if (m.cc() != "") { meta["cc"] = m.cc() }
+        for (v in m.links()) { appendUniqueText(meta["links"], v) }
+        for (v in m.cflags()) { appendUniqueText(meta["flags"], v) }
+        for (v in m.ldflags()) { appendUniqueText(meta["ldflags"], v) }
+        for (v in m.pkgconfigs()) { appendUniqueText(meta["pkgs"], v) }
+        for (v in m.includes()) {
+            var resolved = v
+            if (path.isAbsolute(v) == false) { resolved = path.join(m.dir(), v) }
+            appendUniqueText(meta["includes"], resolved)
+        }
+        for (v in m.libpaths()) {
+            var resolved = v
+            if (path.isAbsolute(v) == false) { resolved = path.join(m.dir(), v) }
+            appendUniqueText(meta["libpaths"], resolved)
+        }
     }
 }
 
@@ -75,10 +77,14 @@ method hasManifestNativeConfig(string searchDir): bool {
     if (manifestPath == "") {
         return false
     }
-    var m = parseManifest(manifestPath)
-    return m.cc() != "" || m.links().length() > 0 || m.includes().length() > 0 ||
-        m.libpaths().length() > 0 || m.cflags().length() > 0 ||
-        m.ldflags().length() > 0 || m.pkgconfigs().length() > 0
+    for (m in manifestChain(parseManifest(manifestPath))) {
+        if (m.cc() != "" || m.links().length() > 0 || m.includes().length() > 0 ||
+            m.libpaths().length() > 0 || m.cflags().length() > 0 ||
+            m.ldflags().length() > 0 || m.pkgconfigs().length() > 0) {
+            return true
+        }
+    }
+    return false
 }
 
 method mergeCliNative(map<string, string> options, map<string, object> meta) {

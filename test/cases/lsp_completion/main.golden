@@ -31,16 +31,17 @@ items: 7 incomplete=false
 context: manifest prefix=[re] replace=[re] detail=[directive]
   61_replace replace (Snippet) Use a local checkout instead of fetching (relative path) => replace "${1:github.com/user/lib}" "${2:../lib}"
   61_require require (Snippet) Dependency (git tag, branch, commit or latest) => require "${1:github.com/user/lib}" "${2:latest}"
+  63_parent parent (Snippet) Link this sub-module to a parent workspace => parent "${1:workspace}" "${2:..}"
   63_project project (Snippet) project.nv header => project "${1:github.com/user/app}"\nversion "${2:0.1.0}"\nmain "${3:main.nv}"\noutput "${4:app}"
   63_projectfull projectfull (Snippet) Complete project.nv with a dependency => project "${1:github.com/user/app}"\nversion "${2:0.1.0}"\nmain "main.nv"\noutput "${3:app}"\n\nrequire "${4:github.com/user/lib}" "${5:latest}"\n$0
-items: 4 incomplete=false
+items: 5 incomplete=false
 == directive on an empty line
 context: manifest prefix=[] replace=[] detail=[directive]
   51_author author (Keyword) keyword
   51_cc cc (Keyword) keyword
   51_cflag cflag (Keyword) keyword
   51_description description (Keyword) keyword
-items: 27 incomplete=false
+items: 29 incomplete=false
 == directive after a value is nothing
 context: suppressed
 items: 0 incomplete=false

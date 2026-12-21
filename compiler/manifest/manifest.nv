@@ -16,6 +16,8 @@ import parser
 //   novus "0.1.0-pre.alpha.2"               minimum compiler version (informational)
 //   require "github.com/user/lib" "v1.2.0"  dependency: git tag, branch, commit or "latest"
 //   replace "github.com/user/lib" "../lib"  use a local directory instead of fetching
+//   module "core" ["./core"]                declare a local workspace sub-module
+//   parent "workspace" [".."]               link this sub-module to a parent workspace project.nv
 
 define class Dependency {
     private final string module: get
@@ -48,6 +50,10 @@ define class Manifest {
     private final array<string> pkgconfigs: get
     private final array<Dependency> requires: get
     private final map<string, string> replaces: get
+    private final string parentName: get, set
+    private final string parentPath: get, set
+    private final map<string, string> modules: get
+    private final array<string> moduleOrder: get
 
     construct(string file, string dir) {
         this.file = file
@@ -75,6 +81,10 @@ define class Manifest {
         this.pkgconfigs = []
         this.requires = []
         this.replaces = {}
+        this.parentName = ""
+        this.parentPath = ""
+        this.modules = {}
+        this.moduleOrder = []
     }
 
     // The file other projects import when they require this one.
@@ -103,6 +113,13 @@ define class Manifest {
             }
         }
         requires.append(Dependency(module, version))
+    }
+
+    method addModule(string moduleName, string moduleDir) {
+        if (modules.has(moduleName) == false) {
+            moduleOrder.append(moduleName)
+        }
+        modules[moduleName] = moduleDir
     }
 }
 
@@ -133,14 +150,15 @@ method parseManifest(string file): Manifest {
 }
 
 method applySetting(Manifest m, string key, array<string> values, string line) {
-    if (key == "require" || key == "replace") {
+    if (key == "require" || key == "replace" || key == "module" || key == "parent") {
         applyModuleSetting(m, key, values, line)
         return
     }
     applyValueSetting(m, key, values, line)
 }
 
-// require "module" ["version"], replace "module" "directory"
+// require "module" ["version"], replace "module" "directory",
+// module "name" ["./name"], parent "name" [".."]
 method applyModuleSetting(Manifest m, string key, array<string> values, string line) {
     if (key == "require") {
         if (values.length() < 1 || values.length() > 2) {
@@ -158,6 +176,41 @@ method applyModuleSetting(Manifest m, string key, array<string> values, string l
             fail("replace needs a module path and a local directory", line)
         }
         m.replaces()[values[0]] = values[1]
+        return
+    }
+    if (key == "module") {
+        if (values.length() < 1 || values.length() > 2) {
+            fail("module needs a module name and an optional local directory", line)
+        }
+        if (values[0] == "") {
+            fail("module name cannot be empty", line)
+        }
+        var dir = "./" + values[0]
+        if (values.length() == 2) {
+            if (values[1] == "") {
+                fail("module directory cannot be empty", line)
+            }
+            dir = values[1]
+        }
+        m.addModule(values[0], dir)
+        return
+    }
+    if (key == "parent") {
+        if (values.length() < 1 || values.length() > 2) {
+            fail("parent needs a parent project name and an optional local directory", line)
+        }
+        if (values[0] == "") {
+            fail("parent name cannot be empty", line)
+        }
+        var dir = ".."
+        if (values.length() == 2) {
+            if (values[1] == "") {
+                fail("parent directory cannot be empty", line)
+            }
+            dir = values[1]
+        }
+        m.parentName(values[0])
+        m.parentPath(dir)
         return
     }
 }
@@ -252,7 +305,7 @@ method applyValueSetting(Manifest m, string key, array<string> values, string li
         m.pkgconfigs().append(value)
         return
     }
-    fail("unknown setting '" + key + "' (known: project, version, main, lib, output, novus, mode, title, width, height, icon, identifier, author, description, cc, link, include, libpath, cflag, ldflag, pkgconfig, require, replace)", line)
+    fail("unknown setting '" + key + "' (known: project, version, main, lib, output, novus, mode, title, width, height, icon, identifier, author, description, cc, link, include, libpath, cflag, ldflag, pkgconfig, require, replace, module, parent)", line)
 }
 
 method dirOf(string file): string {

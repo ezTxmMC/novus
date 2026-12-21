@@ -7,6 +7,12 @@ private final MANIFEST_UNTERMINATED_PREFIX = "unterminated string"
 private final MANIFEST_ONE_VALUE_SUFFIX = "' takes exactly one value"
 private final MANIFEST_REQUIRE_ARITY = "require needs a module path and an optional version"
 private final MANIFEST_REPLACE_ARITY = "replace needs a module path and a local directory"
+private final MANIFEST_MODULE_ARITY = "module needs a module name and an optional local directory"
+private final MANIFEST_PARENT_ARITY = "parent needs a parent project name and an optional local directory"
+private final MANIFEST_MODULE_EMPTY_NAME = "module name cannot be empty"
+private final MANIFEST_MODULE_EMPTY_DIR = "module directory cannot be empty"
+private final MANIFEST_PARENT_EMPTY_NAME = "parent name cannot be empty"
+private final MANIFEST_PARENT_EMPTY_DIR = "parent directory cannot be empty"
 
 // The wording of novusc for what it rejects in project.nv (compiler/manifest/manifest.nv), kept in one place together
 // with the stable code of each kind: the diagnostics layer names a problem by its code, never by its text.
@@ -36,6 +42,30 @@ method manifestRequireArityMessage(): string {
 
 method manifestReplaceArityMessage(): string {
     return MANIFEST_REPLACE_ARITY
+}
+
+method manifestModuleArityMessage(): string {
+    return MANIFEST_MODULE_ARITY
+}
+
+method manifestParentArityMessage(): string {
+    return MANIFEST_PARENT_ARITY
+}
+
+method manifestModuleEmptyNameMessage(): string {
+    return MANIFEST_MODULE_EMPTY_NAME
+}
+
+method manifestModuleEmptyDirMessage(): string {
+    return MANIFEST_MODULE_EMPTY_DIR
+}
+
+method manifestParentEmptyNameMessage(): string {
+    return MANIFEST_PARENT_EMPTY_NAME
+}
+
+method manifestParentEmptyDirMessage(): string {
+    return MANIFEST_PARENT_EMPTY_DIR
 }
 
 // `expected-setting`, `unknown-setting`, `values-must-be-quoted`, `unterminated-string` or `bad-arity`.

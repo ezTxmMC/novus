@@ -6,8 +6,8 @@ import nvh
 // project.nv it is built from, as a module the compiler writes on the fly.
 //
 //     project.name()      project.version()     project.main()      project.lib()
-//     project.output()    project.novus()       project.requires()  project.replaces()
-//     project.get(key)    project.all()
+//     project.output()    project.novus()       project.parent()    project.modules()
+//     project.requires()  project.replaces()    project.get(key)    project.all()
 //
 // NOTE: this file is part of the bootstrap chain: it must stay compilable
 // by the previous compiler snapshot (bootstrap/novusc.c).
@@ -22,6 +22,8 @@ method projectModuleSource(Manifest m): string {
     for (key in ["name", "version", "main", "lib", "output", "novus"]) {
         lines.append("method " + key + "(): string { return " + nvhLit(values[projectKeyOf(key)]) + " }")
     }
+    lines.append("method parent(): string { return " + nvhLit(m.parentName()) + " }")
+    lines.append("method modules(): array { return " + moduleRecords(m) + " }")
     lines.append("method requires(): array { return " + requireRecords(m) + " }")
     lines.append("method replaces(): array { return " + replaceRecords(m) + " }")
     lines.append("method all(): map { return " + valueMap(values) + " }")
@@ -62,6 +64,14 @@ method replaceRecords(Manifest m): string {
     var records = []
     for (module in m.replaces()) {
         records.append("{\"module\": " + nvhLit(module) + ", \"path\": " + nvhLit(m.replaces()[module]) + "}")
+    }
+    return "[" + records.join(", ") + "]"
+}
+
+method moduleRecords(Manifest m): string {
+    var records = []
+    for (name in m.moduleOrder()) {
+        records.append("{\"name\": " + nvhLit(name) + ", \"path\": " + nvhLit(m.modules()[name]) + "}")
     }
     return "[" + records.join(", ") + "]"
 }

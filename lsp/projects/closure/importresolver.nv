@@ -137,6 +137,9 @@ define class ImportResolver {
         if (entry.status == ModuleStatus.NotFetched) {
             return "import \"" + importPath + "\": the dependency " + entry.module + " @ " + entry.version + " is not fetched yet (run novusc deps)"
         }
+        if (entry.version == "local") {
+            return "import \"" + importPath + "\": the module directory of " + entry.module + " does not exist: " + entry.dir
+        }
         return "import \"" + importPath + "\": the replace target of " + entry.module + " does not exist: " + entry.dir
     }
 

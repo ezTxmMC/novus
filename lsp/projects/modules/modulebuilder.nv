@@ -18,14 +18,22 @@ define class ModuleTableBuilder {
 
     method build(ManifestFile root): ModuleTable {
         var table = ModuleTable()
-        this.resolve(root, table, true, 0)
+        modulesValidateParentChain(this.source, root, table)
+        var seen = {}
+        var originDir = manifestNormalizePath(root.dir)
+        this.resolve(root, table, true, true, seen, originDir, 0)
         this.markDirect(root, table)
         return table
     }
 
-    // `direct` means the root manifest requires the module, even when a nested manifest met it first and its
-    // version won (the first version seen wins, as in novusc).
+    // `direct` means the root manifest requires or declares the module, even when a nested manifest met it first
+    // and its version won (the first version seen wins, as in novusc).
     method markDirect(ManifestFile root, ModuleTable table) {
+        for (modName in root.moduleOrder) {
+            if (table.has(modName)) {
+                table.byModule[modName].direct = true
+            }
+        }
         for (requirement in root.requires) {
             if (table.has(requirement.module)) {
                 table.byModule[requirement.module].direct = true
@@ -33,18 +41,75 @@ define class ModuleTableBuilder {
         }
     }
 
-    method resolve(ManifestFile declaring, ModuleTable table, bool direct, integer depth) {
+    method resolve(ManifestFile declaring, ModuleTable table, bool direct, bool allowLocal, map<string, bool> seen, string originDir, integer depth) {
         if (depth > MAX_NESTING_DEPTH) {
             return
         }
+        var key = manifestNormalizePath(declaring.filePath)
+        if (key != "" && seen.has(key)) {
+            return
+        }
+        if (key != "") {
+            seen[key] = true
+        }
+        this.resolveLocalModules(declaring, table, direct, seen, originDir, depth)
         for (requirement in declaring.requires) {
             if (table.has(requirement.module) == false) {
-                this.resolveRequirement(declaring, requirement, table, direct, depth)
+                this.resolveRequirement(declaring, requirement, table, direct, seen, originDir, depth)
             }
+        }
+        this.resolveParent(declaring, table, allowLocal, seen, originDir, depth)
+    }
+
+    method resolveLocalModules(ManifestFile declaring, ModuleTable table, bool direct, map<string, bool> seen, string originDir, integer depth) {
+        for (modName in declaring.moduleOrder) {
+            var target = manifestJoinPath(declaring.dir, declaring.modules[modName])
+            if (originDir != "" && target == originDir) {
+                continue
+            }
+            if (table.has(modName)) {
+                continue
+            }
+            var status = this.statusOf(target, ModuleStatus.ReplaceMissing)
+            var entry = modulesLocalEntry(modName, target, status, declaring.filePath, direct)
+            table.add(entry)
+            if (entry.isReady() == false) {
+                continue
+            }
+            entry.entryFile = moduleEntryFile(this.source, target)
+            var nested = this.nestedManifest(target)
+            this.aliasLocalModule(nested, modName, entry, declaring.filePath, direct, table)
+            this.resolve(nested, table, false, true, seen, originDir, depth + 1)
         }
     }
 
-    method resolveRequirement(ManifestFile declaring, Requirement requirement, ModuleTable table, bool direct, integer depth) {
+    method aliasLocalModule(ManifestFile nested, string modName, ModuleEntry entry, string declaredIn, bool direct, ModuleTable table) {
+        if (nested.projectName == "" || nested.projectName == modName || table.has(nested.projectName)) {
+            return
+        }
+        var alias = modulesLocalEntry(nested.projectName, entry.dir, ModuleStatus.Ready, declaredIn, direct)
+        alias.entryFile = entry.entryFile
+        table.add(alias)
+    }
+
+    method resolveParent(ManifestFile declaring, ModuleTable table, bool allowLocal, map<string, bool> seen, string originDir, integer depth) {
+        if (allowLocal == false || declaring.parentName == "") {
+            return
+        }
+        var parent = modulesLoadValidParent(this.source, declaring)
+        if (parent.filePath == "") {
+            return
+        }
+        var parentDir = manifestNormalizePath(parent.dir)
+        if (parentDir != originDir && modulesParentHasLibrary(this.source, parent) && table.has(parent.projectName) == false) {
+            var entry = modulesLocalEntry(parent.projectName, parent.dir, ModuleStatus.Ready, declaring.filePath, false)
+            entry.entryFile = moduleEntryFile(this.source, parent.dir)
+            table.add(entry)
+        }
+        this.resolve(parent, table, false, true, seen, originDir, depth + 1)
+    }
+
+    method resolveRequirement(ManifestFile declaring, Requirement requirement, ModuleTable table, bool direct, map<string, bool> seen, string originDir, integer depth) {
         var entry = this.entryFor(declaring, requirement)
         entry.direct = direct
         table.add(entry)
@@ -53,7 +118,7 @@ define class ModuleTableBuilder {
         }
         entry.entryFile = moduleEntryFile(this.source, entry.dir)
         var nested = this.nestedManifest(entry.dir)
-        this.resolve(nested, table, false, depth + 1)
+        this.resolve(nested, table, false, entry.replaced, seen, originDir, depth + 1)
     }
 
     method entryFor(ManifestFile declaring, Requirement requirement): ModuleEntry {

@@ -83,7 +83,7 @@ method depsCommand(array<string> arguments): integer {
     }
     var modules = {}
     resolveModules(m, modules)
-    if (m.requires().length() == 0) {
+    if (m.requires().length() == 0 && modules.length() == 0) {
         println "no dependencies (add one with: novusc deps add <module> [version])"
         return 0
     }

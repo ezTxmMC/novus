@@ -52,10 +52,14 @@ define class ModuleMatch {
 define class ModuleTable {
     array<ModuleEntry> entries
     map<string, ModuleEntry> byModule
+    string parentErrorCode
+    string parentErrorMessage
 
     construct() {
         this.entries = []
         this.byModule = {}
+        this.parentErrorCode = ""
+        this.parentErrorMessage = ""
     }
 
     method add(ModuleEntry entry) {

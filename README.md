@@ -246,7 +246,18 @@ description "Short app description"       // optional package description
 require "github.com/user/geo" "v1.2.0"    // git tag, branch, commit hash or "latest"
 require "github.com/user/colors"          // = latest
 replace "github.com/user/geo" "../geo"    // develop against a local checkout
+module "core"                             // local workspace sub-module (default path "./core")
+module "api" "./services/api"             // local workspace sub-module at a custom path
+parent "my-workspace"                     // link sub-module to parent project.nv (default path "..")
 ```
+
+For multi-module workspaces, declare sub-modules in the root `project.nv` with
+`module "<name>" ["<path>"]` (path defaults to `"./<name>"`) and link each
+sub-module back with `parent "<name>" ["<path>"]` (path defaults to `".."`).
+Sub-modules automatically see all sibling modules (and the parent's `require` /
+`replace` dependencies) and inherit `version`, `novus`, `author`, `identifier`,
+and native build settings (`cc`, `include`, `libpath`, `link`, `cflag`,
+`ldflag`, `pkgconfig`) from their parent.
 
 Inside a project the commands need no file argument: `novusc run`,
 `novusc build` (uses `main`/`output`), `novusc check`, `novusc emit`.

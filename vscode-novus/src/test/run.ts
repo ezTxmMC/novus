@@ -427,9 +427,15 @@ console.log('modern syntax (alpha.11)');
   const termItems = complete(modernWs, a, offsetOf(modernSrc, 'term.green') + 'term.'.length);
   check(termItems.some(i => i.label === 'green') && termItems.some(i => i.label === 'stripAnsi'), 'completion on term. lists term methods');
 
-  const manifestSrc = 'project "github.com/user/app"\nversion "0.1.0"\nmode "window"\ntitle "Demo"\nwidth "1200"\nheight "800"\nicon "assets/icon.png"\n';
+  const manifestSrc = 'project "github.com/user/app"\nversion "0.1.0"\nmode "window"\ntitle "Demo"\nwidth "1200"\nheight "800"\nicon "assets/icon.png"\nmodule "core"\nmodule "api" "./services/api"\n';
   const manifestAnalysis = modernWs.analyze('file:///demo/project.nv', manifestSrc);
-  check(manifestAnalysis.diagnostics.length === 0, `project.nv with mode/title/width/height validates cleanly (${manifestAnalysis.diagnostics.map(d => d.message).join('; ')})`);
+  check(manifestAnalysis.diagnostics.length === 0, `project.nv with mode/title/width/height/module validates cleanly (${manifestAnalysis.diagnostics.map(d => d.message).join('; ')})`);
+  const childManifestSrc = 'project "core"\nparent "github.com/user/app"\nlib "lib.nv"\n';
+  const childManifestAnalysis = modernWs.analyze('file:///demo/core/project.nv', childManifestSrc);
+  check(childManifestAnalysis.diagnostics.length === 0, `child project.nv with parent validates cleanly (${childManifestAnalysis.diagnostics.map(d => d.message).join('; ')})`);
+  const childExplicitSrc = 'project "api"\nparent "github.com/user/app" "../.."\nmain "main.nv"\n';
+  const childExplicitAnalysis = modernWs.analyze('file:///demo/services/api/project.nv', childExplicitSrc);
+  check(childExplicitAnalysis.diagnostics.length === 0, `child project.nv with explicit parent path validates cleanly (${childExplicitAnalysis.diagnostics.map(d => d.message).join('; ')})`);
 
   const fmtModernIn = 'method m {\nvar x:map<string,array<integer>>={}\nvar v=a?.b??(ok?"y":"n")\nfor(i in 0..=10){\nx+=i\n}\ntry{\ndefer cleanup()\n}catch(e){\neprintln e\n}\n}\n';
   const fmtModernWant = 'method m {\n  var x: map<string, array<integer>> = {}\n  var v = a?.b ?? (ok ? "y" : "n")\n  for (i in 0..=10) {\n    x += i\n  }\n  try {\n    defer cleanup()\n  } catch (e) {\n    eprintln e\n  }\n}\n';

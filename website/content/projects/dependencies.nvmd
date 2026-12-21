@@ -61,6 +61,41 @@ replace "github.com/user/geo" "../geo"
 Perfect for developing a library and its consumer side by side; remove the
 line to go back to the published version.
 
+## Multi-module workspaces
+
+For monorepos and multi-module projects, declare sub-modules directly in the
+workspace root `project.nv` using `module`, and link each sub-module back with
+`parent`:
+
+```nv
+// project.nv (workspace root)
+project "my-workspace"
+version "1.0.0"
+
+module "core"                     // defaults to "./core"
+module "api" "./services/api"     // explicit relative path
+```
+
+```nv
+// core/project.nv
+project "core"
+parent "my-workspace"             // defaults to ".."
+lib "lib.nv"
+```
+
+```nv
+// services/api/project.nv
+project "api"
+parent "my-workspace" "../.."     // explicit path back to workspace root
+main "main.nv"
+```
+
+Every sub-module can immediately `import "core"` or `import "core/subpkg"`
+without `require`/`replace` boilerplate, and inherits shared metadata
+(`version`, `novus`, `author`, `identifier`) plus native C/C++/HIP build
+flags (`cc`, `include`, `libpath`, `link`, `cflag`, `ldflag`, `pkgconfig`)
+and workspace `require`/`replace` dependencies from its parent.
+
 <Callout type="warning">
 There is no lock file yet. `latest` means whatever the default branch is at
 the moment of fetching - pin tags for reproducible builds.

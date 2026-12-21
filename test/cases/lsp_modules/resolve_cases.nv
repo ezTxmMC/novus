@@ -76,10 +76,31 @@ method runCycleResolution() {
     showTable("no requires", buildTable({}, "project \"p\"\n"))
 }
 
+method runWorkspaceResolution() {
+    var files = {
+        "/ws/project.nv": "project \"acme-ws\"\nmodule \"core\"\nmodule \"api\" \"./services/api\"\nmodule \"missing\"\n",
+        "/ws/core/project.nv": "project \"acme/core\"\nparent \"acme-ws\"\nlib \"lib.nv\"\n",
+        "/ws/core/lib.nv": "package core",
+        "/ws/services/api/project.nv": "project \"api\"\nparent \"acme-ws\" \"../..\"\nmain \"main.nv\"\n",
+        "/ws/services/api/main.nv": "package main"
+    }
+    var source = MemoryTextSource(files)
+    var root = parseManifestText("/ws/project.nv", files["/ws/project.nv"])
+    showTable("workspace root modules", ModuleTableBuilder(source, "/cache").build(root))
+    var child = parseManifestText("/ws/services/api/project.nv", files["/ws/services/api/project.nv"])
+    var childTable = ModuleTableBuilder(source, "/cache").build(child)
+    showTable("workspace child resolves sibling via parent", childTable)
+    println("  parentError=[" + childTable.parentErrorCode + "]")
+    var badChild = parseManifestText("/ws/services/api/project.nv", "project \"api\"\nparent \"wrong-ws\" \"../..\"\n")
+    var badTable = ModuleTableBuilder(source, "/cache").build(badChild)
+    println("  mismatchError=[" + badTable.parentErrorCode + "]")
+}
+
 method runResolveCases() {
     runBasicResolution()
     runReplaceResolution()
     runTransitiveResolution()
     runDirectResolution()
     runCycleResolution()
+    runWorkspaceResolution()
 }

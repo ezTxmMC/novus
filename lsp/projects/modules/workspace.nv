@@ -1,0 +1,102 @@
+package modules
+
+import base/platform
+import projects/manifest
+
+private final MODULES_DEFAULT_PARENT = ".."
+private final MODULES_LOCAL_VERSION = "local"
+private final MODULES_PARENT_NOT_FOUND = "parent-not-found"
+private final MODULES_PARENT_MISMATCH = "parent-mismatch"
+private final MODULES_PARENT_CYCLE = "parent-cycle"
+
+// Resolves the manifest path of `child`'s declared `parent`, or "" when none.
+method modulesParentManifestPath(ManifestFile child): string {
+    if (child.parentName == "") {
+        return ""
+    }
+    var rel = child.parentPath
+    if (rel == "") {
+        rel = MODULES_DEFAULT_PARENT
+    }
+    return manifestJoinPath(manifestJoinPath(child.dir, rel), MODULES_MANIFEST_NAME)
+}
+
+// Loads `child`'s immediate parent manifest if the file exists and its `project` matches; returns an empty
+// ManifestFile otherwise.
+method modulesLoadValidParent(TextSource source, ManifestFile child): ManifestFile {
+    var parentPath = modulesParentManifestPath(child)
+    if (parentPath == "" || source.exists(parentPath) == false || source.isDirectory(parentPath)) {
+        return ManifestFile("")
+    }
+    var parent = parseManifestText(parentPath, source.textOf(parentPath))
+    if (parent.projectName != child.parentName) {
+        return ManifestFile("")
+    }
+    return parent
+}
+
+// Validates the `parent` chain starting at `root` and records the first problem on `table`.
+method modulesValidateParentChain(TextSource source, ManifestFile root, ModuleTable table) {
+    if (root.parentName == "") {
+        return
+    }
+    var ancestors = {}
+    if (root.filePath != "") {
+        ancestors[manifestNormalizePath(root.filePath)] = true
+    }
+    var current = root
+    var depth = 0
+    while (current.parentName != "") {
+        depth = depth + 1
+        if (depth > MAX_NESTING_DEPTH) {
+            table.parentErrorCode = MODULES_PARENT_CYCLE
+            table.parentErrorMessage = "parent manifest chain exceeds maximum depth"
+            return
+        }
+        var parentPath = modulesParentManifestPath(current)
+        if (source.exists(parentPath) == false || source.isDirectory(parentPath)) {
+            table.parentErrorCode = MODULES_PARENT_NOT_FOUND
+            table.parentErrorMessage = "parent '" + current.parentName + "' project.nv not found: " + parentPath
+            return
+        }
+        var normPath = manifestNormalizePath(parentPath)
+        if (ancestors.has(normPath)) {
+            table.parentErrorCode = MODULES_PARENT_CYCLE
+            table.parentErrorMessage = "cyclic parent reference involving " + parentPath
+            return
+        }
+        ancestors[normPath] = true
+        var parent = parseManifestText(parentPath, source.textOf(parentPath))
+        if (parent.projectName != current.parentName) {
+            table.parentErrorCode = MODULES_PARENT_MISMATCH
+            table.parentErrorMessage = modulesMismatchMessage(current.parentName, parentPath, parent.projectName)
+            return
+        }
+        current = parent
+    }
+}
+
+method modulesMismatchMessage(string expected, string parentPath, string actual): string {
+    var found = "no project name"
+    if (actual != "") {
+        found = "project '" + actual + "'"
+    }
+    return "parent project mismatch: expected '" + expected + "' but " + parentPath + " declares " + found
+}
+
+// Whether a parent workspace exposes its own importable library file.
+method modulesParentHasLibrary(TextSource source, ManifestFile parent): bool {
+    if (parent.libFile != "") {
+        var explicit = manifestJoinPath(parent.dir, parent.libFile)
+        return source.exists(explicit) && source.isDirectory(explicit) == false
+    }
+    var defaultLib = manifestJoinPath(parent.dir, MODULES_LIBRARY_ENTRY)
+    return source.exists(defaultLib) && source.isDirectory(defaultLib) == false
+}
+
+method modulesLocalEntry(string name, string dir, ModuleStatus status, string declaredIn, bool direct): ModuleEntry {
+    var entry = ModuleEntry(name, MODULES_LOCAL_VERSION, dir, status, declaredIn)
+    entry.replaced = true
+    entry.direct = direct
+    return entry
+}

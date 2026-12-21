@@ -11,8 +11,11 @@ private final DIAGNOSTICS_REPLACE_WITHOUT_REQUIRE = "replace-without-require"
 private final DIAGNOSTICS_ABSOLUTE_REPLACE = "absolute-replace-unsupported"
 private final DIAGNOSTICS_NOT_FETCHED = "dependency-not-fetched"
 private final DIAGNOSTICS_REPLACE_MISSING = "replace-target-missing"
+private final DIAGNOSTICS_MODULE_MISSING = "module-target-missing"
 private final DIAGNOSTICS_KEY_REQUIRE = "require"
 private final DIAGNOSTICS_KEY_REPLACE = "replace"
+private final DIAGNOSTICS_KEY_MODULE = "module"
+private final DIAGNOSTICS_KEY_PARENT = "parent"
 
 // The diagnostics of a `project.nv` buffer (5.9, V84): what the tolerant reader found, three notes derived from the
 // directives (novusc accepts those manifests, so they are no reader issues) and the state of the dependencies.
@@ -107,6 +110,9 @@ define class ManifestDiagnostics based DiagnosticProducer {
 
     method dependencyStates(Document document, object manifest, ModuleTable modules): array<Diagnostic> {
         var found = []
+        if (modules.parentErrorCode != "") {
+            this.noteParentIssue(manifest, modules, found)
+        }
         for (entry in modules.entries) {
             if (entry.direct == false || entry.isReady()) {
                 continue
@@ -119,6 +125,14 @@ define class ManifestDiagnostics based DiagnosticProducer {
             }
         }
         return found
+    }
+
+    method noteParentIssue(object manifest, ModuleTable modules, array<Diagnostic> found) {
+        for (directive in manifest.directives) {
+            if (directive.key == DIAGNOSTICS_KEY_PARENT) {
+                found.append(diagnosticsFinding(this.directiveSpan(directive), Severity.Error, modules.parentErrorCode, modules.parentErrorMessage))
+            }
+        }
     }
 
     method noteNotFetched(Document document, object manifest, ModuleEntry entry, array<Diagnostic> found) {
@@ -136,11 +150,25 @@ define class ManifestDiagnostics based DiagnosticProducer {
 
     method noteReplaceMissing(object manifest, ModuleEntry entry, array<Diagnostic> found) {
         for (directive in manifest.directives) {
-            if (directive.key == DIAGNOSTICS_KEY_REPLACE && directive.values.length() > 0 && directive.values[0] == entry.module) {
+            if (directive.values.length() == 0 || directive.values[0] != entry.module) {
+                continue
+            }
+            if (directive.key == DIAGNOSTICS_KEY_REPLACE) {
                 var message = "the replace target '" + this.targetOf(directive) + "' of '" + entry.module + "' does not exist"
                 found.append(diagnosticsFinding(this.directiveSpan(directive), Severity.Error, DIAGNOSTICS_REPLACE_MISSING, message))
             }
+            if (directive.key == DIAGNOSTICS_KEY_MODULE) {
+                var message = "the module directory '" + this.moduleTargetOf(directive) + "' of '" + entry.module + "' does not exist"
+                found.append(diagnosticsFinding(this.directiveSpan(directive), Severity.Error, DIAGNOSTICS_MODULE_MISSING, message))
+            }
         }
+    }
+
+    method moduleTargetOf(object directive): string {
+        if (directive.values.length() > 1) {
+            return directive.values[1]
+        }
+        return "./" + directive.values[0]
     }
 
     method targetOf(object directive): string {

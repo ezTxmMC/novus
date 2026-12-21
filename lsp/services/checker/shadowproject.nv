@@ -2,9 +2,11 @@ package checker
 
 import path
 
-// project.nv of the shadow tree: a relative `replace` target keeps pointing at the same real directory.
-// An absolute target is left alone (novusc does not support it anyway).
+// project.nv of the shadow tree: relative `replace`, `module` and `parent` targets keep pointing at the same
+// real directories. Absolute targets are left alone.
 private final CHECKER_REPLACE_WORD = "replace"
+private final CHECKER_MODULE_WORD = "module"
+private final CHECKER_PARENT_WORD = "parent"
 private final CHECKER_MANIFEST_QUOTE = "\""
 private final CHECKER_LINE_FEED = "\n"
 private final CHECKER_WORD_BOUNDARIES = [" ", "\t", "\""]
@@ -12,17 +14,17 @@ private final CHECKER_WORD_BOUNDARIES = [" ", "\t", "\""]
 method checkerShadowManifest(string manifestText, string realRoot, string shadowDir): string {
     var rewritten = []
     for (line in manifestText.split(CHECKER_LINE_FEED)) {
-        rewritten.append(checkerRewriteReplaceLine(line, realRoot, shadowDir))
+        rewritten.append(checkerRewritePathLine(line, realRoot, shadowDir))
     }
     return rewritten.join(CHECKER_LINE_FEED)
 }
 
-method checkerIsReplaceLine(string line): bool {
+method checkerStartsDirective(string line, string word): bool {
     var trimmed = line.trim()
-    if (trimmed.startsWith(CHECKER_REPLACE_WORD) == false) {
+    if (trimmed.startsWith(word) == false) {
         return false
     }
-    var next = checkerCharAt(trimmed, CHECKER_REPLACE_WORD.length())
+    var next = checkerCharAt(trimmed, word.length())
     for (boundary in CHECKER_WORD_BOUNDARIES) {
         if (next == boundary) {
             return true
@@ -31,11 +33,21 @@ method checkerIsReplaceLine(string line): bool {
     return false
 }
 
-// `replace "module" "target"`: only the text of the second quoted string changes.
-method checkerRewriteReplaceLine(string line, string realRoot, string shadowDir): string {
-    if (checkerIsReplaceLine(line) == false) {
-        return line
+method checkerRewritePathLine(string line, string realRoot, string shadowDir): string {
+    if (checkerStartsDirective(line, CHECKER_REPLACE_WORD)) {
+        return checkerRewriteSecondQuote(line, realRoot, shadowDir)
     }
+    if (checkerStartsDirective(line, CHECKER_MODULE_WORD)) {
+        return checkerRewriteOptionalTarget(line, realRoot, shadowDir, false)
+    }
+    if (checkerStartsDirective(line, CHECKER_PARENT_WORD)) {
+        return checkerRewriteOptionalTarget(line, realRoot, shadowDir, true)
+    }
+    return line
+}
+
+// `replace "module" "target"`, `module "name" "target"`, `parent "name" "target"`: rewrites the second string.
+method checkerRewriteSecondQuote(string line, string realRoot, string shadowDir): string {
     var quotes = checkerQuotePositions(line)
     if (quotes.length() < 4) {
         return line
@@ -46,6 +58,28 @@ method checkerRewriteReplaceLine(string line, string realRoot, string shadowDir)
     }
     var moved = path.relative(shadowDir, path.join(realRoot, target))
     return line.substring(0, quotes[2] + 1) + moved + line.substring(quotes[3], line.length())
+}
+
+// `module "name"` defaults to "./name" and `parent "name"` defaults to "..": materialize the implicit path
+// relative to `shadowDir` when only one string argument is written.
+method checkerRewriteOptionalTarget(string line, string realRoot, string shadowDir, bool isParent): string {
+    var quotes = checkerQuotePositions(line)
+    if (quotes.length() >= 4) {
+        return checkerRewriteSecondQuote(line, realRoot, shadowDir)
+    }
+    if (quotes.length() < 2) {
+        return line
+    }
+    var first = line.substring(quotes[0] + 1, quotes[1])
+    if (first == "") {
+        return line
+    }
+    var target = "./" + first
+    if (isParent) {
+        target = ".."
+    }
+    var moved = path.relative(shadowDir, path.join(realRoot, target))
+    return line.substring(0, quotes[1] + 1) + " \"" + moved + "\"" + line.substring(quotes[1] + 1, line.length())
 }
 
 method checkerQuotePositions(string line): array<integer> {

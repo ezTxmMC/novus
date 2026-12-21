@@ -163,6 +163,44 @@ method resolveModules(Manifest m, map<string, string> modules, bool offline) {
 }
 
 method resolveModules(Manifest m, map<string, string> modules, bool offline, bool allowReplace) {
+    var seen = {}
+    var originDir = canonicalDirPath(m.dir())
+    resolveModulesInner(m, modules, offline, allowReplace, seen, originDir, 0)
+}
+
+method resolveLocalModules(Manifest m, map<string, string> modules, bool offline, map<string, bool> seen, string originDir, integer depth) {
+    for (modName in m.moduleOrder()) {
+        var modDir = path.absolute(path.join(m.dir(), m.modules()[modName]))
+        if (os.isDir(modDir) == false) {
+            eprintln "novusc: module '" + modName + "' directory not found: " + modDir
+            exit(1)
+        }
+        if (canonicalDirPath(modDir) == originDir) {
+            continue
+        }
+        var entry = moduleEntry(modDir)
+        registerLocalModule(modName, modDir, entry, modules)
+        var nested = path.join(modDir, "project.nv")
+        if (fileExists(nested)) {
+            var child = parseManifest(nested)
+            if (child.name() != "" && child.name() != modName) {
+                registerLocalModule(child.name(), modDir, entry, modules)
+            }
+            resolveModulesInner(child, modules, offline, true, seen, originDir, depth + 1)
+        }
+    }
+}
+
+method resolveModulesInner(Manifest m, map<string, string> modules, bool offline, bool allowReplace, map<string, bool> seen, string originDir, integer depth) {
+    if (depth > MAX_WORKSPACE_DEPTH) {
+        return
+    }
+    var manifestKey = canonicalManifestPath(m.file())
+    if (seen.has(manifestKey)) {
+        return
+    }
+    seen[manifestKey] = true
+    resolveLocalModules(m, modules, offline, seen, originDir, depth)
     for (d in m.requires()) {
         var key = d.module()
         if (modules.has(key)) {
@@ -185,8 +223,16 @@ method resolveModules(Manifest m, map<string, string> modules, bool offline, boo
         modules[key + "/"] = dir
         var nested = path.join(dir, "project.nv")
         if (fileExists(nested)) {
-            resolveModules(parseManifest(nested), modules, offline, fromReplace)
+            resolveModulesInner(parseManifest(nested), modules, offline, fromReplace, seen, originDir, depth + 1)
         }
+    }
+    if (allowReplace && m.parentName() != "") {
+        manifestChain(m)
+        var parent = loadParentManifest(m)
+        if (canonicalDirPath(parent.dir()) != originDir && parentHasLibraryEntry(parent)) {
+            registerLocalModule(parent.name(), parent.dir(), moduleEntry(parent.dir()), modules)
+        }
+        resolveModulesInner(parent, modules, offline, true, seen, originDir, depth + 1)
     }
 }
 
@@ -201,6 +247,7 @@ method modulesFor(string manifestFile, bool offline): map<string, string> {
         return modules
     }
     var m = parseManifest(manifestFile)
+    applyParentDefaults(m)
     resolveModules(m, modules, offline)
     modules[PROJECT_MODULE_KEY] = projectModuleSource(m)
     return modules

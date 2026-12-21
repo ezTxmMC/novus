@@ -120,6 +120,7 @@ method generateWithOptions(string source, string mode, map<string, string> optio
         progressUpdateDetail(path.basename(manifest))
     }
     var modules = modulesFor(manifest, options.has("--offline"))
+    collectWorkspaceManifestDeps(manifest, deps)
     var appOpts = appOptionsFor(manifest, options)
     if (appOpts.has("icon") && fileExists(appOpts["icon"])) {
         deps["file:" + path.absolute(appOpts["icon"])] = "1"
@@ -151,6 +152,7 @@ method generateBuildWithOptions(string source, string mode, integer shardCount, 
         progressUpdateDetail(path.basename(manifest))
     }
     var modules = modulesFor(manifest, options.has("--offline"))
+    collectWorkspaceManifestDeps(manifest, deps)
     var appOpts = appOptionsFor(manifest, options)
     if (appOpts.has("icon") && fileExists(appOpts["icon"])) {
         deps["file:" + path.absolute(appOpts["icon"])] = "1"

@@ -79,6 +79,10 @@ define class ManifestFile {
     array<Requirement> requires
     map<string, Requirement> requireIndex
     map<string, string> replaces
+    string parentName
+    string parentPath
+    map<string, string> modules
+    array<string> moduleOrder
     array<ManifestDirective> directives
     array<ManifestIssue> issues
 
@@ -93,6 +97,10 @@ define class ManifestFile {
         this.requires = []
         this.requireIndex = {}
         this.replaces = {}
+        this.parentName = ""
+        this.parentPath = ""
+        this.modules = {}
+        this.moduleOrder = []
         this.directives = []
         this.issues = []
     }
@@ -136,5 +144,12 @@ define class ManifestFile {
             return this.requireIndex[module]
         }
         return nothing()
+    }
+
+    method addModule(string moduleName, string moduleDir) {
+        if (this.modules.has(moduleName) == false) {
+            this.moduleOrder.append(moduleName)
+        }
+        this.modules[moduleName] = moduleDir
     }
 }

@@ -115,6 +115,7 @@ method applyManifestDefaults(BundleConfig cfg, string source) {
         return
     }
     var projectMeta = parseManifest(manifestPath)
+    applyParentDefaults(projectMeta)
     if (cfg.appName() == "") {
         if (projectMeta.title() != "") {
             cfg.appName(projectMeta.title())

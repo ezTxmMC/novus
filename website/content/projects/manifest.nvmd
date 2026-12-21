@@ -40,6 +40,9 @@ pkgconfig "gtk+-3.0"                      // pkg-config dependency
 
 require "github.com/user/geo" "v1.2.0"    // dependency
 replace "github.com/user/geo" "../geo"    // use a local checkout instead
+module "core"                             // local workspace sub-module (default "./core")
+module "api" "./services/api"             // local workspace sub-module at custom path
+parent "workspace"                        // in a sub-module: parent project.nv (default "..")
 ```
 
 ## Settings
@@ -64,6 +67,8 @@ replace "github.com/user/geo" "../geo"    // use a local checkout instead
 | `novus` | minimum compiler version, informational |
 | `require` | dependency: module path plus git tag, branch, commit or `latest` |
 | `replace` | develop against a local directory instead of fetching |
+| `module` | declare a local workspace sub-module: `module "<name>" ["<path>"]` (default `"./<name>"`) |
+| `parent` | link a sub-module to its parent workspace: `parent "<name>" ["<path>"]` (default `".."`) |
 
 ## Creating one
 

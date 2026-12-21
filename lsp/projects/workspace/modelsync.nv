@@ -177,6 +177,9 @@ define class WorkspaceEvents {
         if (model.layout.manifestPath == manifestPath) {
             return true
         }
+        if (model.layout.manifest.parentName != "" && manifestJoinPath(manifestJoinPath(model.layout.manifest.dir, model.layout.manifest.parentPath), "project.nv") == manifestPath) {
+            return true
+        }
         for (entry in model.modules.entries) {
             if (entry.declaredIn == manifestPath || entry.dir == folder) {
                 return true

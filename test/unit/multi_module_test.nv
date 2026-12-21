@@ -1,0 +1,152 @@
+package main
+
+import json
+import os
+import path
+import test
+
+// End-to-end tests for multi-module workspaces (`module` and `parent` in project.nv).
+
+method novuscBin(): string {
+    var envBin = os.env("NOVUSC")
+    if (envBin != "" && os.isFile(envBin)) {
+        return envBin
+    }
+    var ext = ""
+    if (os.platform() == "windows") {
+        ext = ".exe"
+    }
+    var local = path.join(os.cwd(), "build", "novusc" + ext)
+    if (os.isFile(local)) {
+        return local
+    }
+    return "novusc" + ext
+}
+
+method setupWorkspace(string root) {
+    os.mkdir(path.join(root, "core", "math"))
+    os.mkdir(path.join(root, "services", "api"))
+    os.writeFile(path.join(root, "project.nv"),
+        "project \"acme-ws\"\n" +
+        "version \"2.5.0\"\n" +
+        "novus \"0.1.0-pre.alpha.13\"\n" +
+        "main \"main.nv\"\n" +
+        "cflag \"-DNV_WS_TAG=77\"\n\n" +
+        "module \"core\"\n" +
+        "module \"api\" \"./services/api\"\n")
+    os.writeFile(path.join(root, "main.nv"),
+        "package main\nimport \"acme/core\"\nimport project\n" +
+        "method main {\n    println greetCore(\"root\") + \"|\" + project.modules().length()\n}\n")
+    os.writeFile(path.join(root, "core", "project.nv"),
+        "project \"acme/core\"\nparent \"acme-ws\"\nlib \"lib.nv\"\n")
+    os.writeFile(path.join(root, "core", "lib.nv"),
+        "package core\nmethod greetCore(string who): string { return \"core:\" + who }\n")
+    os.writeFile(path.join(root, "core", "math", "vec.nv"),
+        "package math\nmethod scaleSum(integer left, integer right): integer { return (left + right) * 2 }\n")
+    os.writeFile(path.join(root, "core", "core_test.nv"),
+        "package main\nimport @lib\nimport math\nimport test\n" +
+        "method testCore() {\n    test.assertEqual(greetCore(\"ok\"), \"core:ok\", \"core greet\")\n" +
+        "    test.assertEqual(scaleSum(3, 4), 14, \"math scaleSum\")\n}\n")
+    os.writeFile(path.join(root, "services", "api", "project.nv"),
+        "project \"api\"\nparent \"acme-ws\" \"../..\"\nmain \"main.nv\"\n")
+    os.writeFile(path.join(root, "services", "api", "main.nv"),
+        "package main\nimport \"core\"\nimport \"core/math\"\nimport project\n" +
+        "method wsTag(): integer {\n    var tag = 0\n    c { " + chr(36) + "tag = nv_int(NV_WS_TAG); }\n    return tag\n}\n" +
+        "method main {\n    println greetCore(\"api\") + \"|\" + scaleSum(3, 4) + \"|\" + project.version() + \"|\" + project.parent() + \"|\" + wsTag()\n}\n")
+    os.writeFile(path.join(root, "services", "api", "api_test.nv"),
+        "package main\nimport \"core\"\nimport test\n" +
+        "method testApiCallsCore() {\n    test.assertEqual(greetCore(\"svc\"), \"core:svc\", \"sibling import in test\")\n}\n")
+}
+
+method testMultiModuleWorkspaceRunAndTest() {
+    var bin = novuscBin()
+    var root = test.tempDir("nv-multi-mod")
+    setupWorkspace(root)
+    var apiDir = path.join(root, "services", "api")
+
+    var childRun = os.spawnWith(bin, ["run"], {"cwd": apiDir})
+    test.assertEqual(childRun["code"], 0, "child module run exit 0: " + childRun["stderr"])
+    test.assertEqual(("" + childRun["stdout"]).trim(), "core:api|14|2.5.0|acme-ws|77", "child inherits version, parent, cflag and imports sibling")
+
+    var rootRun = os.spawnWith(bin, ["run"], {"cwd": root})
+    test.assertEqual(rootRun["code"], 0, "root workspace run exit 0: " + rootRun["stderr"])
+    test.assertEqual(("" + rootRun["stdout"]).trim(), "core:root|2", "root imports module via project alias and reads project.modules()")
+
+    var depsOut = os.spawnWith(bin, ["deps"], {"cwd": apiDir})
+    test.assertEqual(depsOut["code"], 0, "deps inside child exits 0")
+    test.assertContains("" + depsOut["stdout"], "core -> ", "deps lists sibling module")
+
+    var testsOut = os.spawnWith(bin, ["test", "--json"], {"cwd": root})
+    test.assertEqual(testsOut["code"], 0, "workspace test runs all module tests")
+    var report = json.parse("" + testsOut["stdout"])
+    test.assertEqual(report["passed"], 2, "both core_test and api_test passed")
+    test.assertEqual(report["failed"], 0, "zero test failures")
+
+    var docOut = os.spawnWith(bin, ["doctor", "--json"], {"cwd": root})
+    var doc = json.parse("" + docOut["stdout"])
+    test.assertEqual(doc["project"]["modules"].length(), 2, "doctor reports workspace modules")
+    os.removeAll(root)
+}
+
+method testMultiModuleParentLibraryAndNested() {
+    var bin = novuscBin()
+    var root = test.tempDir("nv-parent-lib")
+    os.mkdir(path.join(root, "sub"))
+    os.writeFile(path.join(root, "project.nv"),
+        "project \"base-ws\"\nversion \"1.0.0\"\nlib \"lib.nv\"\nmodule \"sub\"\n")
+    os.writeFile(path.join(root, "lib.nv"),
+        "package base\nmethod baseBanner(): string { return \"from-parent\" }\n")
+    os.writeFile(path.join(root, "sub", "project.nv"),
+        "project \"sub\"\nparent \"base-ws\"\nmain \"main.nv\"\n")
+    os.writeFile(path.join(root, "sub", "main.nv"),
+        "package main\nimport \"base-ws\"\nmethod main { println baseBanner() }\n")
+
+    var ran = os.spawnWith(bin, ["run"], {"cwd": path.join(root, "sub")})
+    test.assertEqual(ran["code"], 0, "child imports parent library")
+    test.assertEqual(("" + ran["stdout"]).trim(), "from-parent", "parent lib output")
+    os.removeAll(root)
+}
+
+method testMultiModuleErrorsAndParentCycle() {
+    var bin = novuscBin()
+    var root = test.tempDir("nv-multi-err")
+
+    var missingParent = path.join(root, "missing-parent")
+    os.mkdir(missingParent)
+    os.writeFile(path.join(missingParent, "project.nv"), "project \"a\"\nparent \"ghost\" \"./nope\"\nmain \"main.nv\"\n")
+    os.writeFile(path.join(missingParent, "main.nv"), "package main\nmethod main {}\n")
+    var r1 = os.spawnWith(bin, ["check"], {"cwd": missingParent})
+    test.assertTrue(r1["code"] != 0, "missing parent fails")
+    test.assertContains("" + r1["stderr"], "project.nv not found", "missing parent message")
+
+    var mismatchRoot = path.join(root, "mismatch")
+    var mismatchChild = path.join(mismatchRoot, "child")
+    os.mkdir(mismatchChild)
+    os.writeFile(path.join(mismatchRoot, "project.nv"), "project \"real-ws\"\n")
+    os.writeFile(path.join(mismatchChild, "project.nv"), "project \"child\"\nparent \"wrong-ws\"\nmain \"main.nv\"\n")
+    os.writeFile(path.join(mismatchChild, "main.nv"), "package main\nmethod main {}\n")
+    var r2 = os.spawnWith(bin, ["check"], {"cwd": mismatchChild})
+    test.assertTrue(r2["code"] != 0, "mismatched parent fails")
+    test.assertContains("" + r2["stderr"], "parent project mismatch", "mismatch message")
+
+    var missingMod = path.join(root, "missing-mod")
+    os.mkdir(missingMod)
+    os.writeFile(path.join(missingMod, "project.nv"), "project \"ws\"\nmodule \"ghost\"\nmain \"main.nv\"\n")
+    os.writeFile(path.join(missingMod, "main.nv"), "package main\nmethod main {}\n")
+    var r3 = os.spawnWith(bin, ["check"], {"cwd": missingMod})
+    test.assertTrue(r3["code"] != 0, "missing module dir fails")
+    test.assertContains("" + r3["stderr"], "directory not found", "missing module message")
+
+    var cycA = path.join(root, "cyc-a")
+    var cycB = path.join(root, "cyc-b")
+    os.mkdir(cycA)
+    os.mkdir(cycB)
+    os.writeFile(path.join(cycA, "project.nv"), "project \"cyc-a\"\nparent \"cyc-b\" \"../cyc-b\"\nmain \"main.nv\"\n")
+    os.writeFile(path.join(cycA, "main.nv"), "package main\nmethod main {}\n")
+    os.writeFile(path.join(cycB, "project.nv"), "project \"cyc-b\"\nparent \"cyc-a\" \"../cyc-a\"\nmain \"main.nv\"\n")
+    var r4 = os.spawnWith(bin, ["check"], {"cwd": cycA})
+    test.assertTrue(r4["code"] != 0, "cyclic parent fails")
+    test.assertContains("" + r4["stderr"], "cyclic parent reference", "cyclic parent message")
+
+    os.removeAll(root)
+}

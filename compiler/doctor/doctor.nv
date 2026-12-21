@@ -75,10 +75,17 @@ method doctorCollect(): map<string, object> {
         "pkg-config": doctorDetectVersion("pkg-config", "--version")
     }
     var manifestPath = findManifest(".")
-    var projInfo = {"found": false, "file": "", "name": "", "version": ""}
+    var projInfo = {"found": false, "file": "", "name": "", "version": "", "parent": "", "modules": []}
     if (manifestPath != "") {
         var m = parseManifest(manifestPath)
-        projInfo = {"found": true, "file": manifestPath, "name": m.name(), "version": m.version()}
+        projInfo = {
+            "found": true,
+            "file": manifestPath,
+            "name": m.name(),
+            "version": m.version(),
+            "parent": m.parentName(),
+            "modules": m.moduleOrder()
+        }
     }
     var hasCc = compilers["gcc"] != "" || compilers["clang"] != "" || doctorDetectVersion("cc", "--version") != "" || compilers["zig"] != ""
     return {
@@ -139,6 +146,13 @@ method printDoctorReport(map<string, object> info) {
     var proj = info["project"]
     if (proj["found"]) {
         println doctorMark("ok") + " Project:  " + proj["name"] + " " + proj["version"] + " (" + proj["file"] + ")"
+        if (proj["parent"] != "") {
+            println "       parent: " + proj["parent"]
+        }
+        var mods = proj["modules"]
+        if (mods.length() > 0) {
+            println "       modules: " + mods.join(", ")
+        }
     } else {
         println doctorMark("ok") + " Project:  none in current directory (standalone mode)"
     }

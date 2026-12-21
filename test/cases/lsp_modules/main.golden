@@ -37,6 +37,19 @@
   not ready: [] ready: [m/a, m/b]
 == no requires
   not ready: [] ready: []
+== workspace root modules
+  core @ local Ready dir=/ws/core entry=[/ws/core/lib.nv] declaredIn=/ws/project.nv direct=true replaced=true
+  acme/core @ local Ready dir=/ws/core entry=[/ws/core/lib.nv] declaredIn=/ws/project.nv direct=true replaced=true
+  api @ local Ready dir=/ws/services/api entry=[/ws/services/api/main.nv] declaredIn=/ws/project.nv direct=true replaced=true
+  missing @ local ReplaceMissing dir=/ws/missing entry=[] declaredIn=/ws/project.nv direct=true replaced=true
+  not ready: [missing] ready: [core, acme/core, api]
+== workspace child resolves sibling via parent
+  core @ local Ready dir=/ws/core entry=[/ws/core/lib.nv] declaredIn=/ws/project.nv direct=false replaced=true
+  acme/core @ local Ready dir=/ws/core entry=[/ws/core/lib.nv] declaredIn=/ws/project.nv direct=false replaced=true
+  missing @ local ReplaceMissing dir=/ws/missing entry=[] declaredIn=/ws/project.nv direct=false replaced=true
+  not ready: [missing] ready: [core, acme/core]
+  parentError=[]
+  mismatchError=[parent-mismatch]
 == lookup
   has lib true has other false
   find github.com/u/lib -> github.com/u/lib rest=[]

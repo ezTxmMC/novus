@@ -3,6 +3,8 @@ package manifest
 import base/text
 
 private final MANIFEST_DEFAULT_VERSION = "latest"
+private final MANIFEST_DEFAULT_PARENT = ".."
+private final MANIFEST_LOCAL_PREFIX = "./"
 private final MANIFEST_REQUIRE_MIN_VALUES = 1
 private final MANIFEST_REQUIRE_MAX_VALUES = 2
 private final MANIFEST_REPLACE_VALUES = 2
@@ -24,6 +26,14 @@ define class ManifestSettings {
         }
         if (key == "replace") {
             this.applyReplace(directive, span)
+            return
+        }
+        if (key == "module") {
+            this.applyModule(directive, span)
+            return
+        }
+        if (key == "parent") {
+            this.applyParent(directive, span)
             return
         }
         this.applySingle(directive, span)
@@ -48,6 +58,49 @@ define class ManifestSettings {
             return
         }
         this.file.replaces[directive.values[0]] = directive.values[1]
+    }
+
+    method applyModule(ManifestDirective directive, Span span) {
+        var count = directive.values.length()
+        if (count < MANIFEST_REQUIRE_MIN_VALUES || count > MANIFEST_REQUIRE_MAX_VALUES) {
+            this.report(span, directive.line, manifestModuleArityMessage())
+            return
+        }
+        if (directive.values[0] == "") {
+            this.report(span, directive.line, manifestModuleEmptyNameMessage())
+            return
+        }
+        var target = MANIFEST_LOCAL_PREFIX + directive.values[0]
+        if (count == MANIFEST_REQUIRE_MAX_VALUES) {
+            if (directive.values[1] == "") {
+                this.report(span, directive.line, manifestModuleEmptyDirMessage())
+                return
+            }
+            target = directive.values[1]
+        }
+        this.file.addModule(directive.values[0], target)
+    }
+
+    method applyParent(ManifestDirective directive, Span span) {
+        var count = directive.values.length()
+        if (count < MANIFEST_REQUIRE_MIN_VALUES || count > MANIFEST_REQUIRE_MAX_VALUES) {
+            this.report(span, directive.line, manifestParentArityMessage())
+            return
+        }
+        if (directive.values[0] == "") {
+            this.report(span, directive.line, manifestParentEmptyNameMessage())
+            return
+        }
+        var target = MANIFEST_DEFAULT_PARENT
+        if (count == MANIFEST_REQUIRE_MAX_VALUES) {
+            if (directive.values[1] == "") {
+                this.report(span, directive.line, manifestParentEmptyDirMessage())
+                return
+            }
+            target = directive.values[1]
+        }
+        this.file.parentName = directive.values[0]
+        this.file.parentPath = target
     }
 
     method applySingle(ManifestDirective directive, Span span) {

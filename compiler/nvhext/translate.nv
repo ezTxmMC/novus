@@ -1,0 +1,123 @@
+package nvhext
+
+import crypto
+import os
+import path
+
+// Executes custom `nvhext` file-format translators (`<translator> translate <file>`)
+// with a two-level cache under `$NOVUS_CACHE/nvhext`:
+//   1. compiled native translator binary (rebuilt only when the translator changes)
+//   2. translated `.nvh` output (reused when translator + source bytes match)
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+method nvhExtCacheDir(): string {
+    var configured = os.env("NOVUS_CACHE")
+    if (configured == "off") {
+        return ""
+    }
+    var base = configured
+    if (base == "") {
+        var xdg = os.env("XDG_CACHE_HOME")
+        if (xdg != "") {
+            base = path.join(xdg, "novus")
+        } else {
+            base = path.join(os.home(), ".cache", "novus")
+        }
+    }
+    return path.join(base, "nvhext")
+}
+
+method nvhExtExeSuffix(): string {
+    if (os.platform() == "windows") {
+        return ".exe"
+    }
+    return ""
+}
+
+method nvhExtSelfCompiler(): string {
+    var exe = os.exePath()
+    if (exe != "" && os.isFile(exe)) {
+        return exe
+    }
+    return "novusc" + nvhExtExeSuffix()
+}
+
+method nvhExtTranslatorKey(string translatorFile): string {
+    var selfExe = nvhExtSelfCompiler()
+    var stamp = translatorFile + "|" + os.modifiedMillis(translatorFile) + "|" + os.fileSize(translatorFile) + "|" + selfExe + "|" + os.modifiedMillis(selfExe)
+    return crypto.sha256(stamp).substring(0, 20)
+}
+
+method nvhExtEnsureBinary(string translatorFile, string cacheDir, string key): string {
+    var binPath = path.join(cacheDir, "tr-" + key + nvhExtExeSuffix())
+    if (os.isFile(binPath)) {
+        return binPath
+    }
+    os.mkdir(cacheDir)
+    var staging = path.join(cacheDir, "tmp-" + os.pid() + "-" + key + nvhExtExeSuffix())
+    var selfExe = nvhExtSelfCompiler()
+    var built = os.spawn(selfExe, ["build", translatorFile, "-o", staging, "--quiet"])
+    if (built["code"] != 0) {
+        os.remove(staging)
+        var msg = ("" + built["stderr"]).trim()
+        if (msg == "") {
+            msg = ("" + built["stdout"]).trim()
+        }
+        eprintln "novusc: failed to build nvhext translator '" + translatorFile + "':\n" + msg
+        exit(1)
+    }
+    if (os.isFile(binPath) == false) {
+        os.rename(staging, binPath)
+    } else {
+        os.remove(staging)
+    }
+    return binPath
+}
+
+// Translates `filePath` (with extension `ext`) into `.nvh` source using the
+// registered extension translator.
+method translateWithNvhExt(string ext, string filePath, string source): string {
+    var translatorFile = nvhExtTranslatorFor(ext)
+    if (translatorFile == "") {
+        eprintln "novusc: no nvhext translator registered for '" + ext + "'"
+        exit(1)
+    }
+    var cacheDir = nvhExtCacheDir()
+    var tempDir = ""
+    if (cacheDir == "") {
+        tempDir = path.join(os.temp(), "novus-nvhext-" + os.pid())
+        cacheDir = tempDir
+    }
+    var trKey = nvhExtTranslatorKey(translatorFile)
+    var outKey = crypto.sha256(trKey + "|" + filePath + "|" + source).substring(0, 24)
+    var cachedOut = path.join(cacheDir, "out-" + outKey + ".nvh")
+    if (tempDir == "" && os.isFile(cachedOut)) {
+        return os.readFile(cachedOut)
+    }
+    var binPath = nvhExtEnsureBinary(translatorFile, cacheDir, trKey)
+    var res = os.spawn(binPath, ["translate", filePath])
+    if (res["code"] != 0) {
+        if (tempDir != "") {
+            os.removeAll(tempDir)
+        }
+        var err = ("" + res["stderr"]).trim()
+        if (err == "") {
+            err = ("" + res["stdout"]).trim()
+        }
+        if (err != "") {
+            eprintln err
+        } else {
+            eprintln "novusc: nvhext translator '" + translatorFile + "' failed on '" + filePath + "'"
+        }
+        exit(1)
+    }
+    var output = "" + res["stdout"]
+    if (tempDir == "") {
+        os.writeFile(cachedOut, output)
+    } else {
+        os.removeAll(tempDir)
+    }
+    return output
+}

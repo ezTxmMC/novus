@@ -7,6 +7,7 @@ import path
 import ast
 import manifest
 import nvh
+import nvhext
 import nvmd
 import parser
 import std
@@ -54,6 +55,12 @@ method loadSingleFile(string rel, string root, string from, map<string, string> 
     }
     if (fileExists(nvmdPath)) {
         return loadFile(nvmdPath, root, from, loaded, out, modules)
+    }
+    for (ext in nvhExtCurrent().extOrder()) {
+        var customPath = joinPath(root, rel + ext)
+        if (fileExists(customPath)) {
+            return loadFile(customPath, root, from, loaded, out, modules)
+        }
     }
     fail("import @" + rel + ": there is no " + joinPath(root, rel + ".nv") + " (or .nvh/.nvmd)", from)
     return 0
@@ -194,7 +201,35 @@ method loadStdModule(string name, string from, map<string, string> loaded, array
     if (source == "") {
         fail("unknown module '" + name + "' (standard modules: " + stdModules().join(", ") + ")", from)
     }
-    return loadModuleSource(name, source, "std/" + name + ".nv", from, loaded, out, modules)
+    var status = loadModuleSource(name, source, "std/" + name + ".nv", from, loaded, out, modules)
+    if (name == "web" && loaded.has("nvhext:assets") == false && nvhExtHasAssets()) {
+        loaded["nvhext:assets"] = "1"
+        appendNvhExtAssetInits(out)
+    }
+    return status
+}
+
+method appendNvhExtAssetInits(array<string> out) {
+    var cfg = nvhExtCurrent()
+    var lines = []
+    var idx = 0
+    for (headSnippet in cfg.heads()) {
+        lines.append("var __nv_ext_head_" + idx + " = web.addHead(" + nvhLit(headSnippet) + ")")
+        idx = idx + 1
+    }
+    for (styleText in cfg.styles()) {
+        lines.append("var __nv_ext_style_" + idx + " = web.addStyle(" + nvhLit(styleText) + ")")
+        idx = idx + 1
+    }
+    for (scriptText in cfg.scripts()) {
+        lines.append("var __nv_ext_script_" + idx + " = web.addScript(" + nvhLit(scriptText) + ")")
+        idx = idx + 1
+    }
+    for (decl in parseFile(lines.join("\n"), "project.nv#nvhext")) {
+        if (nodeHead(decl) == "topvar") {
+            out.append("(global " + nodeChild(decl, 1) + " " + nodeChild(decl, 2) + ")")
+        }
+    }
 }
 
 // A module whose source is text the compiler has: its declarations are prefixed with the module's name.

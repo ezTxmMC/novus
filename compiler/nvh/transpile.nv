@@ -2,6 +2,7 @@ package nvh
 
 import lexer
 import loader
+import nvhext
 import parser
 
 // .nvh files: HTML with Novus in it, compiled into a component class.
@@ -102,8 +103,18 @@ method nvhSplitMembers(string source, string file, string opener, map<string, ob
 // the components the template uses.
 method nvhFileHeader(map<string, object> st, string name, string dir, string root): string {
     var header = "import web "
+    var seen = {}
+    for (extImp in nvhExtCurrent().imports()) {
+        if (seen.has(extImp) == false) {
+            seen[extImp] = true
+            header = header + extImp + " "
+        }
+    }
     for (imp in st["imports"]) {
-        header = header + imp + " "
+        if (seen.has(imp) == false) {
+            seen[imp] = true
+            header = header + imp + " "
+        }
     }
     for (tag in st["tags"]) {
         if (tag != name) {

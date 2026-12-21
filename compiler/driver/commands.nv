@@ -6,6 +6,7 @@ import path
 import codegen
 import loader
 import nvh
+import nvhext
 import manifest
 import progress
 import runtime
@@ -95,15 +96,22 @@ method depsCommand(array<string> arguments): integer {
     return 0
 }
 
-// novusc nvh <file.nvh|.nvmd>: prints the Novus source a component compiles to.
+// novusc nvh <file.nvh|.nvmd|custom>: prints the Novus source a component compiles to.
 method nvhCommand(array<string> arguments): integer {
-    if (arguments.length() < 2 || isComponentName(arguments[1]) == false) {
+    if (arguments.length() < 2) {
         eprintln "usage: novusc nvh <file.nvh|.nvmd>"
         return 1
     }
     var file = arguments[1]
     if (fileExists(file) == false) {
         eprintln "novusc: cannot open '${file}'"
+        return 1
+    }
+    var manifestFile = findManifest(path.dirname(file))
+    var modules = modulesFor(manifestFile, false)
+    nvhExtSet(loadNvhExtConfig(manifestFile, modules, false))
+    if (isComponentName(file) == false) {
+        eprintln "usage: novusc nvh <file.nvh|.nvmd>"
         return 1
     }
     print sourceText(file, path.dirname(file), projectRoot(file))

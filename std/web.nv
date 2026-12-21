@@ -44,10 +44,105 @@ import path
 var routes = []
 var mounts = []
 var views = {}
+var registeredExtensions = []
+var extHeads = []
+var extStyles = []
+var extScripts = []
 var tickEvery = 0
 var viewTimeout = 300
 var quiet = false
 var lastError = ""
+
+// --- runtime nvh extension system ----------------------------------------
+
+// Base class for runtime nvh extensions registered via `web.use(ext)`.
+// Override only the hooks you need: head/style/script injection, HTML/document
+// post-processing, HTTP request middleware, or view/event/tick lifecycle hooks.
+define class NvhExtension {
+    method name(): string {
+        return "NvhExtension"
+    }
+
+    method setup() {
+    }
+
+    method head(NvhView view): string {
+        return ""
+    }
+
+    method style(NvhView view): string {
+        return ""
+    }
+
+    method script(NvhView view): string {
+        return ""
+    }
+
+    method transformHtml(NvhView view, string bodyHtml): string {
+        return bodyHtml
+    }
+
+    method transformDocument(NvhView view, string docHtml): string {
+        return docHtml
+    }
+
+    method onRequest(string verb, string reqPath, map<string, string> query, map<string, string> headers, string body): map<string, object> {
+        return {}
+    }
+
+    method onViewStart(NvhView view) {
+    }
+
+    method onViewClose(NvhView view) {
+    }
+
+    method onEvent(NvhView view, map<string, object> message) {
+    }
+
+    method onTick(NvhView view) {
+    }
+}
+
+method use(NvhExtension ext) {
+    registeredExtensions.append(ext)
+    ext.setup()
+}
+
+method extensions(): array {
+    var copy = []
+    for (ext in registeredExtensions) {
+        copy.append(ext)
+    }
+    return copy
+}
+
+method clearExtensions() {
+    registeredExtensions = []
+    extHeads = []
+    extStyles = []
+    extScripts = []
+}
+
+method addHead(string snippet): integer {
+    if (snippet != "" && extHeads.contains(snippet) == false) {
+        extHeads.append(snippet)
+    }
+    return 0
+}
+
+method addStyle(string css): integer {
+    if (css != "" && extStyles.contains(css) == false) {
+        extStyles.append(css)
+    }
+    return 0
+}
+
+method addScript(string js): integer {
+    if (js != "" && extScripts.contains(js) == false) {
+        extScripts.append(js)
+    }
+    return 0
+}
 
 // The placeholder for the event's value in handler arguments: $value in a
 // template, filled in by the browser (input text, checkbox state, form data).
@@ -514,6 +609,9 @@ define class NvhView {
         touched = os.time()
         page.nvInit(this, nvNextId(), page)
         page.nvDefaults()
+        for (ext in registeredExtensions) {
+            ext.onViewStart(this)
+        }
     }
 
     method nvId(): string {
@@ -615,6 +713,9 @@ define class NvhView {
     }
 
     method nvTickAll() {
+        for (ext in registeredExtensions) {
+            ext.onTick(this)
+        }
         for (cid in comps) {
             guarded(comps[cid], "tick", "", "")
         }
@@ -650,6 +751,9 @@ define class NvhView {
 
     method nvEvent(map<string, object> message): map<string, object> {
         touched = os.time()
+        for (ext in registeredExtensions) {
+            ext.onEvent(this, message)
+        }
         var cid = text(message["c"])
         var problem = ""
         if (comps.has(cid)) {
@@ -723,9 +827,13 @@ method view(NvhComponent component): NvhView {
     return view
 }
 
-// The HTML of the view's page component.
+// The HTML of the view's page component (after extension HTML transforms).
 method render(NvhView view): string {
-    return html(view.nvRoot())
+    var bodyHtml = html(view.nvRoot())
+    for (ext in registeredExtensions) {
+        bodyHtml = ext.transformHtml(view, bodyHtml)
+    }
+    return bodyHtml
 }
 
 // The HTML of a component rendered on its own.
@@ -763,11 +871,29 @@ method documentWith(NvhView view, bool live, bool nativeMode): string {
         out.append("<link rel=\"icon\" type=\"" + mime + "\" href=\"/favicon.ico\">\n")
     }
     htmlInto(view.nvHead(), out)
+    for (snippet in extHeads) {
+        out.append(snippet + "\n")
+    }
+    for (ext in registeredExtensions) {
+        var extraHead = ext.head(view)
+        if (extraHead != "") {
+            out.append(extraHead + "\n")
+        }
+    }
     for (css in view.nvStyles()) {
         out.append("<style>" + css + "</style>\n")
     }
+    for (css in extStyles) {
+        out.append("<style>" + css + "</style>\n")
+    }
+    for (ext in registeredExtensions) {
+        var extraStyle = ext.style(view)
+        if (extraStyle != "") {
+            out.append("<style>" + extraStyle + "</style>\n")
+        }
+    }
     out.append("</head>\n<body>\n")
-    out.append(html(view.nvRoot()))
+    out.append(render(view))
     if (live) {
         var modeFlag = ""
         if (nativeMode) {
@@ -776,8 +902,21 @@ method documentWith(NvhView view, bool live, bool nativeMode): string {
         var initState = "window.nvInitState=" + json.stringify(bridge.state()) + ";"
         out.append("\n<script>window.nvView=\"" + view.nvId() + "\";" + modeFlag + initState + client() + "</script>")
     }
+    for (js in extScripts) {
+        out.append("\n<script>" + js + "</script>")
+    }
+    for (ext in registeredExtensions) {
+        var extraScript = ext.script(view)
+        if (extraScript != "") {
+            out.append("\n<script>" + extraScript + "</script>")
+        }
+    }
     out.append("\n</body>\n</html>\n")
-    return out.join("")
+    var doc = out.join("")
+    for (ext in registeredExtensions) {
+        doc = ext.transformDocument(view, doc)
+    }
+    return doc
 }
 
 // --- native desktop / mobile window (WebKitGTK / WebView2 / WKWebView / JNI) ---
@@ -1317,7 +1456,7 @@ method readFrom(NvhConn conn, map<string, object> conns): integer {
     }
     var body = bytes.slice(buffer, end + 4, end + 4 + length)
     conn.input("")
-    dispatch(conn, first[0], first[1], body, conns)
+    dispatch(conn, first[0], first[1], headers, body, conns)
     return 0
 }
 
@@ -1334,9 +1473,11 @@ private final HTTP_FAILED = 500
 private final HTML_TYPE = "text/html; charset=utf-8"
 
 private final HTTP_REASONS = {
-    200: "OK", 204: "No Content", 400: "Bad Request", 403: "Forbidden",
-    404: "Not Found", 405: "Method Not Allowed", 408: "Request Timeout",
-    413: "Payload Too Large", 431: "Request Header Fields Too Large",
+    200: "OK", 201: "Created", 204: "No Content", 301: "Moved Permanently",
+    302: "Found", 304: "Not Modified", 400: "Bad Request", 401: "Unauthorized",
+    403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
+    408: "Request Timeout", 413: "Payload Too Large",
+    431: "Request Header Fields Too Large",
     500: "Internal Server Error", 503: "Service Unavailable"
 }
 
@@ -1350,7 +1491,7 @@ private final MIME_TYPES = {
     ".wasm": "application/wasm", ".pdf": "application/pdf", ".xml": "application/xml"
 }
 
-method dispatch(NvhConn conn, string verb, string target, string body, map<string, object> conns): integer {
+method dispatch(NvhConn conn, string verb, string target, map<string, string> headers, string body, map<string, object> conns): integer {
     var where = target
     var query = ""
     var q = target.indexOf("?")
@@ -1378,6 +1519,28 @@ method dispatch(NvhConn conn, string verb, string target, string body, map<strin
     }
     if (where == "/_nvh/live") {
         startLive(conn, params, conns)
+        return 0
+    }
+    var extRes = runRequest(verb, target, headers, body)
+    if (extRes.length() > 0) {
+        var status = HTTP_OK
+        if (extRes.has("status")) {
+            status = toInt(extRes["status"])
+        }
+        var kind = "text/plain; charset=utf-8"
+        if (extRes.has("type")) {
+            kind = text(extRes["type"])
+        }
+        var resBody = ""
+        if (extRes.has("body")) {
+            resBody = text(extRes["body"])
+        }
+        var extraHeaders = {}
+        if (extRes.has("headers") && typeOf(extRes["headers"]) == "map") {
+            extraHeaders = extRes["headers"]
+        }
+        logRequest(verb, target, status)
+        respondWithHeaders(conn, verb, status, kind, extraHeaders, resBody)
         return 0
     }
     if (verb != "GET" && verb != "HEAD") {
@@ -1432,7 +1595,13 @@ method servePage(NvhConn conn, string verb, string target, NvhComponent route, m
         for (vid in views) {
             if (views[vid].nvExpired(now)) { expired.append(vid) }
         }
-        for (vid in expired) { views.remove(vid) }
+        for (vid in expired) {
+            var closing = views[vid]
+            for (ext in registeredExtensions) {
+                ext.onViewClose(closing)
+            }
+            views.remove(vid)
+        }
         if (views.length() >= MAX_VIEWS) {
             logRequest(verb, target, 503)
             respond(conn, verb, 503, "text/plain", "server busy: too many active views")
@@ -1463,15 +1632,50 @@ method logRequest(string verb, string target, integer status) {
     }
 }
 
+// Evaluates registered NvhExtension `onRequest` hooks; returns the first
+// non-empty response map, or `{}` when no extension intercepts the request.
+method runRequest(string verb, string target, map<string, string> headers, string body): map<string, object> {
+    var where = target
+    var query = ""
+    var q = target.indexOf("?")
+    if (q >= 0) {
+        where = target.substring(0, q)
+        query = target.substring(q + 1, target.length())
+    }
+    where = urlDecodePath(where)
+    var params = parseQuery(query)
+    for (ext in registeredExtensions) {
+        var res = ext.onRequest(verb, where, params, headers, body)
+        if (typeOf(res) == "map" && res.length() > 0) {
+            return res
+        }
+    }
+    return {}
+}
+
+method isSafeHeaderText(string text): bool {
+    return text != "" && text.contains("\r") == false && text.contains("\n") == false
+}
+
 method respond(NvhConn conn, string verb, integer status, string kind, string body) {
+    respondWithHeaders(conn, verb, status, kind, {}, body)
+}
+
+method respondWithHeaders(NvhConn conn, string verb, integer status, string kind, map<string, object> extraHeaders, string body) {
     var head = "HTTP/1.1 " + status + " " + reason(status) +
         "\r\nContent-Type: " + kind +
         "\r\nContent-Length: " + bytes.size(body) +
         "\r\nCache-Control: no-store" +
         "\r\nX-Content-Type-Options: nosniff" +
         "\r\nX-Frame-Options: SAMEORIGIN" +
-        "\r\nReferrer-Policy: same-origin" +
-        "\r\nConnection: close\r\n\r\n"
+        "\r\nReferrer-Policy: same-origin"
+    for (hk in extraHeaders) {
+        var hv = text(extraHeaders[hk])
+        if (isSafeHeaderText(hk) && isSafeHeaderText(hv) && hk.contains(":") == false) {
+            head = head + "\r\n" + hk + ": " + hv
+        }
+    }
+    head = head + "\r\nConnection: close\r\n\r\n"
     if (verb == "HEAD") {
         conn.output(bytes.join([conn.output(), head]))
         conn.closing(true)

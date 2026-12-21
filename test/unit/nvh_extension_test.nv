@@ -1,0 +1,201 @@
+package main
+
+import os
+import path
+import test
+import web
+
+// End-to-end tests for the compile-time (`project.nv` extension / nvhext /
+// nvhdirective / nvhimport / nvhhead / nvhstyle / nvhscript) and runtime
+// (`NvhExtension` / `web.use`) nvh extension systems.
+
+method novuscBin(): string {
+    var envBin = os.env("NOVUSC")
+    if (envBin != "" && os.isFile(envBin)) {
+        return envBin
+    }
+    var ext = ""
+    if (os.platform() == "windows") {
+        ext = ".exe"
+    }
+    var local = path.join(os.cwd(), "build", "novusc" + ext)
+    if (os.isFile(local)) {
+        return local
+    }
+    return "novusc" + ext
+}
+
+method setupUiExtension(string extDir) {
+    os.mkdir(path.join(extDir, "directives"))
+    os.writeFile(path.join(extDir, "project.nv"),
+        "project \"demo/ui-ext\"\n" +
+        "version \"0.1.0\"\n" +
+        "lib \"lib.nv\"\n" +
+        "nvhext \".nvdoc\" \"translate.nv\"\n" +
+        "nvhdirective \"tooltip\" \"tooltipAttr\"\n" +
+        "nvhimport \"ui-ext/directives\"\n" +
+        "nvhhead \"<meta name=\\\"nv-ext\\\" content=\\\"enabled\\\">\"\n" +
+        "nvhstyle \"ext.css\"\n" +
+        "nvhscript \"ext.js\"\n")
+    os.writeFile(path.join(extDir, "lib.nv"), "package main\n")
+    os.writeFile(path.join(extDir, "ext.css"), ".ext-tip { color: #a855f7; }")
+    os.writeFile(path.join(extDir, "ext.js"), "window.__nvExtReady = true;")
+    os.writeFile(path.join(extDir, "directives", "directives.nv"),
+        "package directives\n" +
+        "import web\n" +
+        "method tooltipAttr(string pos, object val): string {\n" +
+        "    var place = pos\n" +
+        "    if (place == \"\") { place = \"top\" }\n" +
+        "    return \" data-tooltip=\\\"\" + web.escape(val) + \"\\\" data-pos=\\\"\" + web.escape(place) + \"\\\"\"\n" +
+        "}\n")
+    os.writeFile(path.join(extDir, "translate.nv"),
+        "package main\n" +
+        "import os\n" +
+        "method main {\n" +
+        "    var args = os.args()\n" +
+        "    if (args.length() < 2 || args[0] != \"translate\") { os.exit(2) }\n" +
+        "    var raw = os.readFile(args[1]).replace(\"\\r\\n\", \"\\n\")\n" +
+        "    var title = \"\"\n" +
+        "    var body = \"\"\n" +
+        "    for (line in raw.split(\"\\n\")) {\n" +
+        "        if (line.startsWith(\"TITLE:\")) { title = line.substring(6, line.length()).trim() }\n" +
+        "        if (line.startsWith(\"BODY:\")) { body = line.substring(5, line.length()).trim() }\n" +
+        "    }\n" +
+        "    println \"<?nv\"\n" +
+        "    println \"prop string title = \\\"\" + title + \"\\\"\"\n" +
+        "    println \"?>\"\n" +
+        "    println \"<article tooltip:bottom={title}><h1>{title}</h1><p>\" + body + \"</p></article>\"\n" +
+        "}\n")
+}
+
+method testCompileTimeNvhExtensionSystem() {
+    var bin = novuscBin()
+    var root = test.tempDir("nv-nvhext")
+    var extDir = path.join(root, "my-ext")
+    var appDir = path.join(root, "app")
+    setupUiExtension(extDir)
+    os.mkdir(path.join(appDir, "pages"))
+
+    os.writeFile(path.join(appDir, "project.nv"),
+        "project \"demo/app\"\n" +
+        "main \"main.nv\"\n" +
+        "extension \"ui-ext\" \"../my-ext\"\n")
+    os.writeFile(path.join(appDir, "pages", "welcome.nvdoc"),
+        "TITLE: Hello Ext\nBODY: Custom format works\n")
+    os.writeFile(path.join(appDir, "pages", "ActionBtn.nvh"),
+        "<?nv\nprop string label = \"Go\"\nprop string hint = \"Hint text\"\n?>\n" +
+        "<button tooltip:right=\"Click {label}\" tooltip={hint}>{label}</button>\n")
+    os.writeFile(path.join(appDir, "main.nv"),
+        "package main\n" +
+        "import pages\n" +
+        "import web\n" +
+        "method main {\n" +
+        "    println web.document(web.view(welcome()), false)\n" +
+        "    println web.renderHtml(ActionBtn())\n" +
+        "}\n")
+
+    var ran = os.spawnWith(bin, ["run"], {"cwd": appDir})
+    test.assertEqual(ran["code"], 0, "app using nvh extension exits 0: " + ran["stderr"])
+    var out = "" + ran["stdout"]
+    test.assertContains(out, "<meta name=\"nv-ext\" content=\"enabled\">", "nvhhead injected")
+    test.assertContains(out, "<style>.ext-tip { color: #a855f7; }</style>", "nvhstyle loaded from file")
+    test.assertContains(out, "<script>window.__nvExtReady = true;</script>", "nvhscript loaded from file")
+    test.assertContains(out, "data-tooltip=\"Hello Ext\" data-pos=\"bottom\"", "nvhext .nvdoc translated with custom directive")
+    test.assertContains(out, "<p>Custom format works</p>", "nvhext body rendered")
+    test.assertContains(out, "data-tooltip=\"Click Go\" data-pos=\"right\"", "interpolated custom directive in .nvh")
+    test.assertContains(out, "data-tooltip=\"Hint text\" data-pos=\"top\"", "default-arg custom directive in .nvh")
+
+    var checked = os.spawnWith(bin, ["check", path.join(appDir, "pages", "welcome.nvdoc")], {"cwd": appDir})
+    test.assertEqual(checked["code"], 0, "novusc check recognizes custom .nvdoc directly: " + checked["stderr"])
+
+    var nvhCmd = os.spawnWith(bin, ["nvh", path.join(appDir, "pages", "welcome.nvdoc")], {"cwd": appDir})
+    test.assertEqual(nvhCmd["code"], 0, "novusc nvh works on custom .nvdoc")
+    test.assertContains("" + nvhCmd["stdout"], "define class welcome based NvhComponent", "custom .nvdoc emits component class")
+    os.removeAll(root)
+}
+
+define class SamplePage based NvhComponent {
+    private integer hits
+
+    construct() {
+        this.hits = 0
+    }
+
+    method nvName(): string { return "SamplePage" }
+    method nvNew(): NvhComponent { return SamplePage() }
+    method nvCall(string key, array args): bool {
+        if (key == "ping") { hits = hits + 1; return true }
+        return false
+    }
+    method nvRender(array out) {
+        out.append("<div" + this.nvMark() + ">hits=" + hits + "</div>")
+    }
+}
+
+define class TelemetryAndApiExt based NvhExtension {
+    bool didSetup
+    integer starts
+    integer events
+    integer ticks
+
+    construct() {
+        this.didSetup = false
+        this.starts = 0
+        this.events = 0
+        this.ticks = 0
+    }
+
+    method name(): string { return "telemetry-api" }
+    method setup() { didSetup = true }
+    method head(NvhView view): string { return "<meta name=\"rt-ext\" content=\"" + view.nvId() + "\">" }
+    method style(NvhView view): string { return ".rt-ext{display:block}" }
+    method script(NvhView view): string { return "window.__rtExt=1;" }
+    method transformHtml(NvhView view, string bodyHtml): string { return "<section class=\"ext-wrap\">" + bodyHtml + "</section>" }
+    method transformDocument(NvhView view, string docHtml): string { return docHtml + "<!-- ext-doc -->" }
+    method onViewStart(NvhView view) { starts = starts + 1 }
+    method onEvent(NvhView view, map<string, object> msg) { events = events + 1 }
+    method onTick(NvhView view) { ticks = ticks + 1 }
+
+    method onRequest(string verb, string reqPath, map<string, string> query, map<string, string> headers, string body): map<string, object> {
+        if (verb == "POST" && reqPath == "/api/ping") {
+            return {
+                "status": 201,
+                "type": "application/json",
+                "headers": {"X-Ext": "yes"},
+                "body": "{\"x\":\"" + query.get("x", "") + "\",\"tok\":\"" + headers.get("x-token", "") + "\",\"body\":\"" + body + "\"}"
+            }
+        }
+        return {}
+    }
+}
+
+method testRuntimeNvhExtensionHooksAndMiddleware() {
+    web.clearExtensions()
+    var ext = TelemetryAndApiExt()
+    web.use(ext)
+    test.assertTrue(ext.didSetup, "web.use invokes setup()")
+    test.assertEqual(web.extensions().length(), 1, "web.extensions returns registered extension")
+
+    var v = web.view(SamplePage())
+    test.assertEqual(ext.starts, 1, "onViewStart fired")
+    var doc = web.document(v, false)
+    test.assertContains(doc, "<meta name=\"rt-ext\" content=\"test\">", "runtime head() injected")
+    test.assertContains(doc, "<style>.rt-ext{display:block}</style>", "runtime style() injected")
+    test.assertContains(doc, "<script>window.__rtExt=1;</script>", "runtime script() injected")
+    test.assertContains(doc, "<section class=\"ext-wrap\"><div data-nv=\"c1\">hits=0</div></section>", "transformHtml applied")
+    test.assertContains(doc, "<!-- ext-doc -->", "transformDocument applied")
+
+    web.trigger(v, "c1", "ping", [])
+    test.assertEqual(ext.events, 1, "onEvent fired")
+    v.nvTickAll()
+    test.assertEqual(ext.ticks, 1, "onTick fired")
+
+    var hit = web.runRequest("POST", "/api/ping?x=42", {"x-token": "secret"}, "hello")
+    test.assertEqual(hit["status"], 201, "middleware intercepted POST /api/ping")
+    test.assertContains("" + hit["body"], "\"x\":\"42\"", "middleware received parsed query")
+    test.assertContains("" + hit["body"], "\"tok\":\"secret\"", "middleware received headers")
+    test.assertContains("" + hit["body"], "\"body\":\"hello\"", "middleware received body")
+    var miss = web.runRequest("GET", "/unhandled", {}, "")
+    test.assertEqual(miss.length(), 0, "unmatched route passes through")
+    web.clearExtensions()
+}

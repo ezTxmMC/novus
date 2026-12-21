@@ -1,0 +1,128 @@
+package nvhext
+
+// Active compile-time nvh extension configuration: custom component file
+// extensions (`nvhext`), custom HTML attribute directives (`nvhdirective`),
+// auto-imports (`nvhimport`), and auto-injected `<head>` / CSS / JS assets.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+define class NvhExtConfig {
+    private final map<string, string> fileExts: get
+    private final array<string> extOrder: get
+    private final map<string, string> directives: get
+    private final array<string> imports: get
+    private final array<string> heads: get
+    private final array<string> styles: get
+    private final array<string> scripts: get
+    private final array<string> depFiles: get
+
+    construct() {
+        this.fileExts = {}
+        this.extOrder = []
+        this.directives = {}
+        this.imports = []
+        this.heads = []
+        this.styles = []
+        this.scripts = []
+        this.depFiles = []
+    }
+
+    method addFileExt(string ext, string translatorFile) {
+        if (fileExts.has(ext) == false) {
+            extOrder.append(ext)
+        }
+        fileExts[ext] = translatorFile
+    }
+
+    method addDirective(string prefix, string handler) {
+        directives[prefix] = handler
+    }
+
+    method addImport(string stmt) {
+        if (stmt != "" && imports.contains(stmt) == false) {
+            imports.append(stmt)
+        }
+    }
+
+    method addHead(string html) {
+        if (html != "" && heads.contains(html) == false) {
+            heads.append(html)
+        }
+    }
+
+    method addStyle(string css) {
+        if (css != "" && styles.contains(css) == false) {
+            styles.append(css)
+        }
+    }
+
+    method addScript(string js) {
+        if (js != "" && scripts.contains(js) == false) {
+            scripts.append(js)
+        }
+    }
+
+    method addDepFile(string filePath) {
+        if (filePath != "" && depFiles.contains(filePath) == false) {
+            depFiles.append(filePath)
+        }
+    }
+
+    method hasAssets(): bool {
+        return heads.length() > 0 || styles.length() > 0 || scripts.length() > 0
+    }
+}
+
+var activeNvhExt = NvhExtConfig()
+
+method nvhExtReset() {
+    activeNvhExt = NvhExtConfig()
+}
+
+method nvhExtSet(NvhExtConfig cfg) {
+    activeNvhExt = cfg
+}
+
+method nvhExtCurrent(): NvhExtConfig {
+    return activeNvhExt
+}
+
+method nvhExtHasAssets(): bool {
+    return activeNvhExt.hasAssets()
+}
+
+// Longest registered custom component extension matching `fileName`, "" if none.
+method nvhExtMatchExtension(string fileName): string {
+    var best = ""
+    for (ext in activeNvhExt.extOrder()) {
+        if (fileName.endsWith(ext) && ext.length() > best.length()) {
+            best = ext
+        }
+    }
+    return best
+}
+
+method nvhExtTranslatorFor(string ext): string {
+    if (activeNvhExt.fileExts().has(ext)) {
+        return activeNvhExt.fileExts()[ext]
+    }
+    return ""
+}
+
+// Matches a template HTML attribute name against registered `nvhdirective`
+// prefixes: `tooltip` -> [handler, ""], `tooltip:top` -> [handler, "top"].
+method nvhExtMatchDirective(string attrName): array<string> {
+    var dirs = activeNvhExt.directives()
+    if (dirs.has(attrName)) {
+        return [dirs[attrName], ""]
+    }
+    var colon = attrName.indexOf(":")
+    if (colon > 0) {
+        var prefix = attrName.substring(0, colon)
+        if (dirs.has(prefix)) {
+            return [dirs[prefix], attrName.substring(colon + 1, attrName.length())]
+        }
+    }
+    return []
+}

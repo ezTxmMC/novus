@@ -100,3 +100,26 @@ method modulesLocalEntry(string name, string dir, ModuleStatus status, string de
     entry.direct = direct
     return entry
 }
+
+method modulesExtensionEntry(TextSource source, string cacheDir, ManifestFile declaring, string extName, string rel, bool direct): ModuleEntry {
+    if (rel != "") {
+        var explicitDir = manifestJoinPath(declaring.dir, rel)
+        var status = ModuleStatus.ReplaceMissing
+        if (source.isDirectory(explicitDir)) {
+            status = ModuleStatus.Ready
+        }
+        return modulesLocalEntry(extName, explicitDir, status, declaring.filePath, direct)
+    }
+    var localDir = manifestJoinPath(declaring.dir, extName)
+    if (source.isDirectory(localDir)) {
+        return modulesLocalEntry(extName, localDir, ModuleStatus.Ready, declaring.filePath, direct)
+    }
+    var cached = dependencyDirectoryOf(cacheDir, extName, "latest")
+    var cachedStatus = ModuleStatus.NotFetched
+    if (source.isDirectory(cached)) {
+        cachedStatus = ModuleStatus.Ready
+    }
+    var entry = ModuleEntry(extName, "latest", cached, cachedStatus, declaring.filePath)
+    entry.direct = direct
+    return entry
+}

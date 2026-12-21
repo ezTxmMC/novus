@@ -2,6 +2,7 @@ package nvh
 
 import lexer
 import loader
+import nvhext
 import parser
 
 // An HTML element of the template: its attributes - events, bindings, class
@@ -37,6 +38,11 @@ method nvhEmitElement(map<string, object> st, map<string, object> node, string b
         }
         if (name == "class") {
             classAttr = a
+            continue
+        }
+        var customDir = nvhExtMatchDirective(name)
+        if (customDir.length() == 2) {
+            nvhEmitCustomDirective(st, a, customDir[0], customDir[1], line, buf)
             continue
         }
         nvhEmitAttr(st, a, line, buf)

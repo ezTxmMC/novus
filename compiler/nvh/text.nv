@@ -2,6 +2,7 @@ package nvh
 
 import lexer
 import loader
+import nvhext
 import parser
 
 // Characters, names and string literals the template compiler works with.
@@ -48,6 +49,10 @@ method nvhFileName(string file): string {
 
 method nvhWithoutExtension(string base): string {
     var name = base
+    var customExt = nvhExtMatchExtension(name)
+    if (customExt != "") {
+        return name.substring(0, name.length() - customExt.length())
+    }
     for (extension in EXTENSIONS) {
         if (name.endsWith(extension)) {
             name = name.substring(0, name.length() - extension.length())

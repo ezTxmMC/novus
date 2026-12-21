@@ -69,6 +69,11 @@ parent "workspace"                        // in a sub-module: parent project.nv 
 | `replace` | develop against a local directory instead of fetching |
 | `module` | declare a local workspace sub-module: `module "<name>" ["<path>"]` (default `"./<name>"`) |
 | `parent` | link a sub-module to its parent workspace: `parent "<name>" ["<path>"]` (default `".."`) |
+| `extension` | activate an nvh extension: `extension "<name>" ["<path>"]` |
+| `nvhext` | register a custom component file extension: `nvhext "<.ext>" "<translator.nv>"` |
+| `nvhdirective` | register a custom template attribute directive: `nvhdirective "<prefix>" "<handler>"` |
+| `nvhimport` | auto-import a module or package into every `.nvh` / component file |
+| `nvhhead` / `nvhstyle` / `nvhscript` | auto-inject `<head>` HTML, CSS stylesheets, or client JS into rendered web documents |
 
 ## Creating one
 

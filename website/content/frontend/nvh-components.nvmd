@@ -281,6 +281,54 @@ method main {
 
 A `.nvmd` file is a component too: Markdown with the same `{expr}`, `{#if}` and `<Component>` constructs. See [.nvmd documents](/docs/web/markdown). Styling with Tailwind is covered on the [Tailwind CSS](/docs/web/tailwind) page.
 
+## Extensions
+
+nvh supports both **compile-time extensions** (declared in `project.nv`) and **runtime extensions** (`NvhExtension` via `web.use(...)`).
+
+### Compile-time extensions (`project.nv`)
+
+Activate an extension package in your project's `project.nv`:
+
+```nv
+extension "my-ui" "./extensions/my-ui"      // local extension directory
+extension "github.com/user/nvh-plugin"      // or git / module dependency
+```
+
+An extension's `project.nv` (or your own `project.nv`) can register:
+
+| Directive | Purpose |
+| --- | --- |
+| `nvhext "<.ext>" "<translator.nv>"` | Custom component file extension translated via `<translator> translate <file>` -> `.nvh` (cached in `$NOVUS_CACHE/nvhext`) |
+| `nvhdirective "<prefix>" "<handler>"` | Custom HTML element attribute directive: `prefix:arg={expr}` calls `handler(arg, value)` |
+| `nvhimport "<module-or-pkg>"` | Automatically injected into every `.nvh` / component file |
+| `nvhhead "<html-snippet>"` | Automatically injected into `<head>` of every rendered document |
+| `nvhstyle "<css-file-or-inline>"` | Automatically bundled stylesheet (file relative to manifest or inline CSS) |
+| `nvhscript "<js-file-or-inline>"` | Automatically injected client-side `<script>` |
+
+### Runtime extensions (`web.use`)
+
+Extend `NvhExtension` to hook into document rendering, HTML post-processing, HTTP request middleware, and view/event/tick lifecycles:
+
+```nv
+import web
+
+define class ApiAndSeoExt based NvhExtension {
+    method name(): string { return "api-seo" }
+    method head(NvhView view): string { return "<meta name=\"generator\" content=\"Novus\">" }
+    method onRequest(string verb, string reqPath, map<string, string> query, map<string, string> headers, string body): map<string, object> {
+        if (verb == "GET" && reqPath == "/api/health") {
+            return {"status": 200, "type": "application/json", "body": "{\"ok\":true}"}
+        }
+        return {}
+    }
+}
+
+method main {
+    web.use(ApiAndSeoExt())
+    web.serve(web.port(8080))
+}
+```
+
 ## Things to know
 
 - Handler arguments travel through the page: the browser can send any value

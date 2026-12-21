@@ -26,7 +26,7 @@ export interface Manifest {
   diagnostics: ManifestDiagnostic[];
 }
 
-export const MANIFEST_KEYS = ['project', 'version', 'main', 'lib', 'output', 'novus', 'mode', 'title', 'width', 'height', 'icon', 'identifier', 'author', 'description', 'cc', 'link', 'include', 'libpath', 'cflag', 'ldflag', 'pkgconfig', 'require', 'replace', 'module', 'parent'];
+export const MANIFEST_KEYS = ['project', 'version', 'main', 'lib', 'output', 'novus', 'mode', 'title', 'width', 'height', 'icon', 'identifier', 'author', 'description', 'cc', 'link', 'include', 'libpath', 'cflag', 'ldflag', 'pkgconfig', 'require', 'replace', 'module', 'parent', 'extension', 'nvhext', 'nvhdirective', 'nvhimport', 'nvhhead', 'nvhstyle', 'nvhscript'];
 
 export function isManifestUri(uri: string): boolean {
   return /(^|[\\/])project\.nv$/.test(uri);
@@ -109,6 +109,42 @@ export function parseManifestText(file: string, text: string): Manifest {
       }
       m.parentName = values[0];
       m.parentPath = values[1] ?? '..';
+      return;
+    }
+    if (key === 'extension') {
+      if (values.length < 1 || values.length > 2) {
+        m.diagnostics.push({ line: index, message: 'extension needs a name and an optional local directory' });
+        return;
+      }
+      if (!values[0] || (values.length === 2 && !values[1])) {
+        m.diagnostics.push({ line: index, message: 'extension name and directory cannot be empty' });
+        return;
+      }
+      if (values.length === 2) m.modules.set(values[0], values[1]);
+      return;
+    }
+    if (key === 'nvhext') {
+      if (values.length !== 2) {
+        m.diagnostics.push({ line: index, message: 'nvhext needs a file extension and a translator .nv file' });
+        return;
+      }
+      if (!values[0].startsWith('.') || values[0] === '.nv' || values[0] === '.nvh') {
+        m.diagnostics.push({ line: index, message: `nvhext extension '${values[0]}' must start with '.' and cannot be .nv or .nvh` });
+        return;
+      }
+      if (!values[1].endsWith('.nv')) {
+        m.diagnostics.push({ line: index, message: 'nvhext translator must be a .nv file path' });
+      }
+      return;
+    }
+    if (key === 'nvhdirective') {
+      if (values.length !== 2) {
+        m.diagnostics.push({ line: index, message: 'nvhdirective needs a directive prefix and a handler function expression' });
+        return;
+      }
+      if (!values[0] || !values[1].trim()) {
+        m.diagnostics.push({ line: index, message: 'nvhdirective prefix and handler cannot be empty' });
+      }
       return;
     }
     if (values.length !== 1) {

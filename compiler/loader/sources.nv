@@ -1,6 +1,7 @@
 package loader
 
 import nvh
+import nvhext
 import nvmd
 
 // The kinds of source file: Novus code, and the component formats that are
@@ -14,6 +15,10 @@ final SOURCE_EXTENSIONS = [".nv", ".nvh", ".nvmd"]
 
 // The extension of a source file name, "" when it is none.
 method sourceExtension(string name): string {
+    var custom = nvhExtMatchExtension(name)
+    if (custom != "") {
+        return custom
+    }
     for (extension in SOURCE_EXTENSIONS) {
         if (name.endsWith(extension)) {
             return extension
@@ -39,12 +44,22 @@ method hasSourceFile(string folder, string stem): bool {
             return true
         }
     }
+    for (extension in nvhExtCurrent().extOrder()) {
+        if (fileExists(joinPath(folder, stem + extension))) {
+            return true
+        }
+    }
     return false
 }
 
-// The Novus source of a file: components (.nvh and .nvmd) are translated first.
+// The Novus source of a file: components (.nvh, .nvmd, and custom nvhext) are translated first.
 method sourceText(string path, string dir, string root): string {
     var source = readFile(path)
+    var customExt = nvhExtMatchExtension(path)
+    if (customExt != "") {
+        var nvhSource = translateWithNvhExt(customExt, path, source)
+        return transpileNvh(nvhSource, fileLabel(path), dir, root)
+    }
     if (path.endsWith(".nvh")) {
         return transpileNvh(source, fileLabel(path), dir, root)
     }

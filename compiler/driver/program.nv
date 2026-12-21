@@ -60,7 +60,7 @@ method watchCollect(string dir, integer depth, array<string> parts) {
             watchCollect(full, depth + 1, parts)
             continue
         }
-        if (entry.endsWith(".nv") || entry.endsWith(".nvh") || entry.endsWith(".nvmd") || entry.endsWith(".h") || entry.endsWith(".hpp") || entry.endsWith(".c") || entry.endsWith(".cpp") || entry == "project.nv") {
+        if (isSourceName(entry) || entry.endsWith(".h") || entry.endsWith(".hpp") || entry.endsWith(".c") || entry.endsWith(".cpp") || entry == "project.nv") {
             parts.append(full + ":" + os.modifiedMillis(full))
         }
     }
@@ -94,6 +94,11 @@ method watchCommand(array<string> arguments): integer {
     if (fileExists(source) == false) {
         eprintln "novusc: cannot open '${source}'"
         return 1
+    }
+    var watchManifest = findManifest(path.dirname(source))
+    if (watchManifest != "") {
+        var watchMods = modulesFor(watchManifest, false)
+        nvhExtSet(loadNvhExtConfig(watchManifest, watchMods, false))
     }
     var opts = {"--no-exec": "true"}
     var stamp = ""

@@ -6,6 +6,7 @@ import path
 import codegen
 import loader
 import nvh
+import nvhext
 import manifest
 import progress
 import runtime
@@ -120,6 +121,11 @@ method generateWithOptions(string source, string mode, map<string, string> optio
         progressUpdateDetail(path.basename(manifest))
     }
     var modules = modulesFor(manifest, options.has("--offline"))
+    var extCfg = loadNvhExtConfig(manifest, modules, options.has("--offline"))
+    nvhExtSet(extCfg)
+    for (depFile in extCfg.depFiles()) {
+        deps["file:" + path.absolute(depFile)] = "1"
+    }
     collectWorkspaceManifestDeps(manifest, deps)
     var appOpts = appOptionsFor(manifest, options)
     if (appOpts.has("icon") && fileExists(appOpts["icon"])) {
@@ -152,6 +158,11 @@ method generateBuildWithOptions(string source, string mode, integer shardCount, 
         progressUpdateDetail(path.basename(manifest))
     }
     var modules = modulesFor(manifest, options.has("--offline"))
+    var extCfg = loadNvhExtConfig(manifest, modules, options.has("--offline"))
+    nvhExtSet(extCfg)
+    for (depFile in extCfg.depFiles()) {
+        deps["file:" + path.absolute(depFile)] = "1"
+    }
     collectWorkspaceManifestDeps(manifest, deps)
     var appOpts = appOptionsFor(manifest, options)
     if (appOpts.has("icon") && fileExists(appOpts["icon"])) {
@@ -182,9 +193,19 @@ method sourceFor(array<string> arguments): string {
     return path.join(m.dir(), m.main())
 }
 
-// A Novus source (.nv) or a component page (.nvh, served on its own).
+// A Novus source (.nv), component page (.nvh, .nvmd), or custom nvhext component.
 method isSourceFile(string file): bool {
-    return isSourceName(file)
+    if (isSourceName(file)) {
+        return true
+    }
+    if (file == "" || file.startsWith("-") || file.contains(".") == false || fileExists(file) == false) {
+        return false
+    }
+    var manifestFile = findManifest(path.dirname(file))
+    if (manifestFile == "") {
+        return false
+    }
+    return nvhExtHasFileExtension(manifestFile, file)
 }
 
 // Build options start after the command and the optional source file.

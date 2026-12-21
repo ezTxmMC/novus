@@ -154,3 +154,12 @@ method nvhFindAttr(array<object> attrs, string name): object {
     }
     return {}
 }
+
+// Custom `nvhdirective "<prefix>" "<handler>"`: invokes `handler(arg, value)`
+// and appends the returned HTML attribute fragment inside the element's open tag.
+method nvhEmitCustomDirective(map<string, object> st, map<string, object> a, string handlerExpr, string arg, integer line, string buf) {
+    var pos = st["file"] + ":" + line
+    var valCode = nvhValueCode(a, pos)
+    nvhFlush(st, buf)
+    nvhEmit(st, line, buf + ".append(web.text(" + handlerExpr + "(" + nvhLit(arg) + ", " + valCode + ")))")
+}

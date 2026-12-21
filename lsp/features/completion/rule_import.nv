@@ -124,6 +124,7 @@ private final COMPLETION_KEY_REQUIRE = "require"
 private final COMPLETION_KEY_REPLACE = "replace"
 private final COMPLETION_KEY_MODULE = "module"
 private final COMPLETION_KEY_PARENT = "parent"
+private final COMPLETION_KEY_EXTENSION = "extension"
 
 // `project.nv`: the directive keywords at the start of a line, the module of `require` and `replace`, the directory
 // of the second `replace` value.
@@ -172,7 +173,7 @@ define class ManifestContextRule based ContextRule {
         if (key == COMPLETION_KEY_REPLACE && position == 0) {
             return this.moduleContext(CANDIDATES_DETAIL_REPLACE_MODULE, typed, Span(contentStart, contentEnd))
         }
-        if ((key == COMPLETION_KEY_REPLACE || key == COMPLETION_KEY_MODULE || key == COMPLETION_KEY_PARENT) && position == 1) {
+        if ((key == COMPLETION_KEY_REPLACE || key == COMPLETION_KEY_MODULE || key == COMPLETION_KEY_PARENT || key == COMPLETION_KEY_EXTENSION) && position == 1) {
             return completionPathContext(CANDIDATES_KIND_MANIFEST, CANDIDATES_DETAIL_REPLACE_DIRECTORY, context.document.text, cursor.offset, contentStart, contentEnd)
         }
         return completionSuppressedContext(cursor.offset)

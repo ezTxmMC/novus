@@ -83,6 +83,8 @@ define class ManifestFile {
     string parentPath
     map<string, string> modules
     array<string> moduleOrder
+    map<string, string> extensions
+    array<string> extensionOrder
     array<ManifestDirective> directives
     array<ManifestIssue> issues
 
@@ -101,6 +103,8 @@ define class ManifestFile {
         this.parentPath = ""
         this.modules = {}
         this.moduleOrder = []
+        this.extensions = {}
+        this.extensionOrder = []
         this.directives = []
         this.issues = []
     }
@@ -151,5 +155,12 @@ define class ManifestFile {
             this.moduleOrder.append(moduleName)
         }
         this.modules[moduleName] = moduleDir
+    }
+
+    method addExtension(string extName, string extDir) {
+        if (this.extensions.has(extName) == false) {
+            this.extensionOrder.append(extName)
+        }
+        this.extensions[extName] = extDir
     }
 }

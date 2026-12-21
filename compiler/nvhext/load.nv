@@ -1,0 +1,193 @@
+package nvhext
+
+import manifest
+import os
+import path
+
+// Loads compile-time nvh extensions from a project's `project.nv`, its parent
+// workspace chain, and every declared `extension "<name>" ["<path>"]`.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+private final NVHEXT_MAX_DEPTH = 8
+
+method loadNvhExtConfig(string manifestFile, map<string, string> modules, bool offline): NvhExtConfig {
+    var cfg = NvhExtConfig()
+    if (manifestFile == "") {
+        return cfg
+    }
+    var seen = {}
+    var chain = manifestChain(parseManifest(manifestFile))
+    for (entry in chain) {
+        collectFromManifest(entry, modules, offline, seen, cfg, 0)
+    }
+    return cfg
+}
+
+method collectFromManifest(Manifest current, map<string, string> modules, bool offline, map<string, bool> seen, NvhExtConfig cfg, integer depth) {
+    if (depth > NVHEXT_MAX_DEPTH) {
+        return
+    }
+    var key = canonicalManifestPath(current.file())
+    if (seen.has(key)) {
+        return
+    }
+    seen[key] = true
+    cfg.addDepFile(path.absolute(current.file()))
+    for (extName in current.extensionOrder()) {
+        var extDir = resolveExtensionDir(current, extName, current.extensions()[extName], modules, offline)
+        registerExtensionModule(extName, extDir, modules, offline)
+        var extManifest = path.join(extDir, "project.nv")
+        if (fileExists(extManifest)) {
+            collectFromManifest(parseManifest(extManifest), modules, offline, seen, cfg, depth + 1)
+        }
+    }
+    absorbManifestCapabilities(current, cfg)
+}
+
+method resolveExtensionDir(Manifest declaring, string extName, string relPath, map<string, string> modules, bool offline): string {
+    if (relPath != "") {
+        var explicitDir = path.absolute(path.join(declaring.dir(), relPath))
+        if (os.isDir(explicitDir) == false) {
+            eprintln "novusc: nvh extension '" + extName + "' directory not found: " + explicitDir
+            exit(1)
+        }
+        return explicitDir
+    }
+    if (modules.has(extName + "/")) {
+        return modules[extName + "/"]
+    }
+    var localDir = path.absolute(path.join(declaring.dir(), extName))
+    if (os.isDir(localDir)) {
+        return localDir
+    }
+    return fetchDependency(extName, "latest", offline)
+}
+
+method registerExtensionModule(string extName, string extDir, map<string, string> modules, bool offline) {
+    var entry = moduleEntry(extDir)
+    registerLocalModule(extName, extDir, entry, modules)
+    var nestedFile = path.join(extDir, "project.nv")
+    if (fileExists(nestedFile)) {
+        var nested = parseManifest(nestedFile)
+        if (nested.name() != "" && nested.name() != extName) {
+            registerLocalModule(nested.name(), extDir, entry, modules)
+        }
+        resolveModules(nested, modules, offline, true)
+    }
+}
+
+method absorbManifestCapabilities(Manifest current, NvhExtConfig cfg) {
+    for (fileExt in current.nvhExtOrder()) {
+        var rel = current.nvhExts()[fileExt]
+        var translator = path.absolute(path.join(current.dir(), rel))
+        if (os.isFile(translator) == false) {
+            eprintln "novusc: nvhext '" + fileExt + "' translator not found: " + translator
+            exit(1)
+        }
+        cfg.addFileExt(fileExt, translator)
+        cfg.addDepFile(translator)
+    }
+    for (prefix in current.nvhDirectives()) {
+        cfg.addDirective(prefix, current.nvhDirectives()[prefix])
+    }
+    for (target in current.nvhImports()) {
+        cfg.addImport(formatNvhImport(target))
+    }
+    for (snippet in current.nvhHeads()) {
+        cfg.addHead(snippet)
+    }
+    for (styleSpec in current.nvhStyles()) {
+        cfg.addStyle(loadAssetOrInline(current.dir(), styleSpec, cfg))
+    }
+    for (scriptSpec in current.nvhScripts()) {
+        cfg.addScript(loadAssetOrInline(current.dir(), scriptSpec, cfg))
+    }
+}
+
+method formatNvhImport(string target): string {
+    var trimmed = target.trim()
+    if (trimmed == "") {
+        return ""
+    }
+    if (trimmed.startsWith("@")) {
+        return "import " + trimmed
+    }
+    if (trimmed.contains("/") || trimmed.contains(".")) {
+        return "import \"" + trimmed + "\""
+    }
+    return "import " + trimmed
+}
+
+method loadAssetOrInline(string baseDir, string spec, NvhExtConfig cfg): string {
+    var candidate = spec
+    if (path.isAbsolute(candidate) == false) {
+        candidate = path.absolute(path.join(baseDir, spec))
+    }
+    if (os.isFile(candidate)) {
+        cfg.addDepFile(candidate)
+        return os.readFile(candidate)
+    }
+    return spec
+}
+
+// Fast local peek used by CLI arg parsing before full dependency resolution:
+// checks whether `fileName` matches any `nvhext` declared in `manifestFile`,
+// its parent chain, or local extension folders.
+method nvhExtHasFileExtension(string manifestFile, string fileName): bool {
+    if (manifestFile == "" || fileExists(manifestFile) == false) {
+        return false
+    }
+    var seen = {}
+    var chain = manifestChain(parseManifest(manifestFile))
+    for (entry in chain) {
+        if (manifestHasFileExt(entry, fileName, seen, 0)) {
+            return true
+        }
+    }
+    return false
+}
+
+method manifestHasFileExt(Manifest current, string fileName, map<string, bool> seen, integer depth): bool {
+    if (depth > NVHEXT_MAX_DEPTH) {
+        return false
+    }
+    var key = canonicalManifestPath(current.file())
+    if (seen.has(key)) {
+        return false
+    }
+    seen[key] = true
+    for (fileExt in current.nvhExtOrder()) {
+        if (fileName.endsWith(fileExt)) {
+            return true
+        }
+    }
+    for (extName in current.extensionOrder()) {
+        var rel = current.extensions()[extName]
+        var dir = ""
+        if (rel != "") {
+            dir = path.absolute(path.join(current.dir(), rel))
+        } else if (current.replaces().has(extName)) {
+            dir = path.absolute(path.join(current.dir(), current.replaces()[extName]))
+        } else if (current.modules().has(extName)) {
+            dir = path.absolute(path.join(current.dir(), current.modules()[extName]))
+        } else {
+            var localDir = path.absolute(path.join(current.dir(), extName))
+            if (os.isDir(localDir)) {
+                dir = localDir
+            } else {
+                var cachedDir = dependencyDir(extName, "latest")
+                if (os.isDir(cachedDir)) {
+                    dir = cachedDir
+                }
+            }
+        }
+        if (dir != "" && fileExists(path.join(dir, "project.nv"))) {
+            if (manifestHasFileExt(parseManifest(path.join(dir, "project.nv")), fileName, seen, depth + 1)) {
+                return true
+            }
+        }
+    }
+    return false
+}

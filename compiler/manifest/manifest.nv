@@ -54,6 +54,15 @@ define class Manifest {
     private final string parentPath: get, set
     private final map<string, string> modules: get
     private final array<string> moduleOrder: get
+    private final map<string, string> extensions: get
+    private final array<string> extensionOrder: get
+    private final map<string, string> nvhExts: get
+    private final array<string> nvhExtOrder: get
+    private final map<string, string> nvhDirectives: get
+    private final array<string> nvhImports: get
+    private final array<string> nvhHeads: get
+    private final array<string> nvhStyles: get
+    private final array<string> nvhScripts: get
 
     construct(string file, string dir) {
         this.file = file
@@ -85,6 +94,15 @@ define class Manifest {
         this.parentPath = ""
         this.modules = {}
         this.moduleOrder = []
+        this.extensions = {}
+        this.extensionOrder = []
+        this.nvhExts = {}
+        this.nvhExtOrder = []
+        this.nvhDirectives = {}
+        this.nvhImports = []
+        this.nvhHeads = []
+        this.nvhStyles = []
+        this.nvhScripts = []
     }
 
     // The file other projects import when they require this one.
@@ -121,6 +139,24 @@ define class Manifest {
         }
         modules[moduleName] = moduleDir
     }
+
+    method addExtension(string extName, string extDir) {
+        if (extensions.has(extName) == false) {
+            extensionOrder.append(extName)
+        }
+        extensions[extName] = extDir
+    }
+
+    method addNvhExt(string fileExt, string translator) {
+        if (nvhExts.has(fileExt) == false) {
+            nvhExtOrder.append(fileExt)
+        }
+        nvhExts[fileExt] = translator
+    }
+
+    method addNvhDirective(string prefix, string handler) {
+        nvhDirectives[prefix] = handler
+    }
 }
 
 // Parses a manifest file; aborts with a message on syntax errors.
@@ -152,6 +188,10 @@ method parseManifest(string file): Manifest {
 method applySetting(Manifest m, string key, array<string> values, string line) {
     if (key == "require" || key == "replace" || key == "module" || key == "parent") {
         applyModuleSetting(m, key, values, line)
+        return
+    }
+    if (isExtensionSettingKey(key)) {
+        applyExtensionSetting(m, key, values, line)
         return
     }
     applyValueSetting(m, key, values, line)
@@ -305,7 +345,23 @@ method applyValueSetting(Manifest m, string key, array<string> values, string li
         m.pkgconfigs().append(value)
         return
     }
-    fail("unknown setting '" + key + "' (known: project, version, main, lib, output, novus, mode, title, width, height, icon, identifier, author, description, cc, link, include, libpath, cflag, ldflag, pkgconfig, require, replace, module, parent)", line)
+    if (key == "nvhimport") {
+        m.nvhImports().append(value)
+        return
+    }
+    if (key == "nvhhead") {
+        m.nvhHeads().append(value)
+        return
+    }
+    if (key == "nvhstyle") {
+        m.nvhStyles().append(value)
+        return
+    }
+    if (key == "nvhscript") {
+        m.nvhScripts().append(value)
+        return
+    }
+    fail("unknown setting '" + key + "' (known: project, version, main, lib, output, novus, mode, title, width, height, icon, identifier, author, description, cc, link, include, libpath, cflag, ldflag, pkgconfig, require, replace, module, parent, extension, nvhext, nvhdirective, nvhimport, nvhhead, nvhstyle, nvhscript)", line)
 }
 
 method dirOf(string file): string {

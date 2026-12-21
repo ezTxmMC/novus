@@ -1,0 +1,115 @@
+package manifest
+
+import base/text
+
+private final MANIFEST_EXT_ARITY = "extension needs a name and an optional local directory"
+private final MANIFEST_EXT_EMPTY_NAME = "extension name cannot be empty"
+private final MANIFEST_EXT_EMPTY_DIR = "extension directory cannot be empty"
+private final MANIFEST_NVHEXT_ARITY = "nvhext needs a file extension (e.g. \".nvdoc\") and a translator .nv file"
+private final MANIFEST_NVHEXT_TRANSLATOR = "nvhext translator must be a .nv file path"
+private final MANIFEST_NVHDIR_ARITY = "nvhdirective needs a directive prefix and a handler function expression"
+private final MANIFEST_NVHDIR_EMPTY = "nvhdirective handler cannot be empty"
+
+method manifestIsExtensionKey(string key): bool {
+    return key == "extension" || key == "nvhext" || key == "nvhdirective"
+}
+
+method manifestApplyExtensionDirective(ManifestFile file, ManifestDirective directive, Span span) {
+    if (directive.key == "extension") {
+        manifestApplyExtension(file, directive, span)
+        return
+    }
+    if (directive.key == "nvhext") {
+        manifestApplyNvhExt(file, directive, span)
+        return
+    }
+    manifestApplyNvhDirective(file, directive, span)
+}
+
+method manifestApplyExtension(ManifestFile file, ManifestDirective directive, Span span) {
+    var count = directive.values.length()
+    if (count < 1 || count > 2) {
+        file.issues.append(ManifestIssue(span, directive.line, MANIFEST_EXT_ARITY))
+        return
+    }
+    if (directive.values[0] == "") {
+        file.issues.append(ManifestIssue(span, directive.line, MANIFEST_EXT_EMPTY_NAME))
+        return
+    }
+    var target = ""
+    if (count == 2) {
+        if (directive.values[1] == "") {
+            file.issues.append(ManifestIssue(span, directive.line, MANIFEST_EXT_EMPTY_DIR))
+            return
+        }
+        target = directive.values[1]
+    }
+    file.addExtension(directive.values[0], target)
+}
+
+method manifestApplyNvhExt(ManifestFile file, ManifestDirective directive, Span span) {
+    if (directive.values.length() != 2) {
+        file.issues.append(ManifestIssue(span, directive.line, MANIFEST_NVHEXT_ARITY))
+        return
+    }
+    var ext = directive.values[0]
+    if (manifestIsValidNvhExt(ext) == false) {
+        file.issues.append(ManifestIssue(span, directive.line, "nvhext extension '" + ext + "' must start with '.' and cannot be .nv or .nvh"))
+        return
+    }
+    var translator = directive.values[1]
+    if (translator == "" || translator.endsWith(".nv") == false) {
+        file.issues.append(ManifestIssue(span, directive.line, MANIFEST_NVHEXT_TRANSLATOR))
+    }
+}
+
+method manifestApplyNvhDirective(ManifestFile file, ManifestDirective directive, Span span) {
+    if (directive.values.length() != 2) {
+        file.issues.append(ManifestIssue(span, directive.line, MANIFEST_NVHDIR_ARITY))
+        return
+    }
+    var name = directive.values[0]
+    if (manifestIsValidDirective(name) == false) {
+        file.issues.append(ManifestIssue(span, directive.line, "nvhdirective name '" + name + "' is not a valid directive prefix"))
+        return
+    }
+    if (directive.values[1].trim() == "") {
+        file.issues.append(ManifestIssue(span, directive.line, MANIFEST_NVHDIR_EMPTY))
+    }
+}
+
+method manifestIsValidNvhExt(string ext): bool {
+    if (ext.length() < 2 || ext.startsWith(".") == false || ext == ".nv" || ext == ".nvh") {
+        return false
+    }
+    var i = 1
+    while (i < ext.length()) {
+        var ch = ext.charAt(i)
+        var ok = (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9") || ch == "_" || ch == "-" || ch == "."
+        if (ok == false) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+method manifestIsValidDirective(string name): bool {
+    if (name == "" || name == "class" || name == "bind") {
+        return false
+    }
+    var first = name.charAt(0)
+    if (((first >= "a" && first <= "z") || (first >= "A" && first <= "Z") || first == "_") == false) {
+        return false
+    }
+    var i = 1
+    while (i < name.length()) {
+        var ch = name.charAt(i)
+        var ok = (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9") || ch == "_" || ch == "-"
+        if (ok == false) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}

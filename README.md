@@ -746,6 +746,12 @@ novusc run Guide.nvmd                # compiles Markdown + Novus directly via nv
 [github.com/ezTxmMC/nvh-markdown](https://github.com/ezTxmMC/nvh-markdown) — no
 manual `.nvmd -> .nvh` pre-generation step required.
 
+nvh also has a first-class **extension system** at both compile time (`project.nv`:
+`extension`, `nvhext` for custom component formats, `nvhdirective` for custom
+template attribute directives, `nvhimport`, `nvhhead`, `nvhstyle`, `nvhscript`)
+and runtime (`NvhExtension` + `web.use(...)` for middleware, lifecycle hooks,
+head/style/script injection and HTML/document transforms).
+
 Templates have `{expr}`, `{@html expr}`, `{#if}`/`{:else}`/`{/if}`,
 `{#for x, i in xs}`/`{/for}`, the PHP forms `<?= expr ?>` and
 `<?nv statements ?>`, `attr={expr}`, `class:name={cond}`, events

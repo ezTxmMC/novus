@@ -4,7 +4,9 @@ import os
 import path
 
 import driver
+import loader
 import manifest
+import nvhext
 
 // Configuration, CLI flag parsing and project.nv defaults for `novusc bundle` / `export`.
 
@@ -164,7 +166,8 @@ method finalizeBundleDefaults(BundleConfig cfg) {
     if (cfg.description() == "") {
         cfg.description(cfg.appName() + " built with Novus")
     }
-    if ((cfg.source().endsWith(".nvh") || cfg.source().endsWith(".nvmd")) && cfg.buildOptions().has("--serve") == false) {
+    var manifestFile = findManifest(path.dirname(cfg.source()))
+    if ((isComponentName(cfg.source()) || nvhExtHasFileExtension(manifestFile, cfg.source())) && cfg.buildOptions().has("--serve") == false) {
         cfg.windowApp(true)
         cfg.buildOptions()["--window"] = "true"
     }

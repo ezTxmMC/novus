@@ -1,0 +1,107 @@
+package manifest
+
+import parser
+
+// Parsing of nvh extension directives in `project.nv`:
+//   extension "<name>" ["<path>"]           activate a local or git nvh extension
+//   nvhext "<.ext>" "<translator.nv>"       register a custom component file extension
+//   nvhdirective "<prefix>" "<handler>"     register a custom HTML attribute directive
+//   nvhimport "<module-or-pkg>"             auto-import into every .nvh / component
+//   nvhhead "<html-snippet>"                auto-inject into rendered <head>
+//   nvhstyle "<css-path-or-inline>"         auto-register stylesheet
+//   nvhscript "<js-path-or-inline>"         auto-register client-side script
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+method isExtensionSettingKey(string key): bool {
+    return key == "extension" || key == "nvhext" || key == "nvhdirective"
+}
+
+method isValidNvhExtName(string ext): bool {
+    if (ext.length() < 2 || ext.startsWith(".") == false) {
+        return false
+    }
+    if (ext == ".nv" || ext == ".nvh") {
+        return false
+    }
+    var i = 1
+    while (i < ext.length()) {
+        var ch = ext.charAt(i)
+        var ok = (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9") || ch == "_" || ch == "-" || ch == "."
+        if (ok == false) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+method isValidDirectiveName(string name): bool {
+    if (name.length() == 0) {
+        return false
+    }
+    if (name == "class" || name == "bind") {
+        return false
+    }
+    var first = name.charAt(0)
+    if (((first >= "a" && first <= "z") || (first >= "A" && first <= "Z") || first == "_") == false) {
+        return false
+    }
+    var i = 1
+    while (i < name.length()) {
+        var ch = name.charAt(i)
+        var ok = (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9") || ch == "_" || ch == "-"
+        if (ok == false) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+method applyExtensionSetting(Manifest m, string key, array<string> values, string line) {
+    if (key == "extension") {
+        if (values.length() < 1 || values.length() > 2) {
+            fail("extension needs a name and an optional local directory", line)
+        }
+        if (values[0] == "") {
+            fail("extension name cannot be empty", line)
+        }
+        var target = ""
+        if (values.length() == 2) {
+            if (values[1] == "") {
+                fail("extension directory cannot be empty", line)
+            }
+            target = values[1]
+        }
+        m.addExtension(values[0], target)
+        return
+    }
+    if (key == "nvhext") {
+        if (values.length() != 2) {
+            fail("nvhext needs a file extension (e.g. \".nvdoc\") and a translator .nv file", line)
+        }
+        if (isValidNvhExtName(values[0]) == false) {
+            fail("nvhext extension '" + values[0] + "' must start with '.' and cannot be .nv or .nvh", line)
+        }
+        if (values[1] == "" || values[1].endsWith(".nv") == false) {
+            fail("nvhext translator must be a .nv file path", line)
+        }
+        m.addNvhExt(values[0], values[1])
+        return
+    }
+    if (key == "nvhdirective") {
+        if (values.length() != 2) {
+            fail("nvhdirective needs a directive prefix and a handler function expression", line)
+        }
+        if (isValidDirectiveName(values[0]) == false) {
+            fail("nvhdirective name '" + values[0] + "' is not a valid directive prefix", line)
+        }
+        if (values[1].trim() == "") {
+            fail("nvhdirective handler cannot be empty", line)
+        }
+        m.addNvhDirective(values[0], values[1].trim())
+        return
+    }
+}

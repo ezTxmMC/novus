@@ -16,6 +16,7 @@ private final DIAGNOSTICS_KEY_REQUIRE = "require"
 private final DIAGNOSTICS_KEY_REPLACE = "replace"
 private final DIAGNOSTICS_KEY_MODULE = "module"
 private final DIAGNOSTICS_KEY_PARENT = "parent"
+private final DIAGNOSTICS_KEY_EXTENSION = "extension"
 
 // The diagnostics of a `project.nv` buffer (5.9, V84): what the tolerant reader found, three notes derived from the
 // directives (novusc accepts those manifests, so they are no reader issues) and the state of the dependencies.
@@ -157,8 +158,8 @@ define class ManifestDiagnostics based DiagnosticProducer {
                 var message = "the replace target '" + this.targetOf(directive) + "' of '" + entry.module + "' does not exist"
                 found.append(diagnosticsFinding(this.directiveSpan(directive), Severity.Error, DIAGNOSTICS_REPLACE_MISSING, message))
             }
-            if (directive.key == DIAGNOSTICS_KEY_MODULE) {
-                var message = "the module directory '" + this.moduleTargetOf(directive) + "' of '" + entry.module + "' does not exist"
+            if (directive.key == DIAGNOSTICS_KEY_MODULE || directive.key == DIAGNOSTICS_KEY_EXTENSION) {
+                var message = "the " + directive.key + " directory '" + this.moduleTargetOf(directive) + "' of '" + entry.module + "' does not exist"
                 found.append(diagnosticsFinding(this.directiveSpan(directive), Severity.Error, DIAGNOSTICS_MODULE_MISSING, message))
             }
         }

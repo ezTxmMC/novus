@@ -34,6 +34,11 @@ define class ModuleTableBuilder {
                 table.byModule[modName].direct = true
             }
         }
+        for (extName in root.extensionOrder) {
+            if (table.has(extName)) {
+                table.byModule[extName].direct = true
+            }
+        }
         for (requirement in root.requires) {
             if (table.has(requirement.module)) {
                 table.byModule[requirement.module].direct = true
@@ -53,6 +58,7 @@ define class ModuleTableBuilder {
             seen[key] = true
         }
         this.resolveLocalModules(declaring, table, direct, seen, originDir, depth)
+        this.resolveExtensions(declaring, table, direct, seen, originDir, depth)
         for (requirement in declaring.requires) {
             if (table.has(requirement.module) == false) {
                 this.resolveRequirement(declaring, requirement, table, direct, seen, originDir, depth)
@@ -90,6 +96,24 @@ define class ModuleTableBuilder {
         var alias = modulesLocalEntry(nested.projectName, entry.dir, ModuleStatus.Ready, declaredIn, direct)
         alias.entryFile = entry.entryFile
         table.add(alias)
+    }
+
+    method resolveExtensions(ManifestFile declaring, ModuleTable table, bool direct, map<string, bool> seen, string originDir, integer depth) {
+        for (extName in declaring.extensionOrder) {
+            var rel = declaring.extensions[extName]
+            if (table.has(extName)) {
+                continue
+            }
+            var entry = modulesExtensionEntry(this.source, this.cacheDir, declaring, extName, rel, direct)
+            table.add(entry)
+            if (entry.isReady() == false) {
+                continue
+            }
+            entry.entryFile = moduleEntryFile(this.source, entry.dir)
+            var nested = this.nestedManifest(entry.dir)
+            this.aliasLocalModule(nested, extName, entry, declaring.filePath, direct, table)
+            this.resolve(nested, table, false, true, seen, originDir, depth + 1)
+        }
     }
 
     method resolveParent(ManifestFile declaring, ModuleTable table, bool allowLocal, map<string, bool> seen, string originDir, integer depth) {

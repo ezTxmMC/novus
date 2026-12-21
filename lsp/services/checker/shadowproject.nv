@@ -7,6 +7,10 @@ import path
 private final CHECKER_REPLACE_WORD = "replace"
 private final CHECKER_MODULE_WORD = "module"
 private final CHECKER_PARENT_WORD = "parent"
+private final CHECKER_EXTENSION_WORD = "extension"
+private final CHECKER_NVHEXT_WORD = "nvhext"
+private final CHECKER_NVHSTYLE_WORD = "nvhstyle"
+private final CHECKER_NVHSCRIPT_WORD = "nvhscript"
 private final CHECKER_MANIFEST_QUOTE = "\""
 private final CHECKER_LINE_FEED = "\n"
 private final CHECKER_WORD_BOUNDARIES = [" ", "\t", "\""]
@@ -34,8 +38,11 @@ method checkerStartsDirective(string line, string word): bool {
 }
 
 method checkerRewritePathLine(string line, string realRoot, string shadowDir): string {
-    if (checkerStartsDirective(line, CHECKER_REPLACE_WORD)) {
+    if (checkerStartsDirective(line, CHECKER_REPLACE_WORD) || checkerStartsDirective(line, CHECKER_NVHEXT_WORD) || checkerStartsDirective(line, CHECKER_EXTENSION_WORD)) {
         return checkerRewriteSecondQuote(line, realRoot, shadowDir)
+    }
+    if (checkerStartsDirective(line, CHECKER_NVHSTYLE_WORD) || checkerStartsDirective(line, CHECKER_NVHSCRIPT_WORD)) {
+        return checkerRewriteFirstQuoteIfFile(line, realRoot, shadowDir)
     }
     if (checkerStartsDirective(line, CHECKER_MODULE_WORD)) {
         return checkerRewriteOptionalTarget(line, realRoot, shadowDir, false)
@@ -44,6 +51,19 @@ method checkerRewritePathLine(string line, string realRoot, string shadowDir): s
         return checkerRewriteOptionalTarget(line, realRoot, shadowDir, true)
     }
     return line
+}
+
+method checkerRewriteFirstQuoteIfFile(string line, string realRoot, string shadowDir): string {
+    var quotes = checkerQuotePositions(line)
+    if (quotes.length() < 2) {
+        return line
+    }
+    var target = line.substring(quotes[0] + 1, quotes[1])
+    if (target == "" || checkerIsAbsolute(target) || target.contains("{") || target.contains(";")) {
+        return line
+    }
+    var moved = path.relative(shadowDir, path.join(realRoot, target))
+    return line.substring(0, quotes[0] + 1) + moved + line.substring(quotes[1], line.length())
 }
 
 // `replace "module" "target"`, `module "name" "target"`, `parent "name" "target"`: rewrites the second string.

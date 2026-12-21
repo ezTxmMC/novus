@@ -436,6 +436,9 @@ console.log('modern syntax (alpha.11)');
   const childExplicitSrc = 'project "api"\nparent "github.com/user/app" "../.."\nmain "main.nv"\n';
   const childExplicitAnalysis = modernWs.analyze('file:///demo/services/api/project.nv', childExplicitSrc);
   check(childExplicitAnalysis.diagnostics.length === 0, `child project.nv with explicit parent path validates cleanly (${childExplicitAnalysis.diagnostics.map(d => d.message).join('; ')})`);
+  const extManifestSrc = 'project "demo/ext"\nextension "ui" "./ext"\nnvhext ".nvdoc" "translate.nv"\nnvhdirective "tooltip" "ui.tooltip"\nnvhimport "ui/directives"\nnvhhead "<meta name=\\"ext\\" content=\\"1\\">"\nnvhstyle "ext.css"\nnvhscript "ext.js"\n';
+  const extManifestAnalysis = modernWs.analyze('file:///demo/ext/project.nv', extManifestSrc);
+  check(extManifestAnalysis.diagnostics.length === 0, `project.nv with nvh extension directives validates cleanly (${extManifestAnalysis.diagnostics.map(d => d.message).join('; ')})`);
 
   const fmtModernIn = 'method m {\nvar x:map<string,array<integer>>={}\nvar v=a?.b??(ok?"y":"n")\nfor(i in 0..=10){\nx+=i\n}\ntry{\ndefer cleanup()\n}catch(e){\neprintln e\n}\n}\n';
   const fmtModernWant = 'method m {\n  var x: map<string, array<integer>> = {}\n  var v = a?.b ?? (ok ? "y" : "n")\n  for (i in 0..=10) {\n    x += i\n  }\n  try {\n    defer cleanup()\n  } catch (e) {\n    eprintln e\n  }\n}\n';

@@ -36,6 +36,10 @@ define class ManifestSettings {
             this.applyParent(directive, span)
             return
         }
+        if (manifestIsExtensionKey(key)) {
+            manifestApplyExtensionDirective(this.file, directive, span)
+            return
+        }
         this.applySingle(directive, span)
     }
 

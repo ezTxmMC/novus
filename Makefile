@@ -11,13 +11,14 @@
 #   make lsp        build build/novus-lsp, the language server (written in Novus)
 #   make lsp-test   lint, golden cases, protocol scenarios, corpus and snippet verification of novus-lsp
 #   make snippets   regenerate vscode-novus/snippets/novus.json from the snippet catalogue of novus-lsp
+#   make intellij   build and test the JetBrains / IntelliJ plugin (intellij-novus/)
 #   make install    copy build/novusc and build/novus-lsp to $(PREFIX)/bin
 PREFIX ?= /usr/local
 
 # Every source the language server is built from: its own packages and the embedded std (the server reads it).
 LSP_SOURCES := $(wildcard lsp/*.nv lsp/*/*.nv lsp/*/*/*.nv compiler/std/*.nv)
 
-.PHONY: all test novus-test examples snapshot cross stats bench lsp lsp-test snippets install clean
+.PHONY: all test novus-test examples snapshot cross stats bench lsp lsp-test snippets intellij install clean
 
 all: build/novusc
 
@@ -52,6 +53,9 @@ lsp-test: build/novus-lsp
 # (and compiles every snippet); review the diff of vscode-novus/snippets/novus.json before committing it
 snippets: build/novusc
 	scripts/lsp_snippets.sh --update
+
+intellij:
+	cd intellij-novus && gradle test buildPlugin
 
 # no build/novusc prerequisite: after runtime/codegen changes the old
 # build/novusc must run first (two-step rule, see BOOTSTRAP.md)

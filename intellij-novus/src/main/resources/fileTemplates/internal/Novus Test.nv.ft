@@ -1,0 +1,7 @@
+package main
+
+import test
+
+method test${NAME}() {
+    test.assertEqual(1 + 1, 2, "basic arithmetic")
+}

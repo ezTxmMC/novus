@@ -1,0 +1,9 @@
+<idea-plugin>
+    <extensions defaultExtensionNs="com.intellij">
+        <platform.lsp.serverSupportProvider
+            implementation="dev.novuslang.intellij.lsp.NovusLspServerSupportProvider"/>
+        <applicationService
+            serviceInterface="dev.novuslang.intellij.lsp.NovusLspRestarter"
+            serviceImplementation="dev.novuslang.intellij.lsp.PlatformNovusLspRestarter"/>
+    </extensions>
+</idea-plugin>

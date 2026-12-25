@@ -1,0 +1,55 @@
+<templateSet group="Novus">
+    <template name="main" value="method main {&#10;    $END$&#10;}" description="Entry point method main" toReformat="true" toShortenFQNames="false">
+        <context><option name="NOVUS_CONTEXT" value="true"/></context>
+    </template>
+    <template name="meth" value="method $NAME$($PARAMS$): $RET$ {&#10;    $END$&#10;}" description="Method declaration" toReformat="true" toShortenFQNames="false">
+        <variable name="NAME" expression="" defaultValue="&quot;compute&quot;" alwaysStopAt="true"/>
+        <variable name="PARAMS" expression="" defaultValue="" alwaysStopAt="true"/>
+        <variable name="RET" expression="" defaultValue="&quot;string&quot;" alwaysStopAt="true"/>
+        <context><option name="NOVUS_CONTEXT" value="true"/></context>
+    </template>
+    <template name="cls" value="define class $NAME$ {&#10;    private final $TYPE$ $FIELD$: get, set&#10;&#10;    construct($TYPE$ $FIELD$) {&#10;        this.$FIELD$ = $FIELD$&#10;    }&#10;    $END$&#10;}" description="Novus class with constructor" toReformat="true" toShortenFQNames="false">
+        <variable name="NAME" expression="" defaultValue="&quot;Item&quot;" alwaysStopAt="true"/>
+        <variable name="TYPE" expression="" defaultValue="&quot;string&quot;" alwaysStopAt="true"/>
+        <variable name="FIELD" expression="" defaultValue="&quot;name&quot;" alwaysStopAt="true"/>
+        <context><option name="NOVUS_CONTEXT" value="true"/></context>
+    </template>
+    <template name="test" value="method test$NAME$() {&#10;    test.assertEqual($ACTUAL$, $EXPECTED$, &quot;$MSG$&quot;)&#10;    $END$&#10;}" description="Novus unit test method" toReformat="true" toShortenFQNames="false">
+        <variable name="NAME" expression="" defaultValue="&quot;Feature&quot;" alwaysStopAt="true"/>
+        <variable name="ACTUAL" expression="" defaultValue="&quot;1 + 1&quot;" alwaysStopAt="true"/>
+        <variable name="EXPECTED" expression="" defaultValue="&quot;2&quot;" alwaysStopAt="true"/>
+        <variable name="MSG" expression="" defaultValue="&quot;check result&quot;" alwaysStopAt="true"/>
+        <context><option name="NOVUS_CONTEXT" value="true"/></context>
+    </template>
+    <template name="sout" value="println &quot;$END$&quot;" description="Print line" toReformat="false" toShortenFQNames="false">
+        <context><option name="NOVUS_CONTEXT" value="true"/></context>
+    </template>
+    <template name="fori" value="for ($VAR$ in $START$..$FINISH$) {&#10;    $END$&#10;}" description="For range loop" toReformat="true" toShortenFQNames="false">
+        <variable name="VAR" expression="" defaultValue="&quot;i&quot;" alwaysStopAt="true"/>
+        <variable name="START" expression="" defaultValue="&quot;0&quot;" alwaysStopAt="true"/>
+        <variable name="FINISH" expression="" defaultValue="&quot;10&quot;" alwaysStopAt="true"/>
+        <context><option name="NOVUS_CONTEXT" value="true"/></context>
+    </template>
+    <template name="tryc" value="try {&#10;    $END$&#10;} catch (err) {&#10;    eprintln err&#10;}" description="Try / catch block" toReformat="true" toShortenFQNames="false">
+        <context><option name="NOVUS_CONTEXT" value="true"/></context>
+    </template>
+    <template name="nvhcomp" value="&lt;?nv&#10;prop string $PROP$ = &quot;$DEFAULT$&quot;&#10;ref integer count = 0&#10;&#10;method increment() {&#10;    count = count + 1&#10;}&#10;?&gt;&#10;&lt;section&gt;&#10;    &lt;h1&gt;{$PROP$}: {count}&lt;/h1&gt;&#10;    &lt;button @click=&quot;increment&quot;&gt;+&lt;/button&gt;&#10;    $END$&#10;&lt;/section&gt;" description="Interactive .nvh component" toReformat="false" toShortenFQNames="false">
+        <variable name="PROP" expression="" defaultValue="&quot;title&quot;" alwaysStopAt="true"/>
+        <variable name="DEFAULT" expression="" defaultValue="&quot;Counter&quot;" alwaysStopAt="true"/>
+        <context><option name="NOVUS_CONTEXT" value="true"/></context>
+    </template>
+    <template name="mfmod" value="module &quot;$NAME$&quot; &quot;./$NAME$&quot;$END$" description="Multi-module workspace member in project.nv" toReformat="false" toShortenFQNames="false">
+        <variable name="NAME" expression="" defaultValue="&quot;core&quot;" alwaysStopAt="true"/>
+        <context><option name="NOVUS_CONTEXT" value="true"/></context>
+    </template>
+    <template name="mfparent" value="parent &quot;$WS$&quot; &quot;$DIR$&quot;$END$" description="Link sub-module to parent workspace in project.nv" toReformat="false" toShortenFQNames="false">
+        <variable name="WS" expression="" defaultValue="&quot;my-workspace&quot;" alwaysStopAt="true"/>
+        <variable name="DIR" expression="" defaultValue="&quot;..&quot;" alwaysStopAt="true"/>
+        <context><option name="NOVUS_CONTEXT" value="true"/></context>
+    </template>
+    <template name="mfext" value="extension &quot;$NAME$&quot; &quot;$DIR$&quot;$END$" description="Activate an nvh extension in project.nv" toReformat="false" toShortenFQNames="false">
+        <variable name="NAME" expression="" defaultValue="&quot;my-ext&quot;" alwaysStopAt="true"/>
+        <variable name="DIR" expression="" defaultValue="&quot;./ext&quot;" alwaysStopAt="true"/>
+        <context><option name="NOVUS_CONTEXT" value="true"/></context>
+    </template>
+</templateSet>

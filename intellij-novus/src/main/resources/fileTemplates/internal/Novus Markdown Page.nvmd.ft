@@ -1,0 +1,11 @@
+---
+title: "${NAME}"
+description: "Novus Markdown page"
+---
+<?nv
+prop string subtitle = "Built with Novus"
+?>
+
+# {title}
+
+{subtitle}

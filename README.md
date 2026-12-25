@@ -1081,7 +1081,7 @@ Releases carry `novus-lsp-<target>` next to `novusc-<target>`.
 | VS Code | the extension in [vscode-novus/](vscode-novus/README.md); it finds the server through `novus.server.path`, `build/novus-lsp` in the workspace, then `PATH` |
 | Neovim | `vim.lsp.config('novus', { cmd = { 'novus-lsp', '--stdio' }, filetypes = { 'novus' }, root_markers = { 'project.nv', '.git' } })` and `vim.lsp.enable('novus')` |
 | Helix | a `[language-server.novus-lsp]` with `command = "novus-lsp"` and a `[[language]]` with `file-types = ["nv"]` and `language-servers = ["novus-lsp"]` |
-| IntelliJ and the other JetBrains IDEs | the LSP4IJ plugin, command `novus-lsp --stdio`, file name pattern `*.nv` |
+| IntelliJ and the other JetBrains IDEs | the plugin in [intellij-novus/](intellij-novus/README.md) (`make intellij` -> `.zip`, supports IntelliJ IDEA 2025.2+, RustRover, CLion, WebStorm, GoLand, PyCharm, Rider) |
 | Zed | needs a Zed extension that registers the language and returns `novus-lsp --stdio` (none exists yet) |
 | Emacs, Sublime Text, Kate, ... | any LSP client: command `novus-lsp --stdio`, language id `novus` |
 

@@ -23,7 +23,7 @@ The VS Code extension is a thin client around it.
 | VS Code | the [extension](#vs-code) (highlighting, run/build and the server) |
 | Neovim | `vim.lsp.config` ([setup](#neovim)) |
 | Helix | `languages.toml` ([setup](#helix)) |
-| IntelliJ IDEA and the other JetBrains IDEs | the LSP4IJ plugin ([setup](#intellij-and-the-jetbrains-ides)) |
+| IntelliJ IDEA and the other JetBrains IDEs | the [plugin](#intellij-and-the-jetbrains-ides) in `intellij-novus/` (native highlighting, gutter run/test, and `novus-lsp`) |
 | Zed | a Zed extension has to name the server ([notes](#zed)) |
 | Emacs, Sublime Text, Kate, ... | any LSP client: [the contract](#any-other-editor) |
 
@@ -143,17 +143,16 @@ diagnostics, hover, navigation, rename and formatting come from the server.
 
 ## IntelliJ and the JetBrains IDEs
 
-Install the **LSP4IJ** plugin, then *Settings > Languages & Frameworks >
-Language Servers > + New Language Server*:
+Build the official JetBrains plugin in `intellij-novus/` (supports IntelliJ IDEA 2025.2+, RustRover, CLion, WebStorm, GoLand, PyCharm, and Rider):
 
-| Field | Value |
-|---|---|
-| Name | `novus-lsp` |
-| Command | `novus-lsp --stdio` |
-| Mappings > File name patterns | `*.nv` with language id `novus`, `*.nvh` with language id `novus-html` |
+```bash
+cd intellij-novus
+gradle test buildPlugin    # outputs build/distributions/intellij-novus-0.1.0.zip
+```
 
-The options go into the *Configuration* tab as JSON, for example
-`{"novus": {"check": {"mode": "onSave"}}}`.
+Install the generated `.zip` via *Settings > Plugins > Gear Icon > Install Plugin from Disk...*. It provides native `.nv`/`.nvh`/`.nvmd` syntax highlighting, inline gutter Run/Build/Test/Window buttons, Run Configurations, `Tools > Novus` toolchain actions, Live Templates, and automatic `novus-lsp` integration.
+
+On older Community IDEs without the built-in LSP platform, you can alternatively pair it with **LSP4IJ** (`novus-lsp --stdio`, patterns `*.nv`, `*.nvh`, `*.nvmd`).
 
 ## Zed
 

@@ -25,7 +25,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       [
         { language: 'novus', scheme: 'file' },
         { language: 'novus-html', scheme: 'file' },
-        { language: 'nvmd', scheme: 'file' },
+        { language: 'novus-markdown', scheme: 'file' },
       ],
       codeLensProvider,
     ),
@@ -124,7 +124,7 @@ function createNativeClient(): LanguageClient | undefined {
     documentSelector: [
       { scheme: 'file', language: 'novus' },
       { scheme: 'file', language: 'novus-html' },
-      { scheme: 'file', language: 'nvmd' },
+      { scheme: 'file', language: 'novus-markdown' },
       { scheme: 'untitled', language: 'novus' },
     ],
     synchronize: {

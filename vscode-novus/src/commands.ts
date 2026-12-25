@@ -87,7 +87,7 @@ export async function runConvertCCommand(): Promise<void> {
 
 export async function runBundleAppCommand(): Promise<void> {
   const editor = vscode.window.activeTextEditor;
-  if (!editor || (editor.document.languageId !== 'novus' && editor.document.languageId !== 'novus-html' && editor.document.languageId !== 'nvmd')) {
+  if (!editor || (editor.document.languageId !== 'novus' && editor.document.languageId !== 'novus-html' && editor.document.languageId !== 'novus-markdown' && editor.document.languageId !== 'nvmd')) {
     void vscode.window.showInformationMessage('Open a Novus (.nv), component (.nvh), or Markdown page (.nvmd) file to bundle.');
     return;
   }

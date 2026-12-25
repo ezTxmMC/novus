@@ -1,0 +1,7 @@
+project "${NAME}"
+version "0.1.0"
+main "main.nv"
+
+// require "github.com/user/library" "v1.0.0"
+// module "core"
+// extension "my-ui" "./ext"

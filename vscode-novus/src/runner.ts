@@ -81,7 +81,7 @@ export async function executeCurrentFile(mode: FileMode, targetUri?: vscode.Uri)
     return;
   }
   const lang = document.languageId;
-  const isComponent = lang === 'novus-html' || lang === 'nvmd';
+  const isComponent = lang === 'novus-html' || lang === 'novus-markdown' || lang === 'nvmd';
   if (COMPONENT_ONLY_MODES.has(mode) && !isComponent) {
     void vscode.window.showInformationMessage('Native window mode requires an open .nvh or .nvmd component file.');
     return;

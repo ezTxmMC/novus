@@ -1,0 +1,140 @@
+<idea-plugin>
+    <id>dev.novuslang.intellij</id>
+    <name>Novus Language</name>
+    <vendor url="https://github.com/ezTxmMC/novus">NovusLang</vendor>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends optional="true" config-file="novus-lsp.xml">com.intellij.modules.lsp</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <!-- File Types -->
+        <fileType
+            name="Novus File"
+            implementationClass="dev.novuslang.intellij.lang.NovusFileType"
+            fieldName="INSTANCE"
+            language="Novus"
+            extensions="nv"/>
+        <fileType
+            name="Novus HTML File"
+            implementationClass="dev.novuslang.intellij.lang.NvhFileType"
+            fieldName="INSTANCE"
+            language="NovusHTML"
+            extensions="nvh"/>
+        <fileType
+            name="Novus Markdown File"
+            implementationClass="dev.novuslang.intellij.lang.NvmdFileType"
+            fieldName="INSTANCE"
+            language="NovusMarkdown"
+            extensions="nvmd"/>
+
+        <!-- Parsers & Syntax Highlighters -->
+        <lang.parserDefinition language="Novus" implementationClass="dev.novuslang.intellij.lang.NovusParserDefinition"/>
+        <lang.parserDefinition language="NovusHTML" implementationClass="dev.novuslang.intellij.lang.NvhParserDefinition"/>
+        <lang.parserDefinition language="NovusMarkdown" implementationClass="dev.novuslang.intellij.lang.NvmdParserDefinition"/>
+
+        <lang.syntaxHighlighterFactory language="Novus" implementationClass="dev.novuslang.intellij.syntax.NovusSyntaxHighlighterFactory"/>
+        <lang.syntaxHighlighterFactory language="NovusHTML" implementationClass="dev.novuslang.intellij.syntax.NvhSyntaxHighlighterFactory"/>
+        <lang.syntaxHighlighterFactory language="NovusMarkdown" implementationClass="dev.novuslang.intellij.syntax.NvmdSyntaxHighlighterFactory"/>
+
+        <colorSettingsPage implementation="dev.novuslang.intellij.syntax.NovusColorSettingsPage"/>
+
+        <!-- Editor Ergonomics -->
+        <lang.commenter language="Novus" implementationClass="dev.novuslang.intellij.syntax.NovusCommenter"/>
+        <lang.braceMatcher language="Novus" implementationClass="dev.novuslang.intellij.syntax.NovusBraceMatcher"/>
+        <lang.braceMatcher language="NovusHTML" implementationClass="dev.novuslang.intellij.syntax.NovusBraceMatcher"/>
+        <quoteHandler fileType="Novus File" className="dev.novuslang.intellij.syntax.NovusQuoteHandler"/>
+        <quoteHandler fileType="Novus HTML File" className="dev.novuslang.intellij.syntax.NovusQuoteHandler"/>
+
+        <!-- Live Templates -->
+        <defaultLiveTemplates file="/liveTemplates/Novus.xml"/>
+        <liveTemplateContext contextId="NOVUS_CONTEXT" implementation="dev.novuslang.intellij.syntax.NovusLiveTemplateContext"/>
+
+        <!-- Run Configurations & Gutter Play Icons -->
+        <configurationType implementation="dev.novuslang.intellij.run.NovusRunConfigurationType"/>
+        <runLineMarkerContributor language="Novus" implementationClass="dev.novuslang.intellij.run.NovusRunLineMarkerContributor"/>
+        <runLineMarkerContributor language="NovusHTML" implementationClass="dev.novuslang.intellij.run.NovusRunLineMarkerContributor"/>
+        <runLineMarkerContributor language="NovusMarkdown" implementationClass="dev.novuslang.intellij.run.NovusRunLineMarkerContributor"/>
+
+        <!-- Settings & Notifications -->
+        <applicationConfigurable
+            parentId="tools"
+            instance="dev.novuslang.intellij.settings.NovusSettingsConfigurable"
+            id="dev.novuslang.intellij.settings"
+            displayName="Novus"/>
+        <notificationGroup id="Novus" displayType="BALLOON"/>
+
+        <!-- Internal File Templates -->
+        <internalFileTemplate name="Novus File"/>
+        <internalFileTemplate name="Novus Test"/>
+        <internalFileTemplate name="Novus Component"/>
+        <internalFileTemplate name="Novus Markdown Page"/>
+        <internalFileTemplate name="Novus Manifest"/>
+    </extensions>
+
+    <actions>
+        <action id="Novus.NewFile"
+                class="dev.novuslang.intellij.actions.NovusNewFileAction"
+                text="Novus File"
+                description="Create a new Novus file, nvh component, or nvmd page">
+            <add-to-group group-id="NewGroup" anchor="before" relative-to-action="NewFile"/>
+        </action>
+
+        <group id="Novus.ToolsMenu" text="Novus" popup="true" icon="/icons/novus.svg">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+
+            <action id="Novus.RunFile" class="dev.novuslang.intellij.actions.NovusRunFileAction"
+                    text="Run Current File" description="Compile and run via novusc run" icon="AllIcons.Actions.Execute">
+                <keyboard-shortcut keymap="$default" first-keystroke="control alt N"/>
+            </action>
+            <action id="Novus.RunWindow" class="dev.novuslang.intellij.actions.NovusRunWindowAction"
+                    text="Run Component Window (--window)" description="Launch .nvh/.nvmd as native desktop window">
+                <keyboard-shortcut keymap="$default" first-keystroke="control alt W"/>
+            </action>
+            <action id="Novus.BuildFile" class="dev.novuslang.intellij.actions.NovusBuildFileAction"
+                    text="Build Native Binary" description="Compile to native executable via novusc build" icon="AllIcons.Actions.Compile"/>
+            <action id="Novus.BuildWindow" class="dev.novuslang.intellij.actions.NovusBuildWindowAction"
+                    text="Build Native Desktop App (--window)" description="Compile standalone .nvh/.nvmd desktop binary"/>
+            <action id="Novus.CheckFile" class="dev.novuslang.intellij.actions.NovusCheckFileAction"
+                    text="Check File" description="Parse and analyze via novusc check"/>
+            <action id="Novus.WatchFile" class="dev.novuslang.intellij.actions.NovusWatchFileAction"
+                    text="Watch File" description="Re-run on modifications via novusc watch" icon="AllIcons.Actions.Refresh"/>
+            <action id="Novus.TestFile" class="dev.novuslang.intellij.actions.NovusTestFileAction"
+                    text="Run Test File" description="Run tests in current file via novusc test">
+                <keyboard-shortcut keymap="$default" first-keystroke="control alt T"/>
+            </action>
+            <action id="Novus.FormatFile" class="dev.novuslang.intellij.actions.NovusFormatFileAction"
+                    text="Format File (novusc fmt)" description="Format current Novus file"/>
+            <separator/>
+            <action id="Novus.TestProject" class="dev.novuslang.intellij.actions.NovusTestProjectAction"
+                    text="Run All Project Tests" description="Discover and run all tests via novusc test"/>
+            <action id="Novus.LintProject" class="dev.novuslang.intellij.actions.NovusLintProjectAction"
+                    text="Pureline Lint Project" description="Run Pureline style checks via novusc lint"/>
+            <action id="Novus.RunSnippet" class="dev.novuslang.intellij.actions.NovusRunSnippetAction"
+                    text="Run Inline Snippet (-e)" description="Execute a quick Novus snippet via novusc -e"/>
+            <separator/>
+            <action id="Novus.BuildLibrary" class="dev.novuslang.intellij.actions.NovusBuildLibraryAction"
+                    text="Build Shared Library (Rust/Java/C)" description="Export shared library via novusc lib --rust --java"/>
+            <action id="Novus.BundleApp" class="dev.novuslang.intellij.actions.NovusBundleAppAction"
+                    text="Bundle Native Installer" description="Package native installers via novusc bundle"/>
+            <action id="Novus.ConvertC" class="dev.novuslang.intellij.actions.NovusConvertCAction"
+                    text="Convert C/C++ to Novus" description="Convert C/C++/H/HPP file via novusc convert"/>
+            <separator/>
+            <action id="Novus.InitProject" class="dev.novuslang.intellij.actions.NovusInitProjectAction"
+                    text="Initialize Project (novusc init)" description="Create project.nv and starter main.nv"/>
+            <action id="Novus.DepsSync" class="dev.novuslang.intellij.actions.NovusDepsSyncAction"
+                    text="Sync Dependencies (novusc deps)" description="Fetch project.nv dependencies"/>
+            <action id="Novus.DepsUpdate" class="dev.novuslang.intellij.actions.NovusDepsUpdateAction"
+                    text="Update Dependencies (novusc update)" description="Re-fetch project dependencies"/>
+            <action id="Novus.Upgrade" class="dev.novuslang.intellij.actions.NovusUpgradeAction"
+                    text="Upgrade Toolchain (novusc upgrade)" description="Upgrade novusc and novus-lsp"/>
+            <action id="Novus.Doctor" class="dev.novuslang.intellij.actions.NovusDoctorAction"
+                    text="Toolchain Doctor (novusc doctor)" description="Inspect Novus compilers, LSP, cache, and project"/>
+            <action id="Novus.CacheClear" class="dev.novuslang.intellij.actions.NovusCacheClearAction"
+                    text="Clear Run Cache" description="Clear cached compiled programs"/>
+            <separator/>
+            <action id="Novus.RestartLsp" class="dev.novuslang.intellij.actions.NovusRestartLspAction"
+                    text="Restart Language Server" description="Restart novus-lsp for this project"/>
+        </group>
+    </actions>
+</idea-plugin>

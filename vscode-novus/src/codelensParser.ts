@@ -84,7 +84,7 @@ function countBraceDelta(cleaned: string): number {
 }
 
 export function findCodeLensTargets(text: string, fileName: string, languageId: string): LensTarget[] {
-  if (languageId === 'novus-html' || languageId === 'nvmd') {
+  if (languageId === 'novus-html' || languageId === 'novus-markdown' || languageId === 'nvmd') {
     return [{ kind: 'component', line: 0 }];
   }
   if (languageId !== 'novus' || isManifestFileName(fileName)) {

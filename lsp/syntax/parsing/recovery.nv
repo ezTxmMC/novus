@@ -6,7 +6,7 @@ import syntax/scanning
 import base/text
 
 private final PARSING_MAX_ISSUES = 2000
-private final PARSING_KIND_WORDS = { "class": true, "abstract": true, "enum": true, "interface": true, "annotation": true }
+private final PARSING_KIND_WORDS = { "class": true, "abstract": true, "enum": true, "interface": true, "annotation": true, "macro": true }
 private final PARSING_PRINT_WORDS = { "println": true, "print": true, "eprintln": true }
 private final PARSING_TOP_LEVEL_WORDS = { "method": true, "package": true, "import": true, "private": true, "final": true,
     "var": true, "println": true, "print": true, "eprintln": true }

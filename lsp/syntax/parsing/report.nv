@@ -158,3 +158,41 @@ method parsingScanExternParams(ParsingCursor cursor, integer start, array<string
     if (cursor.punctAt(at, ")")) { return at + 1 }
     return at
 }
+
+// Skips `define macro Name [params|pattern] { ... }` or `= expr`, capturing the header into `decl.typeText`.
+method parsingSkipMacroBody(ParsingCursor cursor, Decl decl) {
+    var start = cursor.pos
+    var depth = 0
+    var eqPos = -1
+    var headerLine = cursor.current().line
+    while (cursor.atEnd() == false) {
+        if (depth == 0 && cursor.current().line != headerLine && eqPos >= 0) { break }
+        if (cursor.punctAt(cursor.pos, "(") || cursor.punctAt(cursor.pos, "[")) { depth = depth + 1; cursor.advance(); continue }
+        if (cursor.punctAt(cursor.pos, ")") || cursor.punctAt(cursor.pos, "]")) { depth = depth - 1; cursor.advance(); continue }
+        if (depth == 0 && cursor.punctAt(cursor.pos, "{")) {
+            if (eqPos >= 0 && cursor.pos == eqPos + 1) { break }
+            decl.typeText = parsingMacroHeader(cursor, start, cursor.pos)
+            var close = cursor.scan.matchingClose(cursor.pos)
+            if (close < 0) { close = cursor.last - 1 }
+            decl.bodySpan = Span(cursor.current().start, cursor.tokenAt(close).end)
+            decl.fullSpan.end = decl.bodySpan.end
+            cursor.pos = close + 1
+            return
+        }
+        if (depth == 0 && cursor.punctAt(cursor.pos, "=") && eqPos < 0) { eqPos = cursor.pos }
+        cursor.advance()
+    }
+    if (eqPos >= 0) {
+        decl.typeText = parsingMacroHeader(cursor, start, eqPos) + " = ..."
+        var endPos = cursor.expressions.endOf(eqPos + 1)
+        if (endPos > eqPos + 1) { cursor.pos = endPos }
+    }
+    decl.fullSpan.end = cursor.lastEnd()
+}
+
+method parsingMacroHeader(ParsingCursor cursor, integer from, integer to): string {
+    if (to <= from) { return "" }
+    var text = cursor.scan.textBetween(from, to)
+    if (text.startsWith("(")) { return text }
+    return " " + text
+}

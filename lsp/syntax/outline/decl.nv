@@ -3,7 +3,7 @@ package outline
 import base/text
 
 define enum DeclKind {
-    Class, AbstractClass, Enum, Interface, Annotation, Method, AbstractMethod, Constructor,
+    Class, AbstractClass, Enum, Interface, Annotation, Macro, Method, AbstractMethod, Constructor,
     Field, EnumConstant, Global
 }
 
@@ -73,6 +73,9 @@ define class Decl {
         }
         if (this.isType()) {
             return this.typeSignature()
+        }
+        if (this.kind == DeclKind.Macro) {
+            return "define macro " + this.name + this.typeText
         }
         if (this.kind == DeclKind.Field) {
             return this.typeText + " " + this.name

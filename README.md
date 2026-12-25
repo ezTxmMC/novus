@@ -403,6 +403,58 @@ evaluated once, the sections run in order, and a cascade binds to the operand
 on its left (`x + y..m()` cascades on `y`); put it in parentheses to cascade on
 a larger expression.
 
+### Macros (`define macro`)
+
+Compile-time macros expand directly into Novus tokens before parsing and
+codegen, with zero runtime overhead and automatic local-variable hygiene:
+
+```nv
+// Constant & expression macros (precedence-safe, also work inside "${...}")
+define macro PI = 3.141592653589793
+define macro square(x) = x * x
+
+// Statement macros: callable parenthesized OR bare keyword-style like `println` / `return`
+define macro log(msg) {
+    println "[LOG] " + msg
+}
+define macro bail(msg) {
+    eprintln msg
+    return 1
+}
+
+// Custom syntax patterns (`@name:kind` captures + literal tokens) & trailing `{ ... }` blocks
+define macro let @name:ident = @value:expr {
+    var @name = @value
+}
+define macro unless(cond, body:block) {
+    if (!(cond)) body
+}
+define macro repeat(n, body:block) {
+    var i = 0
+    while (i < n) {
+        body
+        i = i + 1
+    }
+}
+
+// Variadics (`...items`), `@stringify`, `@concat`, `@file`, `@line`, `@count`
+define macro dbg(x) {
+    println @stringify(x) + " = " + x + " (" + @file + ":" + @line + ")"
+}
+
+method main {
+    let x = square(6)
+    log "x = ${x}"
+    repeat 3 { println "tick" }
+    unless x == 0 { dbg(x + 6) }
+}
+```
+
+Supported parameter kinds are `expr` (default), `ident`, `block`, `type`,
+`stmt`, `tokens`, and variadic `...rest`. Exported `define macro` declarations
+work across imported packages (both `name` and `pkg.name`); prefix with
+`private define macro` to keep a macro file-local.
+
 ### Native C / C++ libraries and inline blocks
 
 Novus can directly import C and C++ headers and call them in idiomatic Novus

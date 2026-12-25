@@ -1,0 +1,193 @@
+package macro
+
+import lexer
+
+// Macro intrinsics (@stringify, @concat) and string interpolation `${...}` rewriting.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+private final M_INTERP_DOLLAR = chr(36)
+
+method mPrevIsMemberDot(array<string> out): bool {
+    if (out.length() == 0) {
+        return false
+    }
+    var prev = out[out.length() - 1]
+    return tokKind(prev) == "SYM" && (tokVal(prev) == "." || tokVal(prev) == "?.")
+}
+
+method mEvalStringify(array<string> body, integer from, integer close, MacroDef def, map<string, object> captures, map<string, object> varCaptures): string {
+    var idx = from
+    if (idx < close && mIsSym(body, idx, "@")) {
+        idx = idx + 1
+    }
+    if (idx + 1 == close && mIsIdent(body, idx)) {
+        var pname = tokVal(body[idx])
+        if (captures.has(pname)) {
+            return mRenderTokens(captures[pname])
+        }
+        if (varCaptures.has(pname)) {
+            var items = varCaptures[pname]
+            var rendered = []
+            for (item in items) {
+                rendered.append(mRenderTokens(item))
+            }
+            return rendered.join(", ")
+        }
+    }
+    return mRenderTokens(mSlice(body, from, close))
+}
+
+method mEvalConcat(array<string> body, integer from, integer close, map<string, object> captures): string {
+    var parts = []
+    var idx = from
+    while (idx < close) {
+        if (mIsSym(body, idx, ",")) {
+            idx = idx + 1
+            continue
+        }
+        if (mIsSym(body, idx, "@") && idx + 1 < close && mIsIdent(body, idx + 1)) {
+            idx = idx + 1
+        }
+        var tok = body[idx]
+        var kind = tokKind(tok)
+        var val = tokVal(tok)
+        if (kind == "IDENT" && captures.has(val)) {
+            var cap = captures[val]
+            for (ct in cap) {
+                parts.append(tokVal(ct))
+            }
+        } else {
+            parts.append(val)
+        }
+        idx = idx + 1
+    }
+    return parts.join("")
+}
+
+// Rewrites `${...}` expressions inside a macro body string literal, applying
+// macro parameter substitutions, intrinsics, and hygienic local renames.
+method mRewriteBodyString(string text, MacroDef def, map<string, object> captures, map<string, object> varCaptures, map<string, string> renames, string callPos): string {
+    var marker = M_INTERP_DOLLAR + "{"
+    var open = text.indexOf(marker)
+    if (open < 0) {
+        return text
+    }
+    var out = ""
+    var i = 0
+    var len = text.length()
+    while (open >= 0) {
+        if (open > i) {
+            out = out + text.substring(i, open)
+        }
+        var close = mInterpEnd(text, open)
+        if (close < 0) {
+            out = out + text.substring(open, len)
+            return out
+        }
+        var exprText = text.substring(open + 2, close - 1)
+        var exprTokens = mStripEof(lex(exprText, callPos))
+        var subOut = []
+        mSubstituteTokens(exprTokens, def, captures, varCaptures, renames, callPos, subOut)
+        out = out + marker + mRenderTokens(subOut) + "}"
+        i = close
+        open = text.indexOf(marker, i)
+    }
+    if (i < len) {
+        out = out + text.substring(i, len)
+    }
+    return out
+}
+
+// Rewrites `${...}` expressions in normal source strings so expression macros
+// like `"val=${square(5)}"` expand inside interpolations too.
+method mExpandStringInterps(string text, string pos, map<string, object> macros, MacroState state, integer depth): string {
+    var marker = M_INTERP_DOLLAR + "{"
+    var open = text.indexOf(marker)
+    if (open < 0) {
+        return text
+    }
+    var out = ""
+    var i = 0
+    var len = text.length()
+    while (open >= 0) {
+        if (open > i) {
+            out = out + text.substring(i, open)
+        }
+        var close = mInterpEnd(text, open)
+        if (close < 0) {
+            out = out + text.substring(open, len)
+            return out
+        }
+        var exprText = text.substring(open + 2, close - 1)
+        var exprTokens = lex(exprText, pos)
+        var expanded = mStripEof(mExpandStream(exprTokens, macros, state, depth))
+        out = out + marker + mRenderTokens(expanded) + "}"
+        i = close
+        open = text.indexOf(marker, i)
+    }
+    if (i < len) {
+        out = out + text.substring(i, len)
+    }
+    return out
+}
+
+method mSubstituteAtForm(array<string> body, integer pos, MacroDef def, map<string, object> captures, map<string, object> varCaptures, string callPos, array<string> out): integer {
+    var word = tokVal(body[pos + 1])
+    if (word == "file") {
+        out.append(mMakeTok("STRING", callPos, mFileOfPos(callPos)))
+        return pos + 2
+    }
+    if (word == "line") {
+        out.append(mMakeTok("INT", callPos, mLineOfPos(callPos)))
+        return pos + 2
+    }
+    if (word == "stringify" && mIsSym(body, pos + 2, "(")) {
+        var close = mFindMatching(body, pos + 2, "(", ")")
+        if (close > pos + 2) {
+            out.append(mMakeTok("STRING", callPos, mEvalStringify(body, pos + 3, close, def, captures, varCaptures)))
+            return close + 1
+        }
+    }
+    if (word == "count" && mIsSym(body, pos + 2, "(") && mIsIdent(body, pos + 3) && mIsSym(body, pos + 4, ")")) {
+        var pname = tokVal(body[pos + 3])
+        if (varCaptures.has(pname)) {
+            var items = varCaptures[pname]
+            out.append(mMakeTok("INT", callPos, "" + items.length()))
+            return pos + 5
+        }
+    }
+    if (word == "concat" && mIsSym(body, pos + 2, "(")) {
+        var close = mFindMatching(body, pos + 2, "(", ")")
+        if (close > pos + 2) {
+            out.append(mMakeTok("IDENT", callPos, mEvalConcat(body, pos + 3, close, captures)))
+            return close + 1
+        }
+    }
+    if (def.paramKinds.has(word) && captures.has(word)) {
+        mEmitCapture(def.paramKinds[word], captures[word], body, pos + 2, callPos, out)
+        return pos + 2
+    }
+    return pos
+}
+
+method mEmitCapture(string kind, array<string> captured, array<string> body, integer afterIdx, string callPos, array<string> out) {
+    if (kind == "block" && captured.length() >= 2 && mIsSym(captured, 0, "{") && mIsSym(captured, captured.length() - 1, "}")) {
+        if (mPrevNeedsBraces(out) == false) {
+            var j = 1
+            while (j < captured.length() - 1) {
+                out.append(captured[j])
+                j = j + 1
+            }
+            return
+        }
+    }
+    if (kind == "expr" && mNeedsExprParens(captured, body, afterIdx, out)) {
+        out.append(mMakeTok("SYM", callPos, "("))
+        for (tok in captured) { out.append(tok) }
+        out.append(mMakeTok("SYM", callPos, ")"))
+        return
+    }
+    for (tok in captured) { out.append(tok) }
+}

@@ -2,6 +2,7 @@ package parser
 
 import ast
 import lexer
+import macro
 import parser/cffi
 
 // Whole files: the top-level declarations, constants and imports.
@@ -102,7 +103,19 @@ method isTopStmtStart(array<string> tokens, integer p): bool {
 // Parses one source file into an array of top-level declaration nodes.
 // Imports are returned as (import "path") nodes for the loader to resolve.
 method parseFile(string source, string file): array<string> {
+    return parseFileWithMacros(source, file, {})
+}
+
+// Same as parseFile, expanding both file-local and imported `define macro` definitions.
+method parseFileWithMacros(string source, string file, map<string, object> importedMacros): array<string> {
     var tokens = lex(source, file)
+    if (importedMacros.length() > 0 || source.contains("macro")) {
+        tokens = expandTokens(tokens, importedMacros)
+    }
+    return parseTokens(tokens)
+}
+
+method parseTokens(array<string> tokens): array<string> {
     var decls = []
     var p = 0
     // the annotations seen since the last declaration; a one element array, so helpers can reset it

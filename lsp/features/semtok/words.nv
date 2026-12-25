@@ -6,9 +6,9 @@ import base/text
 import syntax/lexing
 
 private final SEMTOK_DEFINE_KINDS = { "class": true, "abstract": true, "enum": true, "interface": true,
-    "annotation": true }
+    "annotation": true, "macro": true }
 private final SEMTOK_CONTEXTUAL_WORDS = { "define": true, "class": true, "abstract": true, "enum": true,
-    "interface": true, "annotation": true, "based": true, "construct": true, "async": true, "native": true,
+    "interface": true, "annotation": true, "macro": true, "based": true, "construct": true, "async": true, "native": true,
     "variadic": true, "get": true, "set": true, "sync": true, "await": true, "thread": true, "virtual": true,
     "this": true }
 private final SEMTOK_BOOLEAN_WORDS = { "true": true, "false": true }

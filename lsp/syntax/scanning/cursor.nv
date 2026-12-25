@@ -5,7 +5,7 @@ import syntax/lexing
 
 private final SCANNING_OPENERS = { "(": true, "[": true, "{": true }
 private final SCANNING_CLOSERS = { ")": true, "]": true, "}": true }
-private final SCANNING_DEFINE_KINDS = { "class": true, "abstract": true, "enum": true, "interface": true, "annotation": true }
+private final SCANNING_DEFINE_KINDS = { "class": true, "abstract": true, "enum": true, "interface": true, "annotation": true, "macro": true }
 private final SCANNING_PREVIEW_LENGTH = 24
 private final SCANNING_CONTINUATION_FIRST = 128
 private final SCANNING_CONTINUATION_LAST = 191

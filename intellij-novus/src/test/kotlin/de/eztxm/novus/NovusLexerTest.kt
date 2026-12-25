@@ -31,6 +31,9 @@ class NovusLexerTest {
             import cpp "<hip/hip_runtime.h>" as hip
             /// doc comment
             @Kernel
+            define macro log(msg) {
+                println msg
+            }
             define class Vec {
                 private final float32 x: get, set
                 method main {
@@ -45,6 +48,7 @@ class NovusLexerTest {
         assertTrue(tokens.any { it.first == NovusTokenTypes.DOC_COMMENT })
         assertTrue(tokens.any { it.first == NovusTokenTypes.ANNOTATION && it.second == "@Kernel" })
         assertTrue(tokens.any { it.first == NovusTokenTypes.KEYWORD && it.second == "define" })
+        assertTrue(tokens.any { it.first == NovusTokenTypes.KEYWORD && it.second == "macro" })
         assertTrue(tokens.any { it.first == NovusTokenTypes.PRIMITIVE_TYPE && it.second == "float32" })
         assertTrue(tokens.any { it.first == NovusTokenTypes.TYPE_NAME && it.second == "Vec" })
         assertTrue(tokens.any { it.first == NovusTokenTypes.NUMBER && it.second == "0xFF" })

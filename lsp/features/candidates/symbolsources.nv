@@ -159,7 +159,7 @@ define class CandidatesSymbolItems {
         if (kind == CANDIDATES_KIND_TYPE || kind == CANDIDATES_KIND_CLASS_MEMBER) {
             return decl.isType() && decl.kind != DeclKind.Annotation
         }
-        return decl.isCallable() || decl.kind == DeclKind.Global || decl.kind == DeclKind.Class || decl.kind == DeclKind.Enum
+        return decl.isCallable() || decl.kind == DeclKind.Macro || decl.kind == DeclKind.Global || decl.kind == DeclKind.Class || decl.kind == DeclKind.Enum
     }
 
     // A function or global of another package is written `geo.describe` when the bare name would not resolve to it.

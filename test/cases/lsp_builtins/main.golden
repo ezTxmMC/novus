@@ -71,7 +71,7 @@ class: construct method abstract private final
 classMember: construct method abstract private final
 statement: var if while for return break continue println print eprintln sync try catch throw defer c cpp
 expression: true false null await thread virtual
-defineKind: class abstract enum interface annotation
+defineKind: class abstract enum interface annotation macro
 basedClause: based
 fieldAccessor: get set
 nowhere: 

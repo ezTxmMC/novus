@@ -88,7 +88,9 @@ method loadFile(string path, string root, string importedFrom, map<string, strin
         fail("cannot open '" + path + "'", importedFrom)
     }
     var dir = dirName(path)
-    var decls = parseFile(sourceText(path, dir, root), fileLabel(path))
+    var src = sourceText(path, dir, root)
+    var importedMacros = collectVisibleMacros(src, path, dir, root, modules)
+    var decls = parseFileWithMacros(src, fileLabel(path), importedMacros)
     var qualifier = declaredQualifier(decls, packageQualifier(packagePath(root, dir)))
     if (qualifier != "" && loaded.has("userpkg:" + qualifier) == false) {
         loaded["userpkg:" + qualifier] = "1"

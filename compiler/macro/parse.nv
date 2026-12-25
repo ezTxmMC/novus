@@ -1,0 +1,191 @@
+package macro
+
+import lexer
+
+// Parsing `[private] define macro ...` declarations out of a token stream.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+method mMacroDefHeaderStart(array<string> tokens, integer idx): integer {
+    if (mIsIdentNamed(tokens, idx, "define") && mIsIdentNamed(tokens, idx + 1, "macro")) {
+        return idx + 2
+    }
+    if (mIsKw(tokens, idx, "private") && mIsIdentNamed(tokens, idx + 1, "define") && mIsIdentNamed(tokens, idx + 2, "macro")) {
+        return idx + 3
+    }
+    return 0 - 1
+}
+
+method hasMacroDefinition(array<string> tokens): bool {
+    var depth = 0
+    var i = 0
+    while (mAtEnd(tokens, i) == false) {
+        if (depth == 0 && mMacroDefHeaderStart(tokens, i) >= 0) {
+            return true
+        }
+        if (mIsSym(tokens, i, "{")) { depth = depth + 1 }
+        if (mIsSym(tokens, i, "}")) { depth = depth - 1 }
+        i = i + 1
+    }
+    return false
+}
+
+// Extracts top-level macro definitions into `macros`, appending all other tokens into `out`.
+method parseMacroTable(array<string> tokens, map<string, object> macros, array<string> out) {
+    var depth = 0
+    var i = 0
+    while (mAtEnd(tokens, i) == false) {
+        if (depth == 0 && mMacroDefHeaderStart(tokens, i) >= 0) {
+            i = mParseOneMacro(tokens, i, macros)
+            continue
+        }
+        if (mIsSym(tokens, i, "{")) { depth = depth + 1 }
+        if (mIsSym(tokens, i, "}")) { depth = depth - 1 }
+        out.append(tokens[i])
+        i = i + 1
+    }
+    if (i < tokens.length()) {
+        out.append(tokens[i])
+    }
+}
+
+// Extracts only non-private macro definitions from a token stream (used for imports).
+method extractPublicMacros(array<string> tokens): map<string, object> {
+    var all = {}
+    var depth = 0
+    var i = 0
+    while (mAtEnd(tokens, i) == false) {
+        if (depth == 0 && mMacroDefHeaderStart(tokens, i) >= 0) {
+            i = mParseOneMacro(tokens, i, all)
+            continue
+        }
+        if (mIsSym(tokens, i, "{")) { depth = depth + 1 }
+        if (mIsSym(tokens, i, "}")) { depth = depth - 1 }
+        i = i + 1
+    }
+    var exported = {}
+    for (name in all.keys()) {
+        var def = all[name]
+        if (def.isPrivate == false) {
+            exported[name] = def
+        }
+    }
+    return exported
+}
+
+method mParseOneMacro(array<string> tokens, integer pos, map<string, object> macros): integer {
+    var isPrivate = mIsKw(tokens, pos, "private")
+    var namePos = mMacroDefHeaderStart(tokens, pos)
+    if (mIsIdent(tokens, namePos) == false) {
+        mFail("expected macro name after 'define macro'", mPosOf(tokens, namePos))
+    }
+    var name = tokVal(tokens[namePos])
+    var defPos = mPosOf(tokens, pos)
+    var idx = namePos + 1
+    if (mIsSym(tokens, idx, "{")) {
+        return mFinishBlockMacro(tokens, idx, MacroDef(name, "zero_stmt", false, isPrivate, defPos), macros)
+    }
+    if (mIsSym(tokens, idx, "=")) {
+        return mFinishExprMacro(tokens, idx + 1, MacroDef(name, "zero_expr", true, isPrivate, defPos), macros)
+    }
+    if (mIsSym(tokens, idx, "(")) {
+        var close = mFindMatching(tokens, idx, "(", ")")
+        if (close < 0) {
+            mFail("unterminated macro parameter list", mPosOf(tokens, idx))
+        }
+        if (mIsSym(tokens, close + 1, "{") || mIsSym(tokens, close + 1, "=")) {
+            return mParseParenMacro(tokens, idx, close, name, isPrivate, defPos, macros)
+        }
+    }
+    var bare = mTryParseBareParamMacro(tokens, idx, name, isPrivate, defPos, macros)
+    if (bare >= 0) {
+        return bare
+    }
+    return mParsePatternMacro(tokens, idx, name, isPrivate, defPos, macros)
+}
+
+method mParseParenMacro(array<string> tokens, integer open, integer close, string name, bool isPrivate, string defPos, map<string, object> macros): integer {
+    var isExpr = mIsSym(tokens, close + 1, "=")
+    var form = "params_stmt"
+    if (isExpr) { form = "params_expr" }
+    var def = MacroDef(name, form, isExpr, isPrivate, defPos)
+    mParseParamList(tokens, open + 1, close, def)
+    if (isExpr) {
+        return mFinishExprMacro(tokens, close + 2, def, macros)
+    }
+    return mFinishBlockMacro(tokens, close + 1, def, macros)
+}
+
+method mParseParamList(array<string> tokens, integer from, integer close, MacroDef def) {
+    var idx = from
+    while (idx < close) {
+        var variadic = false
+        if (mIsEllipsis(tokens, idx)) {
+            variadic = true
+            idx = idx + 2
+        }
+        if (mIsIdent(tokens, idx) == false) {
+            mFail("expected macro parameter name", mPosOf(tokens, idx))
+        }
+        var pname = tokVal(tokens[idx])
+        idx = idx + 1
+        var kind = "expr"
+        if (idx < close && mIsSym(tokens, idx, ":")) {
+            idx = idx + 1
+            if (idx >= close || mIsIdent(tokens, idx) == false) {
+                mFail("expected macro parameter kind after ':'", mPosOf(tokens, idx))
+            }
+            kind = tokVal(tokens[idx])
+            if (MACRO_VALID_KINDS.has(kind) == false) {
+                mFail("unknown macro parameter kind '" + kind + "' (expected expr, ident, block, type, stmt, or tokens)", mPosOf(tokens, idx))
+            }
+            idx = idx + 1
+        }
+        def.addParam(pname, kind, variadic)
+        if (idx < close) {
+            if (variadic) {
+                mFail("variadic macro parameter '..." + pname + "' must be the last parameter", mPosOf(tokens, idx))
+            }
+            if (mIsSym(tokens, idx, ",") == false) {
+                mFail("expected ',' or ')' in macro parameter list", mPosOf(tokens, idx))
+            }
+            idx = idx + 1
+        }
+    }
+}
+
+// Single bare parameter shorthand: `define macro say msg { ... }` or `define macro double x = x + x`.
+method mTryParseBareParamMacro(array<string> tokens, integer pos, string name, bool isPrivate, string defPos, map<string, object> macros): integer {
+    var idx = pos
+    var variadic = false
+    if (mIsEllipsis(tokens, idx)) {
+        variadic = true
+        idx = idx + 2
+    }
+    if (mIsIdent(tokens, idx) == false) {
+        return 0 - 1
+    }
+    var pname = tokVal(tokens[idx])
+    var next = idx + 1
+    var kind = "expr"
+    if (mIsSym(tokens, next, ":") && mIsIdent(tokens, next + 1)) {
+        kind = tokVal(tokens[next + 1])
+        if (MACRO_VALID_KINDS.has(kind) == false) {
+            return 0 - 1
+        }
+        next = next + 2
+    }
+    if (mIsSym(tokens, next, "{") == false && mIsSym(tokens, next, "=") == false) {
+        return 0 - 1
+    }
+    var isExpr = mIsSym(tokens, next, "=")
+    var form = "params_stmt"
+    if (isExpr) { form = "params_expr" }
+    var def = MacroDef(name, form, isExpr, isPrivate, defPos)
+    def.addParam(pname, kind, variadic)
+    if (isExpr) {
+        return mFinishExprMacro(tokens, next + 1, def, macros)
+    }
+    return mFinishBlockMacro(tokens, next, def, macros)
+}

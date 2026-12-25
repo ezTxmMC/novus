@@ -1,0 +1,193 @@
+package macro
+
+import lexer
+
+// Macro body substitution, intrinsics (@stringify, @concat, @file, @line, @count),
+// interpolation rewriting, and recursive token-stream expansion.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+private final M_DOLLAR_CHAR = chr(36)
+
+// Main entry point: strips `[private] define macro` definitions from `tokens`,
+// merges them with `importedMacros`, and expands all macro invocations.
+method expandTokens(array<string> tokens, map<string, object> importedMacros): array<string> {
+    if (importedMacros.length() == 0 && hasMacroDefinition(tokens) == false) {
+        return tokens
+    }
+    var macros = {}
+    for (key in importedMacros.keys()) {
+        macros[key] = importedMacros[key]
+    }
+    var stripped = []
+    parseMacroTable(tokens, macros, stripped)
+    if (macros.length() == 0) {
+        return stripped
+    }
+    var state = MacroState()
+    return mExpandStream(stripped, macros, state, 0)
+}
+
+method mExpandStream(array<string> tokens, map<string, object> macros, MacroState state, integer depth): array<string> {
+    if (depth > MAX_MACRO_DEPTH) {
+        mFail("macro expansion exceeded maximum depth (" + MAX_MACRO_DEPTH + ") - check for recursive macro cycle", mPosOf(tokens, 0))
+    }
+    var out = []
+    var prevKind = ""
+    var prevVal = ""
+    var prevPos = ""
+    var i = 0
+    while (mAtEnd(tokens, i) == false) {
+        var tok = tokens[i]
+        var kind = tokKind(tok)
+        var val = tokVal(tok)
+        var pos = tokPos(tok)
+        if (kind == "STRING" && val.contains(M_DOLLAR_CHAR + "{")) {
+            var rewritten = mExpandStringInterps(val, pos, macros, state, depth)
+            var newTok = mMakeTok("STRING", pos, rewritten)
+            out.append(newTok)
+            prevKind = "STRING"
+            prevVal = rewritten
+            prevPos = pos
+            i = i + 1
+            continue
+        }
+        var hit = mTryExpandAt(tokens, i, prevKind, prevVal, prevPos, macros, state, depth, out)
+        if (hit > i) {
+            if (out.length() > 0) {
+                var last = out[out.length() - 1]
+                prevKind = tokKind(last)
+                prevVal = tokVal(last)
+                prevPos = tokPos(last)
+            }
+            i = hit
+            continue
+        }
+        out.append(tok)
+        prevKind = kind
+        prevVal = val
+        prevPos = pos
+        i = i + 1
+    }
+    if (i < tokens.length()) {
+        out.append(tokens[i])
+    }
+    return out
+}
+
+method mTryExpandAt(array<string> tokens, integer i, string prevKind, string prevVal, string prevPos, map<string, object> macros, MacroState state, integer depth, array<string> out): integer {
+    if (mIsIdent(tokens, i) == false) {
+        return i
+    }
+    var name = tokVal(tokens[i])
+    var defObj = null
+    var afterName = i + 1
+    if (mIsSym(tokens, i + 1, ".") && mIsIdent(tokens, i + 2)) {
+        var qkey = name + "." + tokVal(tokens[i + 2])
+        if (macros.has(qkey)) {
+            defObj = macros[qkey]
+            afterName = i + 3
+        }
+    }
+    if (defObj == null && macros.has(name)) {
+        defObj = macros[name]
+    }
+    if (defObj == null) {
+        return i
+    }
+    var def = defObj
+    var curPos = tokPos(tokens[i])
+    if (mCanExpandHere(def, prevKind, prevVal, prevPos, tokens, i, afterName) == false) {
+        return i
+    }
+    var atStmt = mIsAtStmtStart(prevKind, prevVal, prevPos, curPos)
+    var captures = {}
+    var varCaptures = {}
+    var nextIdx = mMatchCall(def, tokens, afterName, atStmt, captures, varCaptures)
+    if (nextIdx < 0) {
+        return i
+    }
+    var substituted = mSubstituteBody(def, captures, varCaptures, curPos, state)
+    var recursive = mExpandStream(substituted, macros, state, depth + 1)
+    for (etok in recursive) {
+        if (tokKind(etok) != "EOF") {
+            out.append(etok)
+        }
+    }
+    return nextIdx
+}
+
+method mSubstituteBody(MacroDef def, map<string, object> captures, map<string, object> varCaptures, string callPos, MacroState state): array<string> {
+    var expandId = state.allocId()
+    var renames = mCollectHygienicRenames(def.body, def.paramKinds, expandId)
+    var out = []
+    mSubstituteTokens(def.body, def, captures, varCaptures, renames, callPos, out)
+    if (def.isExpr && out.length() > 1 && mIsSingleGrouped(out) == false) {
+        var wrapped = [mMakeTok("SYM", callPos, "(")]
+        for (tok in out) { wrapped.append(tok) }
+        wrapped.append(mMakeTok("SYM", callPos, ")"))
+        return wrapped
+    }
+    return out
+}
+
+method mSubstituteTokens(array<string> body, MacroDef def, map<string, object> captures, map<string, object> varCaptures, map<string, string> renames, string callPos, array<string> out) {
+    var i = 0
+    var len = body.length()
+    while (i < len) {
+        if (mIsEllipsis(body, i) && i + 2 < len && mIsIdent(body, i + 2) && def.variadicParams.has(tokVal(body[i + 2]))) {
+            mEmitVariadic(varCaptures[tokVal(body[i + 2])], callPos, out)
+            i = i + 3
+            continue
+        }
+        if (mIsSym(body, i, "@") && i + 1 < len && mIsIdent(body, i + 1)) {
+            var next = mSubstituteAtForm(body, i, def, captures, varCaptures, callPos, out)
+            if (next > i) {
+                i = next
+                continue
+            }
+        }
+        var tok = body[i]
+        var kind = tokKind(tok)
+        var val = tokVal(tok)
+        if (kind == "STRING" && val.contains(M_DOLLAR_CHAR + "{")) {
+            var text = mRewriteBodyString(val, def, captures, varCaptures, renames, callPos)
+            out.append(mMakeTok("STRING", tokPos(tok), text))
+            i = i + 1
+            continue
+        }
+        if (kind == "IDENT") {
+            var afterDot = mPrevIsMemberDot(out)
+            if (def.paramKinds.has(val) && captures.has(val) && (afterDot == false || def.paramKinds[val] == "ident")) {
+                mEmitCapture(def.paramKinds[val], captures[val], body, i + 1, tokPos(tok), out)
+                i = i + 1
+                continue
+            }
+            if (afterDot == false && renames.has(val)) {
+                out.append(mMakeTok("IDENT", tokPos(tok), renames[val]))
+                i = i + 1
+                continue
+            }
+        }
+        out.append(tok)
+        i = i + 1
+    }
+}
+
+method mEmitVariadic(array<object> items, string callPos, array<string> out) {
+    var i = 0
+    while (i < items.length()) {
+        if (i > 0) { out.append(mMakeTok("SYM", callPos, ",")) }
+        for (tok in items[i]) { out.append(tok) }
+        i = i + 1
+    }
+}
+
+method mStripEof(array<string> tokens): array<string> {
+    var out = []
+    for (tok in tokens) {
+        if (tokKind(tok) != "EOF") { out.append(tok) }
+    }
+    return out
+}

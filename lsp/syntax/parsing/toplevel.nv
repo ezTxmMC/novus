@@ -114,6 +114,10 @@ define class ParsingTopLevel {
             modifiers.append(this.cursor.current().text)
             this.cursor.advance()
         }
+        if (this.cursor.identWordAt(this.cursor.pos, "define") && this.cursor.identWordAt(this.cursor.pos + 1, "macro")) {
+            this.defines.parseWith(modifiers, firstIndex)
+            return
+        }
         if (this.cursor.keywordAt(this.cursor.pos, "method")) {
             this.cursor.reportAtToken(this.cursor.current(), "expected-token", "expected constant name but found 'method': modifiers do not apply to methods")
             this.members.parseMethod(this.file.decls, "", firstIndex, modifiers, false)

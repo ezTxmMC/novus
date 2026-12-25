@@ -1,0 +1,160 @@
+package macro
+
+import lexer
+import progress
+
+// Data structures and token helpers for compile-time `define macro` expansion.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+final MAX_MACRO_DEPTH = 64
+
+final MACRO_VALID_KINDS = { "expr": true, "ident": true, "block": true, "type": true, "stmt": true, "tokens": true }
+
+define class MacroParam {
+    string name
+    string kind
+    bool variadic
+
+    construct(string name, string kind, bool variadic) {
+        this.name = name
+        this.kind = kind
+        this.variadic = variadic
+    }
+}
+
+define class MacroPatternStep {
+    bool isCapture
+    string text
+    string kind
+    bool variadic
+
+    construct(bool isCapture, string text, string kind, bool variadic) {
+        this.isCapture = isCapture
+        this.text = text
+        this.kind = kind
+        this.variadic = variadic
+    }
+}
+
+// form: "zero_stmt", "zero_expr", "params_stmt", "params_expr", "pattern_stmt", "pattern_expr"
+define class MacroDef {
+    string name
+    string form
+    bool isExpr
+    bool isPrivate
+    string pos
+    array<MacroParam> params
+    array<MacroPatternStep> pattern
+    array<string> body
+    map<string, string> paramKinds
+    map<string, bool> variadicParams
+
+    construct(string name, string form, bool isExpr, bool isPrivate, string pos) {
+        this.name = name
+        this.form = form
+        this.isExpr = isExpr
+        this.isPrivate = isPrivate
+        this.pos = pos
+        this.params = []
+        this.pattern = []
+        this.body = []
+        this.paramKinds = {}
+        this.variadicParams = {}
+    }
+
+    method addParam(string pname, string kind, bool variadic) {
+        this.params.append(MacroParam(pname, kind, variadic))
+        this.paramKinds[pname] = kind
+        if (variadic) {
+            this.variadicParams[pname] = true
+        }
+    }
+
+    method hasTrailingBlock(): bool {
+        if (this.params.length() == 0) {
+            return false
+        }
+        var last = this.params[this.params.length() - 1]
+        return last.kind == "block" && last.variadic == false
+    }
+}
+
+define class MacroState {
+    integer nextId
+
+    construct() {
+        this.nextId = 1
+    }
+
+    method allocId(): integer {
+        var id = this.nextId
+        this.nextId = this.nextId + 1
+        return id
+    }
+}
+
+method mAtEnd(array<string> tokens, integer idx): bool {
+    if (idx >= tokens.length()) {
+        return true
+    }
+    return tokKind(tokens[idx]) == "EOF"
+}
+
+method mIsSym(array<string> tokens, integer idx, string sym): bool {
+    if (idx < 0 || idx >= tokens.length()) {
+        return false
+    }
+    return tokKind(tokens[idx]) == "SYM" && tokVal(tokens[idx]) == sym
+}
+
+method mIsKw(array<string> tokens, integer idx, string word): bool {
+    if (idx < 0 || idx >= tokens.length()) {
+        return false
+    }
+    return tokKind(tokens[idx]) == "KEYWORD" && tokVal(tokens[idx]) == word
+}
+
+method mIsIdent(array<string> tokens, integer idx): bool {
+    if (idx < 0 || idx >= tokens.length()) {
+        return false
+    }
+    return tokKind(tokens[idx]) == "IDENT"
+}
+
+method mIsIdentNamed(array<string> tokens, integer idx, string name): bool {
+    return mIsIdent(tokens, idx) && tokVal(tokens[idx]) == name
+}
+
+method mPosOf(array<string> tokens, integer idx): string {
+    if (tokens.length() == 0) {
+        return "macro:1"
+    }
+    if (idx >= tokens.length()) {
+        return tokPos(tokens[tokens.length() - 1])
+    }
+    return tokPos(tokens[idx])
+}
+
+method mMakeTok(string kind, string pos, string val): string {
+    return kind + " " + pos + " " + val
+}
+
+method mSameLine(array<string> tokens, integer first, integer second): bool {
+    if (first < 0 || second < 0 || first >= tokens.length() || second >= tokens.length()) {
+        return false
+    }
+    return tokPos(tokens[first]) == tokPos(tokens[second])
+}
+
+method mIsEllipsis(array<string> tokens, integer idx): bool {
+    return mIsSym(tokens, idx, "..") && mIsSym(tokens, idx + 1, ".")
+}
+
+method mFail(string message, string pos): integer {
+    progressAbort()
+    eprintln "error: " + pos + ": " + message
+    exit(1)
+    return 0
+}

@@ -187,7 +187,8 @@ context: defineKind prefix=[] replace=[]
   51_class class (Keyword) keyword
   51_enum enum (Keyword) keyword
   51_interface interface (Keyword) keyword
-items: 5 incomplete=false
+  51_macro macro (Keyword) keyword
+items: 6 incomplete=false
 == define kind with a prefix
 context: defineKind prefix=[ab] replace=[ab]
   51_abstract abstract (Keyword) keyword
@@ -423,7 +424,8 @@ items: 7 incomplete=false
 == top level after a method
 context: topLevel prefix=[def] replace=[def]
   51_define define (Keyword) keyword
-items: 1 incomplete=false
+  61_defmacro defmacro (Snippet) Compile-time macro definition => define macro ${1:log}(${2:msg}) {\n    println ${2}\n    $0\n}
+items: 2 incomplete=false
 == top level on an empty file
 context: topLevel prefix=[] replace=[]
   51_@ @ (Keyword) annotation
@@ -438,7 +440,7 @@ context: topLevel prefix=[] replace=[]
   61_abstractclass abstractclass (Snippet) Abstract class => define abstract ${1:Name} {\n    abstract method ${2:name}(): ${3:string}\n\n    $0\n}
   61_anno anno (Snippet) Annotation definition (the braces are required) => define annotation ${1:Name} {\n    $0\n}
   61_annotation annotation (Snippet) Annotation definition (the braces are required) => define annotation ${1:Name} {\n    $0\n}
-items: 62 incomplete=false
+items: 64 incomplete=false
 == top level after a modifier
 context: topLevel prefix=[fin] replace=[fin]
   53_define define (Keyword) keyword

@@ -19,7 +19,7 @@ private final NAVIGATION_COMPONENT_BASE = "NvhComponent"
 private final NAVIGATION_RESERVED_WORDS = { "integer": true, "int": true, "float": true, "double": true, "doub": true,
     "string": true, "str": true, "bool": true, "boolean": true, "array": true, "map": true, "object": true,
     "nothing": true, "nil": true, "sync": true, "async": true, "await": true, "thread": true, "virtual": true,
-    "define": true, "class": true, "abstract": true, "enum": true, "interface": true, "annotation": true,
+    "define": true, "class": true, "abstract": true, "enum": true, "interface": true, "annotation": true, "macro": true,
     "based": true, "construct": true }
 private final NAVIGATION_UNDERSCORE = 95
 private final NAVIGATION_UPPER_FIRST = 65

@@ -60,6 +60,8 @@ method snippetsOtherDeclarations(): array<Snippet> {
             "\tconstruct(#6 #7) {\n\t\tthis.#7 = #7\n\t}\n}").withVerify(toplevel),
         Snippet("annotation", ["annotation", "anno"], "Annotation definition (the braces are required)", top,
             "define annotation #{1:Name} {\n\t#0\n}").withVerify(toplevel),
+        Snippet("macro", ["macro", "defmacro"], "Compile-time macro definition", top,
+            "define macro #{1:log}(#{2:msg}) {\n\tprintln #2\n\t#0\n}").withVerify(toplevel),
         Snippet("deprecated", ["@Deprecated", "deprecated"], "Mark a method as deprecated", [SNIPPETS_SCOPE_TOPLEVEL, SNIPPETS_SCOPE_CLASS],
             "@Deprecated{\n\ttext=\"#{1:Reason}\",\n\tsince=\"#{2:0.1.0}\"\n}").withVerify(SNIPPETS_VERIFY_ANNOTATION)
     ]

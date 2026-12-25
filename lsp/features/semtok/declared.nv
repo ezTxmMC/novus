@@ -27,6 +27,9 @@ method semtokTypeOfDecl(Decl decl, string container): integer {
     if (decl.kind == DeclKind.Annotation) {
         return SEMTOK_TYPE_DECORATOR
     }
+    if (decl.kind == DeclKind.Macro) {
+        return SEMTOK_TYPE_FUNCTION
+    }
     return semtokTypeOfMember(decl, container)
 }
 

@@ -319,6 +319,19 @@
       "anno"
     ]
   },
+  "Compile-time macro definition": {
+    "body": [
+      "define macro ${1:log}(${2:msg}) {",
+      "\tprintln ${2}",
+      "\t$0",
+      "}"
+    ],
+    "description": "Compile-time macro definition",
+    "prefix": [
+      "macro",
+      "defmacro"
+    ]
+  },
   "Mark a method as deprecated": {
     "body": [
       "@Deprecated{",

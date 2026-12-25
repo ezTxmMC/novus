@@ -45,6 +45,14 @@ define class IndexBuilder {
             this.addToTable(index.packages, file.qualifier, symbol)
             return
         }
+        if (decl.kind == DeclKind.Macro) {
+            this.addToTable(index.functions, decl.name, symbol)
+            this.addToTable(index.globals, decl.name, symbol)
+            if (decl.hasModifier("private") == false) {
+                this.addToTable(index.packages, file.qualifier, symbol)
+            }
+            return
+        }
         if (decl.kind == DeclKind.Global) {
             this.addToTable(index.globals, decl.name, symbol)
             this.addToTable(index.packages, file.qualifier, symbol)

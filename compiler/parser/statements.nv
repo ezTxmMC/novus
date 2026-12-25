@@ -188,7 +188,7 @@ method parseVar(array<string> tokens, integer pos): map<string, string> {
 // A return without a value ends its line.
 method parseReturn(array<string> tokens, integer pos): map<string, string> {
     var next = pos + 1
-    if (atEnd(tokens, next) || isSym(tokens, next, "}") || tokPos(tokens[next]) != tokPos(tokens[pos])) {
+    if (atEnd(tokens, next) || isSym(tokens, next, "}") || isSym(tokens, next, ";") || tokPos(tokens[next]) != tokPos(tokens[pos])) {
         return { "node": "(return)", "pos": next }
     }
     var value = parseExpr(tokens, next, 0)

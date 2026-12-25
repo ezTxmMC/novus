@@ -31,7 +31,7 @@ method structureMemberKindOf(Decl decl): OutlineKind {
     if (decl.isCallable() && decl.container != "") {
         return OutlineKind.Method
     }
-    if (decl.isCallable()) {
+    if (decl.isCallable() || decl.kind == DeclKind.Macro) {
         return OutlineKind.Function
     }
     if (decl.kind == DeclKind.EnumConstant) {

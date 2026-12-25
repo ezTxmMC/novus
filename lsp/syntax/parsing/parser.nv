@@ -23,14 +23,16 @@ define class ParsingDefines {
         this.typeBodies = typeBodies
     }
 
-    // The cursor stands on `define`; the pending annotations are dropped once the declaration took them, and on every way out.
     method parse() {
-        this.parseDefinition()
+        this.parseWith([], this.factory.firstIndexOr(this.cursor.pos))
+    }
+
+    method parseWith(array<string> modifiers, integer firstIndex) {
+        this.parseDefinition(modifiers, firstIndex)
         this.factory.reset()
     }
 
-    method parseDefinition() {
-        var firstIndex = this.factory.firstIndexOr(this.cursor.pos)
+    method parseDefinition(array<string> modifiers, integer firstIndex) {
         this.cursor.advance()
         var word = this.cursor.current()
         if (word.kind != TokenKind.Ident || parsingIsKindWord(word.text) == false) {
@@ -39,29 +41,25 @@ define class ParsingDefines {
             return
         }
         this.cursor.advance()
-        this.parseKind(word.text, firstIndex)
+        this.parseKind(word.text, modifiers, firstIndex)
     }
 
-    method parseKind(string word, integer firstIndex) {
+    method parseKind(string word, array<string> modifiers, integer firstIndex) {
         if (word == "abstract" && this.cursor.identWordAt(this.cursor.pos, "class") && this.cursor.identAt(this.cursor.pos + 1)) {
             this.cursor.reportAtToken(this.cursor.tokenAt(this.cursor.pos + 1), "expected-token", "expected '{' but found the class name: write 'define abstract Name', without 'class'")
             this.cursor.advance()
         }
-        this.parseNamed(parsingDefineKind(word), firstIndex)
+        this.parseNamed(parsingDefineKind(word), modifiers, firstIndex)
     }
 
-    method parseNamed(DeclKind kind, integer firstIndex) {
+    method parseNamed(DeclKind kind, array<string> modifiers, integer firstIndex) {
         var name = this.signatures.readName("name after 'define'")
-        if (isNone(name)) {
-            parsingSkipToTopLevelStart(this.cursor)
-            return
-        }
-        var decl = this.factory.make(kind, name, firstIndex, [], "")
+        if (isNone(name)) { parsingSkipToTopLevelStart(this.cursor); return }
+        var decl = this.factory.make(kind, name, firstIndex, modifiers, "")
         this.factory.reset()
-        if (kind == DeclKind.Annotation) {
-            this.skipAnnotationBody(decl)
-        }
-        if (kind != DeclKind.Annotation) {
+        if (kind == DeclKind.Annotation) { this.skipAnnotationBody(decl) }
+        if (kind == DeclKind.Macro) { parsingSkipMacroBody(this.cursor, decl) }
+        if (kind != DeclKind.Annotation && kind != DeclKind.Macro) {
             this.readClassHeader(decl)
             this.typeBodies.parseBody(decl)
         }
@@ -184,17 +182,10 @@ method parseSourceText(string filePath, string text, ParseOptions options): Sour
 // contract-note: parsing/DESIGN-NOTES.md 1. Enum constants cannot be used in a global initialiser (they do not exist
 // yet when it runs), so this is a method.
 method parsingDefineKind(string word): DeclKind {
-    if (word == "abstract") {
-        return DeclKind.AbstractClass
-    }
-    if (word == "enum") {
-        return DeclKind.Enum
-    }
-    if (word == "interface") {
-        return DeclKind.Interface
-    }
-    if (word == "annotation") {
-        return DeclKind.Annotation
-    }
+    if (word == "abstract") { return DeclKind.AbstractClass }
+    if (word == "enum") { return DeclKind.Enum }
+    if (word == "interface") { return DeclKind.Interface }
+    if (word == "annotation") { return DeclKind.Annotation }
+    if (word == "macro") { return DeclKind.Macro }
     return DeclKind.Class
 }

@@ -1,0 +1,116 @@
+package macro
+
+import lexer
+
+// Pattern-header parsing for `define macro name <pattern...> { body }` / `= expr`.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+method mParsePatternMacro(array<string> tokens, integer pos, string name, bool isPrivate, string defPos, map<string, object> macros): integer {
+    var split = mFindPatternBodySplit(tokens, pos)
+    var splitPos = parseInt(split["pos"])
+    if (splitPos < 0) {
+        mFail("expected '{' or '=' after macro pattern for '" + name + "'", defPos)
+    }
+    var isExpr = split["kind"] == "expr"
+    var form = "pattern_stmt"
+    if (isExpr) { form = "pattern_expr" }
+    var def = MacroDef(name, form, isExpr, isPrivate, defPos)
+    mParsePatternSteps(tokens, pos, splitPos, def)
+    if (isExpr) {
+        return mFinishExprMacro(tokens, splitPos + 1, def, macros)
+    }
+    return mFinishBlockMacro(tokens, splitPos, def, macros)
+}
+
+method mFindPatternBodySplit(array<string> tokens, integer pos): map<string, string> {
+    var idx = pos
+    var depth = 0
+    var eqPos = 0 - 1
+    var line = mPosOf(tokens, pos)
+    while (mAtEnd(tokens, idx) == false) {
+        if (depth == 0 && tokPos(tokens[idx]) != line && eqPos >= 0) {
+            return { "kind": "expr", "pos": "" + eqPos }
+        }
+        if (mIsSym(tokens, idx, "(") || mIsSym(tokens, idx, "[")) {
+            depth = depth + 1
+            idx = idx + 1
+            continue
+        }
+        if (mIsSym(tokens, idx, ")") || mIsSym(tokens, idx, "]")) {
+            depth = depth - 1
+            idx = idx + 1
+            continue
+        }
+        if (depth == 0 && mIsSym(tokens, idx, "{")) {
+            if (eqPos >= 0 && idx == eqPos + 1) {
+                return { "kind": "expr", "pos": "" + eqPos }
+            }
+            return { "kind": "stmt", "pos": "" + idx }
+        }
+        if (depth == 0 && mIsSym(tokens, idx, "=") && eqPos < 0) {
+            eqPos = idx
+        }
+        idx = idx + 1
+    }
+    if (eqPos >= 0) {
+        return { "kind": "expr", "pos": "" + eqPos }
+    }
+    return { "kind": "", "pos": "-1" }
+}
+
+method mParsePatternSteps(array<string> tokens, integer from, integer endPos, MacroDef def) {
+    var idx = from
+    while (idx < endPos) {
+        if (mIsSym(tokens, idx, "@")) {
+            idx = idx + 1
+            var variadic = false
+            if (idx < endPos && mIsEllipsis(tokens, idx)) {
+                variadic = true
+                idx = idx + 2
+            }
+            if (idx >= endPos || mIsIdent(tokens, idx) == false) {
+                mFail("expected parameter name after '@' in macro pattern", mPosOf(tokens, idx))
+            }
+            var pname = tokVal(tokens[idx])
+            idx = idx + 1
+            var kind = "expr"
+            if (idx + 1 < endPos && mIsSym(tokens, idx, ":") && mIsIdent(tokens, idx + 1)) {
+                kind = tokVal(tokens[idx + 1])
+                if (MACRO_VALID_KINDS.has(kind) == false) {
+                    mFail("unknown macro capture kind '" + kind + "'", mPosOf(tokens, idx + 1))
+                }
+                idx = idx + 2
+            }
+            def.addParam(pname, kind, variadic)
+            def.pattern.append(MacroPatternStep(true, pname, kind, variadic))
+            continue
+        }
+        def.pattern.append(MacroPatternStep(false, tokVal(tokens[idx]), tokKind(tokens[idx]), false))
+        idx = idx + 1
+    }
+}
+
+method mFinishBlockMacro(array<string> tokens, integer openBrace, MacroDef def, map<string, object> macros): integer {
+    var close = mFindMatching(tokens, openBrace, "{", "}")
+    if (close < 0) {
+        mFail("unterminated body for macro '" + def.name + "'", mPosOf(tokens, openBrace))
+    }
+    def.body = mSlice(tokens, openBrace + 1, close)
+    macros[def.name] = def
+    return close + 1
+}
+
+method mFinishExprMacro(array<string> tokens, integer exprStart, MacroDef def, map<string, object> macros): integer {
+    var endPos = mScanExpr(tokens, exprStart, false, false, true)
+    if (endPos <= exprStart) {
+        mFail("expected expression body after '=' for macro '" + def.name + "'", mPosOf(tokens, exprStart))
+    }
+    def.body = mSlice(tokens, exprStart, endPos)
+    macros[def.name] = def
+    if (mIsSym(tokens, endPos, ";")) {
+        return endPos + 1
+    }
+    return endPos
+}

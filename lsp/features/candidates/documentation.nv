@@ -82,7 +82,7 @@ method candidatesMemberKindOf(Decl decl, bool isMember): CompletionKind {
     if (decl.isCallable() && isMember) {
         return CompletionKind.Method
     }
-    if (decl.isCallable()) {
+    if (decl.isCallable() || decl.kind == DeclKind.Macro) {
         return CompletionKind.Function
     }
     if (decl.hasModifier(CANDIDATES_FINAL_MODIFIER)) {

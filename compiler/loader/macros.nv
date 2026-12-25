@@ -1,0 +1,145 @@
+package loader
+
+import lexer
+import macro
+import std
+
+// Scans imported packages, single files, dependency modules, and sibling package
+// files for exported `define macro` definitions before expanding a source file.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+// Collects all exported macros visible to `path` from its imports and sibling package files.
+method collectVisibleMacros(string source, string path, string dir, string root, map<string, string> modules): map<string, object> {
+    var selfQual = packageQualifier(packagePath(root, dir))
+    if (source.contains("import") == false && selfQual == "") {
+        return {}
+    }
+    var visible = {}
+    var seen = {}
+    var selfKey = normalizePath(path)
+    if (selfQual != "") {
+        collectMacrosFromDir(dir, selfKey, "", seen, visible)
+    }
+    if (source.contains("import") == false) {
+        return visible
+    }
+    var tokens = lex(source, fileLabel(path))
+    var i = 0
+    while (mAtEnd(tokens, i) == false) {
+        if (mIsKw(tokens, i, "import")) {
+            i = collectOneImportMacros(tokens, i, root, modules, seen, visible)
+            continue
+        }
+        i = i + 1
+    }
+    return visible
+}
+
+method collectOneImportMacros(array<string> tokens, integer pos, string root, map<string, string> modules, map<string, bool> seen, map<string, object> visible): integer {
+    var next = pos + 1
+    if (mAtEnd(tokens, next)) {
+        return next
+    }
+    // Skip `import c "..."` / `import cpp "..."`
+    if (mIsIdent(tokens, next) && (tokVal(tokens[next]) == "c" || tokVal(tokens[next]) == "cpp") && next + 1 < tokens.length() && tokKind(tokens[next + 1]) == "STRING") {
+        return next + 2
+    }
+    if (tokKind(tokens[next]) == "STRING") {
+        collectModuleMacros(tokVal(tokens[next]), modules, seen, visible)
+        return next + 1
+    }
+    var single = mIsSym(tokens, next, "@")
+    var idx = next
+    if (single) { idx = idx + 1 }
+    if (mIsIdent(tokens, idx) == false) { return idx }
+    var target = tokVal(tokens[idx])
+    idx = idx + 1
+    while (mIsSym(tokens, idx, "/") && mIsIdent(tokens, idx + 1)) {
+        target = target + "/" + tokVal(tokens[idx + 1])
+        idx = idx + 2
+    }
+    if (single) {
+        collectSingleFileMacros(target, root, seen, visible)
+        return idx
+    }
+    collectPackageMacros(target, root, seen, visible)
+    return idx
+}
+
+method collectPackageMacros(string name, string root, map<string, bool> seen, map<string, object> visible) {
+    if (root != "") {
+        var dir = joinPath(root, name)
+        if (sourceFilesIn(dir).length() > 0) {
+            collectMacrosFromDir(dir, "", baseName(name), seen, visible)
+            return
+        }
+    }
+    if (name.contains("/") == false) {
+        var src = stdSource(name)
+        if (src != "" && src.contains("macro")) {
+            collectMacrosFromSource(src, "std/" + name + ".nv", name, visible)
+        }
+    }
+}
+
+method collectSingleFileMacros(string rel, string root, map<string, bool> seen, map<string, object> visible) {
+    if (root == "") { return }
+    var nvPath = joinPath(root, rel + ".nv")
+    if (fileExists(nvPath) == false) { return }
+    var qual = packageQualifier(packagePath(root, dirName(nvPath)))
+    collectMacrosFromFile(nvPath, qual, seen, visible)
+}
+
+method collectModuleMacros(string rel, map<string, string> modules, map<string, bool> seen, map<string, object> visible) {
+    var mod = moduleOf(rel, modules)
+    if (mod == "") { return }
+    var modRoot = modules[mod + "/"]
+    if (rel == mod) {
+        collectMacrosFromFile(modules[mod], "", seen, visible)
+        return
+    }
+    var sub = rel.substring(mod.length() + 1, rel.length())
+    var dir = joinPath(modRoot, sub)
+    if (sourceFilesIn(dir).length() > 0) {
+        collectMacrosFromDir(dir, "", baseName(sub), seen, visible)
+        return
+    }
+    var nvPath = joinPath(modRoot, sub + ".nv")
+    if (fileExists(nvPath)) {
+        var qual = packageQualifier(packagePath(modRoot, dirName(nvPath)))
+        collectMacrosFromFile(nvPath, qual, seen, visible)
+    }
+}
+
+method collectMacrosFromDir(string dir, string skipKey, string qual, map<string, bool> seen, map<string, object> visible) {
+    for (entry in sourceFilesIn(dir)) {
+        if (entry.endsWith(".nv") == false) { continue }
+        var full = joinPath(dir, entry)
+        if (skipKey != "" && normalizePath(full) == skipKey) { continue }
+        collectMacrosFromFile(full, qual, seen, visible)
+    }
+}
+
+method collectMacrosFromFile(string filePath, string qual, map<string, bool> seen, map<string, object> visible) {
+    var key = normalizePath(filePath)
+    if (seen.has(key) || fileExists(filePath) == false) { return }
+    seen[key] = true
+    var src = readFile(filePath)
+    if (src.contains("macro") == false) { return }
+    collectMacrosFromSource(src, fileLabel(filePath), qual, visible)
+}
+
+method collectMacrosFromSource(string src, string label, string qual, map<string, object> visible) {
+    var tokens = lex(src, label)
+    if (hasMacroDefinition(tokens) == false) { return }
+    var found = extractPublicMacros(tokens)
+    for (name in found.keys()) {
+        var def = found[name]
+        if (qual != "") {
+            visible[qual + "." + name] = def
+        }
+        visible[name] = def
+    }
+}

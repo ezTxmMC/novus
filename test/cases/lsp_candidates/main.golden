@@ -273,7 +273,7 @@ a folder that is no identifier is never offered: 0
   2 .. (Folder) parent directory
 == a directive has no items here (0)
 #### LexicalSources.keywordsAndBuiltins
-defineKind: class abstract enum interface annotation
+defineKind: class abstract enum interface annotation macro
 fieldAccessor: get set
 classMember: construct method abstract private final @
 topLevel: method async define import package private final var extern c cpp @
@@ -307,7 +307,7 @@ manifest module string: 0
 statement: 115 snippets
 expression: 3 snippets
 classMember: 20 snippets
-topLevel: 55 snippets
+topLevel: 57 snippets
 nvhHeader: 2 snippets
 nvhOutside: 2 snippets
 type: 0 snippets
@@ -378,7 +378,7 @@ a statement has no type names: 0
 statement: 147 offered, 135 ranked, duplicates []
 expression: 24 offered, 24 ranked, duplicates []
 classMember: 26 offered, 24 ranked, duplicates []
-topLevel: 67 offered, 62 ranked, duplicates []
+topLevel: 69 offered, 64 ranked, duplicates []
 nvhHeader: 8 offered, 6 ranked, duplicates []
 nvhOutside: 2 offered, 2 ranked, duplicates []
 manifest: 42 offered, 36 ranked

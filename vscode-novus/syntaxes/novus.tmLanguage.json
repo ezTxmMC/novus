@@ -239,6 +239,22 @@
     "define": {
       "patterns": [
         {
+          "name": "meta.definition.macro.novus",
+          "match": "\\b(define)\\s+(macro)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "keyword.other.define.novus" },
+            "2": { "name": "storage.type.macro.novus" },
+            "3": { "name": "entity.name.function.macro.novus" }
+          }
+        },
+        {
+          "match": "\\b(define)\\s+(macro)\\b",
+          "captures": {
+            "1": { "name": "keyword.other.define.novus" },
+            "2": { "name": "storage.type.macro.novus" }
+          }
+        },
+        {
           "name": "meta.definition.novus",
           "begin": "\\b(define)\\s+(class|enum|interface|abstract|annotation)\\s+([A-Za-z_]\\w*)\\s*(\\()",
           "end": "\\)",

@@ -1,0 +1,187 @@
+package macro
+
+import lexer
+
+// Pattern & capture-kind matchers used by `match.nv`.
+//
+// NOTE: this file is part of the bootstrap chain: it must stay compilable
+// by the previous compiler snapshot (bootstrap/novusc.c).
+
+method mCaptureOne(string kind, array<string> tokens, integer pos, bool stopComma, bool stopBrace, bool sameLine): integer {
+    if (mAtEnd(tokens, pos)) { return 0 - 1 }
+    if (kind == "ident") {
+        if (mIsIdent(tokens, pos)) { return pos + 1 }
+        return 0 - 1
+    }
+    if (kind == "type") {
+        return mScanType(tokens, pos)
+    }
+    if (kind == "block") {
+        if (mIsSym(tokens, pos, "{") == false) { return 0 - 1 }
+        var close = mFindMatching(tokens, pos, "{", "}")
+        if (close < 0) { return 0 - 1 }
+        return close + 1
+    }
+    if (kind == "stmt") {
+        return mScanStmt(tokens, pos)
+    }
+    if (kind == "tokens") {
+        return mScanRawTokens(tokens, pos, stopComma, stopBrace, sameLine, "", "")
+    }
+    return mScanExpr(tokens, pos, stopComma, stopBrace, sameLine)
+}
+
+method mCaptureOneInRange(string kind, array<string> tokens, integer pos, integer limit): integer {
+    if (pos >= limit) { return 0 - 1 }
+    if (kind == "ident") {
+        if (mIsIdent(tokens, pos) && (pos + 1 == limit || mIsSym(tokens, pos + 1, ","))) {
+            return pos + 1
+        }
+        return 0 - 1
+    }
+    if (kind == "type") {
+        var endPos = mScanType(tokens, pos)
+        if (endPos > pos && endPos <= limit) { return endPos }
+        return 0 - 1
+    }
+    if (kind == "block") {
+        if (mIsSym(tokens, pos, "{") == false) { return 0 - 1 }
+        var close = mFindMatching(tokens, pos, "{", "}")
+        if (close >= pos && close < limit) { return close + 1 }
+        return 0 - 1
+    }
+    if (kind == "tokens") {
+        return mScanUntilCommaOrLimit(tokens, pos, limit)
+    }
+    var endPos = mScanExpr(tokens, pos, true, false, false)
+    if (endPos > pos && endPos <= limit) { return endPos }
+    return 0 - 1
+}
+
+method mScanUntilCommaOrLimit(array<string> tokens, integer pos, integer limit): integer {
+    var idx = pos
+    var depth = 0
+    while (idx < limit) {
+        if (depth == 0 && mIsSym(tokens, idx, ",")) { return idx }
+        if (mIsSym(tokens, idx, "(") || mIsSym(tokens, idx, "[") || mIsSym(tokens, idx, "{")) { depth = depth + 1 }
+        if (mIsSym(tokens, idx, ")") || mIsSym(tokens, idx, "]") || mIsSym(tokens, idx, "}")) { depth = depth - 1 }
+        idx = idx + 1
+    }
+    return idx
+}
+
+method mScanRawTokens(array<string> tokens, integer pos, bool stopComma, bool stopBrace, bool sameLine, string litKind, string litText): integer {
+    var idx = pos
+    var depth = 0
+    while (mAtEnd(tokens, idx) == false) {
+        if (depth == 0) {
+            if (litText != "" && tokKind(tokens[idx]) == litKind && tokVal(tokens[idx]) == litText) { return idx }
+            if (stopComma && mIsSym(tokens, idx, ",")) { return idx }
+            if (stopBrace && mIsSym(tokens, idx, "{")) { return idx }
+            if (mIsSym(tokens, idx, ";") || mIsSym(tokens, idx, "}")) { return idx }
+            if (sameLine && idx > pos && mSameLine(tokens, idx - 1, idx) == false) { return idx }
+        }
+        if (mIsSym(tokens, idx, "(") || mIsSym(tokens, idx, "[") || mIsSym(tokens, idx, "{")) { depth = depth + 1 }
+        if (mIsSym(tokens, idx, ")") || mIsSym(tokens, idx, "]") || mIsSym(tokens, idx, "}")) { depth = depth - 1 }
+        idx = idx + 1
+    }
+    return idx
+}
+
+method mMatchPattern(MacroDef def, array<string> tokens, integer afterName, map<string, object> captures, map<string, object> varCaptures): integer {
+    var idx = afterName
+    var steps = def.pattern
+    var i = 0
+    while (i < steps.length()) {
+        var step = steps[i]
+        if (step.isCapture == false) {
+            if (mAtEnd(tokens, idx) || tokKind(tokens[idx]) != step.kind || tokVal(tokens[idx]) != step.text) {
+                return 0 - 1
+            }
+            idx = idx + 1
+            i = i + 1
+            continue
+        }
+        var hasNext = i + 1 < steps.length()
+        var stopBrace = hasNext && steps[i + 1].isCapture && steps[i + 1].kind == "block"
+        var stopLitKind = ""
+        var stopLitText = ""
+        if (hasNext && steps[i + 1].isCapture == false) {
+            stopLitKind = steps[i + 1].kind
+            stopLitText = steps[i + 1].text
+            if (stopLitKind == "SYM" && stopLitText == "{") { stopBrace = true }
+        }
+        if (step.variadic) {
+            idx = mMatchPatternVariadic(step, tokens, idx, stopLitKind, stopLitText, varCaptures)
+            if (idx < 0) { return 0 - 1 }
+            i = i + 1
+            continue
+        }
+        var endPos = 0 - 1
+        if (step.kind == "tokens") {
+            endPos = mScanRawTokens(tokens, idx, false, stopBrace, true, stopLitKind, stopLitText)
+        } else {
+            var stopComma = stopLitKind == "SYM" && stopLitText == ","
+            endPos = mCaptureOne(step.kind, tokens, idx, stopComma, stopBrace, true)
+        }
+        if (endPos <= idx) { return 0 - 1 }
+        captures[step.text] = mSlice(tokens, idx, endPos)
+        idx = endPos
+        i = i + 1
+    }
+    return idx
+}
+
+method mMatchPatternVariadic(MacroPatternStep step, array<string> tokens, integer pos, string litKind, string litText, map<string, object> varCaptures): integer {
+    var items = []
+    var idx = pos
+    while (mAtEnd(tokens, idx) == false) {
+        if (litText != "" && tokKind(tokens[idx]) == litKind && tokVal(tokens[idx]) == litText) { break }
+        if (mIsSym(tokens, idx, ";") || mIsSym(tokens, idx, "}")) { break }
+        if (items.length() > 0 && mSameLine(tokens, idx - 1, idx) == false) { break }
+        var endPos = mCaptureOne(step.kind, tokens, idx, true, false, true)
+        if (endPos <= idx) { break }
+        items.append(mSlice(tokens, idx, endPos))
+        idx = endPos
+        if (mIsSym(tokens, idx, ",")) {
+            idx = idx + 1
+            continue
+        }
+        break
+    }
+    varCaptures[step.text] = items
+    return idx
+}
+
+method mMatchBareArgs(MacroDef def, array<string> tokens, integer afterName, map<string, object> captures, map<string, object> varCaptures): integer {
+    var idx = afterName
+    var count = def.params.length()
+    var i = 0
+    while (i < count) {
+        var param = def.params[i]
+        if (param.variadic) {
+            var items = []
+            while (mAtEnd(tokens, idx) == false && mIsSym(tokens, idx, ";") == false && mIsSym(tokens, idx, "}") == false) {
+                if (items.length() > 0 && mSameLine(tokens, idx - 1, idx) == false) { break }
+                var endPos = mCaptureOne(param.kind, tokens, idx, true, false, true)
+                if (endPos <= idx) { break }
+                items.append(mSlice(tokens, idx, endPos))
+                idx = endPos
+                if (mIsSym(tokens, idx, ",")) { idx = idx + 1; continue }
+                break
+            }
+            varCaptures[param.name] = items
+            return idx
+        }
+        if (i > 0) {
+            if (mIsSym(tokens, idx, ",") == false) { return 0 - 1 }
+            idx = idx + 1
+        }
+        var endPos = mCaptureOne(param.kind, tokens, idx, i + 1 < count, false, true)
+        if (endPos <= idx) { return 0 - 1 }
+        captures[param.name] = mSlice(tokens, idx, endPos)
+        idx = endPos
+        i = i + 1
+    }
+    return idx
+}

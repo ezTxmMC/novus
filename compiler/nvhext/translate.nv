@@ -47,7 +47,7 @@ method nvhExtSelfCompiler(): string {
 method nvhExtTranslatorKey(string translatorFile): string {
     var selfExe = nvhExtSelfCompiler()
     var stamp = translatorFile + "|" + os.modifiedMillis(translatorFile) + "|" + os.fileSize(translatorFile) + "|" + selfExe + "|" + os.modifiedMillis(selfExe)
-    return crypto.sha256(stamp).substring(0, 20)
+    return crypto.hex(crypto.sha256(stamp)).substring(0, 20)
 }
 
 method nvhExtEnsureBinary(string translatorFile, string cacheDir, string key): string {
@@ -91,7 +91,7 @@ method translateWithNvhExt(string ext, string filePath, string source): string {
         cacheDir = tempDir
     }
     var trKey = nvhExtTranslatorKey(translatorFile)
-    var outKey = crypto.sha256(trKey + "|" + filePath + "|" + source).substring(0, 24)
+    var outKey = crypto.hex(crypto.sha256(trKey + "|" + filePath + "|" + source)).substring(0, 24)
     var cachedOut = path.join(cacheDir, "out-" + outKey + ".nvh")
     if (tempDir == "" && os.isFile(cachedOut)) {
         return os.readFile(cachedOut)

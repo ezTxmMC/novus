@@ -1,0 +1,172 @@
+package main
+
+import os
+import path
+import test
+
+// Unit tests for compile-time `define macro` support (statement, expression,
+// pattern, trailing block, hygiene, intrinsics, variadics, imports, and errors).
+
+define macro PI_CONST = 3.14
+define macro square(x) = x * x
+define macro max2(a, b) = a > b ? a : b
+
+define macro pushLog(arr, msg) { arr.append("[LOG] " + msg) }
+define macro let @name:ident = @val:expr { var @name = @val }
+define macro typed @name:ident : @t:type = @val:expr { var @name: @t = @val }
+define macro bailIf(cond, code) { if (cond) { return code } }
+define macro early99 { return 99 }
+define macro unless(cond, body:block) { if (!(cond)) body }
+
+define macro repeat(n, body:block) {
+    var i = 0
+    while (i < n) { body; i = i + 1 }
+}
+
+define macro loop @n:expr times @body:block {
+    var idx = 0
+    while (idx < @n) { @body; idx = idx + 1 }
+}
+
+define macro swap(a:ident, b:ident) { var tmp = a; a = b; b = tmp }
+
+define macro timed(outArr, body:block) {
+    var tag = "INNER"
+    body
+    outArr.append("${tag}:done")
+}
+
+define macro collectAll(outArr, ...items) {
+    outArr.append("n=" + @count(items))
+    for (item in [...items]) { outArr.append("" + item) }
+}
+
+define macro getter(field:ident) {
+    method @concat(get_, field)(): integer { return this.field }
+}
+
+define macro pairClass(Name:ident) {
+    define class Name { integer x; integer y; getter(x); getter(y) }
+}
+
+pairClass(MacroPair)
+define macro dbgText(x) = @stringify(x) + "=" + x
+define macro sayInto(arr, who) { arr.append("hi ${who}!") }
+define macro greetPair(arr, first, second) {
+    sayInto arr, first
+    sayInto arr, second
+}
+
+method macroNovuscBin(): string {
+    var envBin = os.env("NOVUSC")
+    if (envBin != "" && os.isFile(envBin)) { return envBin }
+    var ext = ""
+    if (os.platform() == "windows") { ext = ".exe" }
+    var local = path.join(os.cwd(), "build", "novusc" + ext)
+    if (os.isFile(local)) { return local }
+    return "novusc" + ext
+}
+
+method helperBail(integer n): integer {
+    bailIf n < 0, -1
+    if (n == 99) {
+        early99
+    }
+    return n * 2
+}
+
+method testExprConstAndPrecedenceMacros() {
+    test.assertEqual(square(4), 16, "square(4)")
+    test.assertEqual(square(2 + 3) * 2, 50, "precedence-safe expr macro")
+    test.assertEqual(max2(7, 12), 12, "ternary expr macro")
+    test.assertEqual("pi=${PI_CONST} sq=${square(3)}", "pi=3.140000 sq=9", "expr macro inside string interpolation")
+    test.assertEqual(dbgText(10 + 32), "10 + 32=42", "@stringify intrinsic in expr macro")
+}
+
+method testKeywordStyleBindingsAndEarlyReturn() {
+    let x = 21
+    typed step : integer = 3
+    test.assertEqual(x + step, 24, "let and typed pattern macros declare caller locals")
+
+    var logs = []
+    pushLog logs, "bare"
+    pushLog(logs, "paren")
+    greetPair(logs, "Ada", "Grace")
+    test.assertEqual(logs.join("|"), "[LOG] bare|[LOG] paren|hi Ada!|hi Grace!", "bare, paren, and nested macro calls")
+
+    test.assertEqual(helperBail(-5), -1, "bailIf returns from caller")
+    test.assertEqual(helperBail(99), 99, "0-arg early99 returns from caller")
+    test.assertEqual(helperBail(6), 12, "normal return path")
+}
+
+method testBlocksHygieneVariadicsAndCodegen() {
+    var i = 777
+    var sum = 0
+    repeat 4 { sum += 2 }
+    loop 3 times { sum += 1 }
+    unless sum == 0 { sum += 10 }
+    unless (sum < 0) { sum += 1 }
+    test.assertEqual(sum, 22, "repeat, loop times, bare and paren unless")
+    test.assertEqual(i, 777, "hygienic loop local does not clobber outer i")
+
+    var tmp = 99
+    var left = 1
+    var right = 2
+    swap(left, right)
+    test.assertEqual("${tmp},${left},${right}", "99,2,1", "hygienic swap preserves outer tmp")
+
+    var tag = "OUTER"
+    var trace = []
+    timed(trace) { trace.append("body:${tag}") }
+    test.assertEqual(trace.join(","), "body:OUTER,INNER:done", "hygiene preserves caller tag in body and macro tag in interp")
+
+    var items = []
+    collectAll(items, "a", "b", "c")
+    collectAll(items)
+    test.assertEqual(items.join("|"), "n=3|a|b|c|n=0", "variadic ...items and @count")
+
+    var pair = MacroPair{x=10, y=32}
+    test.assertEqual(pair.get_x() + pair.get_y(), 42, "macro-generated class + @concat getters")
+}
+
+method testImportedPackagePrivateVisibilityAndCycleError() {
+    var root = path.join(os.temp(), "nv-macro-test-" + os.pid())
+    os.mkdir(path.join(root, "macros"))
+    writeFile(path.join(root, "macros", "kit.nv"),
+        "package macros\n" +
+        "private define macro secret() = 123\n" +
+        "define macro wrap(msg) { println \"[KIT] \" + msg }\n" +
+        "define macro triple(n) = n * 3\n" +
+        "define macro loc() = @file + \":\" + @line\n"
+    )
+    var mainFile = path.join(root, "main.nv")
+    writeFile(mainFile,
+        "import macros\n" +
+        "wrap \"bare\"\n" +
+        "macros.wrap \"qualified\"\n" +
+        "println triple(7)\n" +
+        "println macros.triple(5)\n" +
+        "println loc()\n"
+    )
+    var bin = os.shellQuote(macroNovuscBin())
+    var runRes = os.run(bin + " run " + os.shellQuote(mainFile) + " 2>&1")
+    test.assertEqual(runRes["code"], 0, "imported macro script exits 0: " + runRes["output"])
+    var out = "" + runRes["output"]
+    test.assertContains(out, "[KIT] bare", "unqualified imported statement macro")
+    test.assertContains(out, "[KIT] qualified", "qualified imported statement macro")
+    test.assertContains(out, "21", "unqualified imported expr macro")
+    test.assertContains(out, "15", "qualified imported expr macro")
+    test.assertContains(out, "main.nv:6", "@file and @line resolve to caller site")
+
+    var privFile = path.join(root, "priv.nv")
+    writeFile(privFile, "import macros\nmethod main { println secret() }\n")
+    var privRes = os.run(bin + " check " + os.shellQuote(privFile) + " 2>&1")
+    test.assertTrue(privRes["code"] != 0, "private macro is not exported across packages")
+
+    var cycleFile = path.join(root, "cycle.nv")
+    writeFile(cycleFile, "define macro loopA { loopA }\nmethod main { loopA }\n")
+    var cycleRes = os.run(bin + " check " + os.shellQuote(cycleFile) + " 2>&1")
+    test.assertTrue(cycleRes["code"] != 0, "recursive macro cycle fails cleanly")
+    test.assertContains("" + cycleRes["output"], "maximum depth", "cycle error mentions maximum depth")
+    os.removeAll(root)
+}

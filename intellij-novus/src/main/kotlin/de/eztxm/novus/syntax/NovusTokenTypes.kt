@@ -53,7 +53,7 @@ object NovusTokenTypes {
 
     val KEYWORDS: Set<String> = setOf(
         "package", "import", "as", "extern", "define", "class", "abstract", "enum",
-        "interface", "annotation", "based", "construct", "method", "async", "await",
+        "interface", "annotation", "macro", "based", "construct", "method", "async", "await",
         "thread", "virtual", "sync", "var", "final", "private", "public", "protected",
         "static", "native", "variadic", "get", "set", "prop", "ref", "if", "else",
         "while", "for", "in", "return", "break", "continue", "try", "catch", "throw",

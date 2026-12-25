@@ -6,7 +6,7 @@ import syntax/lexing
 
 private final TARGETS_NO_ARITY = -1
 private final TARGETS_MAX_LITERAL_SCAN = 400
-private final TARGETS_HEADER_WORDS = ["method", "class", "enum", "interface", "annotation", "abstract", "based"]
+private final TARGETS_HEADER_WORDS = ["method", "class", "enum", "interface", "annotation", "macro", "abstract", "based"]
 
 method targetsDepthChange(Token token): integer {
     if (token.isPunct("(") || token.isPunct("[") || token.isPunct("{")) {

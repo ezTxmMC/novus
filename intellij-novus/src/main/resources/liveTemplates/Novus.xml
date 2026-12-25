@@ -47,6 +47,11 @@
         <variable name="DIR" expression="" defaultValue="&quot;..&quot;" alwaysStopAt="true"/>
         <context><option name="NOVUS_CONTEXT" value="true"/></context>
     </template>
+    <template name="defmacro" value="define macro $NAME$($PARAM$) {&#10;    $END$&#10;}" description="Compile-time macro definition" toReformat="true" toShortenFQNames="false">
+        <variable name="NAME" expression="" defaultValue="&quot;log&quot;" alwaysStopAt="true"/>
+        <variable name="PARAM" expression="" defaultValue="&quot;msg&quot;" alwaysStopAt="true"/>
+        <context><option name="NOVUS_CONTEXT" value="true"/></context>
+    </template>
     <template name="mfext" value="extension &quot;$NAME$&quot; &quot;$DIR$&quot;$END$" description="Activate an nvh extension in project.nv" toReformat="false" toShortenFQNames="false">
         <variable name="NAME" expression="" defaultValue="&quot;my-ext&quot;" alwaysStopAt="true"/>
         <variable name="DIR" expression="" defaultValue="&quot;./ext&quot;" alwaysStopAt="true"/>

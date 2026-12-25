@@ -41,7 +41,7 @@ dependencies {
 
 intellijPlatform {
     pluginConfiguration {
-        id = "dev.novuslang.intellij"
+        id = providers.gradleProperty("pluginId")
         name = providers.gradleProperty("pluginName")
         version = providers.gradleProperty("pluginVersion")
         description = """

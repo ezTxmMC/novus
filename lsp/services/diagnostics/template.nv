@@ -25,10 +25,12 @@ define class DiagnosticsAttribute {
 define class DiagnosticsTemplateReader {
     DiagnosticsTemplateCursor cursor
     array<DiagnosticsAttribute> values
+    bool markdown
 
-    construct(string text) {
+    construct(string text, bool markdown) {
         this.cursor = DiagnosticsTemplateCursor(text)
         this.values = []
+        this.markdown = markdown
     }
 
     method bindValues(): array<DiagnosticsAttribute> {
@@ -39,6 +41,13 @@ define class DiagnosticsTemplateReader {
     }
 
     method step() {
+        if (this.markdown) {
+            var skipped = diagnosticsSkipMarkdownCode(this.cursor.text, this.cursor.position)
+            if (skipped > this.cursor.position) {
+                this.cursor.position = skipped
+                return
+            }
+        }
         var character = this.cursor.peek(0)
         var next = this.cursor.peek(1)
         if (character == DIAGNOSTICS_BACKSLASH && (next == "{" || next == "}")) {

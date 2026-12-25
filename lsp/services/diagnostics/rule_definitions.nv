@@ -153,25 +153,19 @@ define class DiagnosticsInterfaceCheck {
         var current = decl
         while (chain.length() < DIAGNOSTICS_CHAIN_LIMIT && current.baseName != "") {
             var base = this.context.index().typeNamed(current.baseName)
-            if (isNone(base) || this.isClass(base.decl) == false) {
-                return chain
-            }
+            if (isNone(base) || this.isClass(base.decl) == false) { return chain }
             chain.append(base.decl)
             current = base.decl
         }
         return chain
     }
 
-    method isClass(Decl decl): bool {
-        return decl.kind == DeclKind.Class || decl.kind == DeclKind.AbstractClass
-    }
+    method isClass(Decl decl): bool { return decl.kind == DeclKind.Class || decl.kind == DeclKind.AbstractClass }
 
     method methodsOf(Decl owner): array<Decl> {
         var methods = []
         for (member in owner.members) {
-            if (member.kind == DeclKind.Method || member.kind == DeclKind.AbstractMethod) {
-                methods.append(member)
-            }
+            if (member.kind == DeclKind.Method || member.kind == DeclKind.AbstractMethod) { methods.append(member) }
         }
         return methods
     }
@@ -179,11 +173,27 @@ define class DiagnosticsInterfaceCheck {
     method mostDerived(array<Decl> chain, string name): Decl {
         for (owner in chain) {
             for (candidate in this.methodsOf(owner)) {
-                if (candidate.name == name) {
-                    return candidate
-                }
+                if (candidate.name == name) { return candidate }
             }
         }
         return nothing()
     }
+}
+
+method diagnosticsSkipFenceBody(string text, integer afterOpen, string ch, integer run): integer {
+    var nl = text.indexOf("\n", afterOpen)
+    if (nl < 0) { return text.length() }
+    var pos = nl + 1
+    while (pos < text.length()) {
+        var lineEnd = text.indexOf("\n", pos)
+        if (lineEnd < 0) { lineEnd = text.length() }
+        var first = pos
+        while (first < lineEnd && (text.charAt(first) == " " || text.charAt(first) == "\t")) { first = first + 1 }
+        var closeRun = diagnosticsCharRun(text, first, ch)
+        if (closeRun >= run && text.substring(first + closeRun, lineEnd).trim() == "") {
+            return lineEnd < text.length() ? lineEnd + 1 : lineEnd
+        }
+        pos = lineEnd + 1
+    }
+    return text.length()
 }

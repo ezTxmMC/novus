@@ -179,3 +179,21 @@ define class DiagnosticsUseScanner {
         return punct == ")" || punct == "]" || punct == "}"
     }
 }
+
+// Skips Markdown fenced code blocks (``` / ~~~) and inline backtick spans in `.nvmd` files.
+method diagnosticsSkipMarkdownCode(string text, integer at): integer {
+    var ch = text.charAt(at)
+    if (ch != "`" && ch != "~") { return 0 - 1 }
+    var run = diagnosticsCharRun(text, at, ch)
+    if (run >= 3 && diagnosticsIsFenceLineStart(text, at)) {
+        return diagnosticsSkipFenceBody(text, at + run, ch, run)
+    }
+    if (ch == "`") { return diagnosticsSkipInlineCode(text, at + run, run) }
+    return 0 - 1
+}
+
+method diagnosticsCharRun(string text, integer at, string ch): integer {
+    var idx = at
+    while (idx < text.length() && text.charAt(idx) == ch) { idx = idx + 1 }
+    return idx - at
+}

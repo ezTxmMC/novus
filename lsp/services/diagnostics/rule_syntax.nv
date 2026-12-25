@@ -47,7 +47,8 @@ define class DiagnosticsBindRule based DiagnosticRule {
         if (context.syntax.fileKind != FILE_KIND_NVH || isNone(component)) {
             return found
         }
-        for (value in DiagnosticsTemplateReader(context.document.text).bindValues()) {
+        var isMarkdown = context.syntax.filePath.endsWith(".nvmd")
+        for (value in DiagnosticsTemplateReader(context.document.text, isMarkdown).bindValues()) {
             if (this.isBindable(component, value.text) == false) {
                 found.append(this.finding(component.name, value))
             }

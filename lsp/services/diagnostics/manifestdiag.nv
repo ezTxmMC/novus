@@ -138,9 +138,7 @@ define class ManifestDiagnostics based DiagnosticProducer {
 
     method noteNotFetched(Document document, object manifest, ModuleEntry entry, array<Diagnostic> found) {
         var requirement = manifest.requirementOf(entry.module)
-        if (isNone(requirement)) {
-            return
-        }
+        if (isNone(requirement)) { return }
         var message = "dependency '" + entry.module + "' (" + entry.version + ") is not fetched: run Fetch dependencies (novusc deps)"
         var note = diagnosticsFinding(requirement.span, Severity.Information, DIAGNOSTICS_NOT_FETCHED, message)
         if (requirement.span.start >= 0 && requirement.span.end <= document.text.length()) {
@@ -151,9 +149,7 @@ define class ManifestDiagnostics based DiagnosticProducer {
 
     method noteReplaceMissing(object manifest, ModuleEntry entry, array<Diagnostic> found) {
         for (directive in manifest.directives) {
-            if (directive.values.length() == 0 || directive.values[0] != entry.module) {
-                continue
-            }
+            if (directive.values.length() == 0 || directive.values[0] != entry.module) { continue }
             if (directive.key == DIAGNOSTICS_KEY_REPLACE) {
                 var message = "the replace target '" + this.targetOf(directive) + "' of '" + entry.module + "' does not exist"
                 found.append(diagnosticsFinding(this.directiveSpan(directive), Severity.Error, DIAGNOSTICS_REPLACE_MISSING, message))
@@ -166,24 +162,39 @@ define class ManifestDiagnostics based DiagnosticProducer {
     }
 
     method moduleTargetOf(object directive): string {
-        if (directive.values.length() > 1) {
-            return directive.values[1]
-        }
+        if (directive.values.length() > 1) { return directive.values[1] }
         return "./" + directive.values[0]
     }
 
     method targetOf(object directive): string {
-        if (directive.values.length() > 1) {
-            return directive.values[1]
-        }
+        if (directive.values.length() > 1) { return directive.values[1] }
         return ""
     }
 
     method directiveSpan(object directive): Span {
         var end = directive.keySpan.end
-        for (valueSpan in directive.valueSpans) {
-            end = valueSpan.end
-        }
+        for (valueSpan in directive.valueSpans) { end = valueSpan.end }
         return Span(directive.keySpan.start, end)
     }
+}
+
+method diagnosticsIsFenceLineStart(string text, integer at): bool {
+    var idx = at - 1
+    while (idx >= 0 && (text.charAt(idx) == " " || text.charAt(idx) == "\t")) { idx = idx - 1 }
+    return idx < 0 || text.charAt(idx) == "\n"
+}
+
+method diagnosticsSkipInlineCode(string text, integer afterOpen, integer run): integer {
+    var idx = afterOpen
+    while (idx < text.length()) {
+        if (text.charAt(idx) == "\n" && idx + 1 < text.length() && text.charAt(idx + 1) == "\n") { return afterOpen }
+        if (text.charAt(idx) == "`") {
+            var closeRun = diagnosticsCharRun(text, idx, "`")
+            if (closeRun == run) { return idx + closeRun }
+            idx = idx + closeRun
+            continue
+        }
+        idx = idx + 1
+    }
+    return afterOpen
 }
